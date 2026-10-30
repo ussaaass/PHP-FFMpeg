@@ -11,6 +11,10 @@
 > Related documents: [HLS output and input support](SDD-20261003-hls-support.md), [HLS orchestration API usage](SDD-20261004-hls-api-usage-design.md), [HLS technical validation](SDD-20261004-hls-technical-validation.md)
 > 格式规范：[CTR/HMAC 媒体记录格式 V1](CTR-HMAC-RECORD-FORMAT-V1.md)
 > Format specification: [CTR/HMAC Media Record Format V1](CTR-HMAC-RECORD-FORMAT-V1.md)
+> 后续协议设计：[CTR-HLS V2 无 Sidecar 播放 SDD](SDD-20261020-hls-ctr-hmac-v2-no-sidecar.md)；本文件记录 V1 实现与验收，V2 已实现并取代 V1。
+> Follow-up protocol design: [CTR-HLS V2 sidecar-free playback SDD](SDD-20261020-hls-ctr-hmac-v2-no-sidecar.md); this document records the V1 implementation and acceptance, while V2 is implemented and supersedes V1.
+> 维护状态：V1 因要求逐片 JSON sidecar 被判定为重大缺陷版本；本文件仅保留历史实现与验收证据，V1 不受后续维护支持，后续实现以 V2 SDD 为准。
+> Maintenance status: V1 is classified as a major-defect version because it requires per-segment JSON sidecars; this document is retained only as historical implementation and acceptance evidence, V1 is not supported by future maintenance, and future implementation follows the V2 SDD.
 
 当前实现包括类型化 PHP HLS workflow、faststart 检查/规范化、多 rendition fMP4 HLS、CTR/HMAC 打包器、外部 KeyProvider 契约、可选择的不可变版本目录发布与 current 指针，以及独立 Dedicated Worker 播放器包；本地 FFmpeg 9 Docker 样本已生成 H.264 多码率与 HEVC 720p 加密产物，PHP/Worker 交叉校验及逐段 SHA-256 校验通过。
 The current implementation includes a typed PHP HLS workflow, faststart inspection/normalization, multi-rendition fMP4 HLS, a CTR/HMAC packager, an external KeyProvider contract, optional immutable-version publication with a current pointer, and an independent Dedicated Worker player package; local FFmpeg 9 Docker samples produced encrypted multi-bitrate H.264 and 720p HEVC artifacts, and PHP/Worker interoperability plus per-segment SHA-256 checks passed.

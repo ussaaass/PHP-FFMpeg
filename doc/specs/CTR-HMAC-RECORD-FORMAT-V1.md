@@ -3,6 +3,8 @@
 
 > 状态：V1 已冻结；不兼容更改必须使用新的 profile 版本。
 > Status: V1 frozen; incompatible changes must use a new profile version.
+> 维护状态：V1 因逐片 JSON sidecar 被判定为重大缺陷；本文仅作为历史格式记录，维护中的代码不得读取或生成 V1，也不承诺迁移。
+> Maintenance status: V1 is classified as a major defect because it requires per-segment JSON sidecars; this document is a historical format record only, and maintained code must neither read nor emit V1 and provides no migration.
 > 关联设计：[加密编排与播放器 SDD](SDD-20261006-hls-ctr-encryption-and-player.md)
 > Related design: [Encryption pipeline and player SDD](SDD-20261006-hls-ctr-encryption-and-player.md)
 
