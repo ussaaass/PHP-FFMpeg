@@ -129,6 +129,9 @@ When parsing `Content-Type`, the media type is case-insensitive and optional par
 - **REQ-URI-1：** 未签名对象路径格式为 `/media/{assetIdHex}/{keyId}/{shortEdgePixels}/{versionId}/{md5Prefix}-{sequence5}.m4s`；`assetIdHex` 是 `assetId` 的 8 字节无符号大端值的小写十六进制形式（16 字符），`keyId` 与 `shortEdgePixels` 使用无前导零的规范十进制，`sequence5` 固定为五位补零十进制。
 - **REQ-URI-1:** The unsigned object path format is `/media/{assetIdHex}/{keyId}/{shortEdgePixels}/{versionId}/{md5Prefix}-{sequence5}.m4s`; `assetIdHex` is the lowercase hexadecimal form (16 characters) of the 8-byte unsigned big-endian `assetId`, `keyId` and `shortEdgePixels` use canonical decimal without leading zeroes, and `sequence5` is fixed-width five-digit zero-padded decimal.
 
+> 修订提示：本条的路径格式正由 [SDD-20261031-codec-dimension-in-object-path.md](SDD-20261031-codec-dimension-in-object-path.md) 修订（状态 Review），拟在 `keyId` 与 `shortEdgePixels` 之间增加 `videoCodec` 段；该修订获批前，本条仍然有效。
+> Revision notice: this requirement's path format is being revised by [SDD-20261031-codec-dimension-in-object-path.md](SDD-20261031-codec-dimension-in-object-path.md) (status Review), which proposes a `videoCodec` segment between `keyId` and `shortEdgePixels`; this requirement remains in force until that revision is approved.
+
 - **REQ-URI-2：** `assetId`、数字 `keyId`、`shortEdgePixels` 与 `versionId` 是调用方提供的非密钥标识；数字字段按本 SDD 的固定形式序列化，`versionId` 必须作为单一路径段安全编码或拒绝路径分隔符/路径穿越，不得把 Key 字节放入路径。
 - **REQ-URI-2:** `assetId`, numeric `keyId`, `shortEdgePixels`, and `versionId` are caller-supplied non-secret identifiers; numeric fields use the canonical forms defined here, while `versionId` must be safely encoded as one path segment or rejected if it contains separators/path traversal; key bytes must never appear in paths.
 
