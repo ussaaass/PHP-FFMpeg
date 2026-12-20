@@ -34,8 +34,11 @@ export class HlsCtrPlayer {
       abrEwmaFastVoD: 1,
       abrEwmaSlowVoD: 3,
       abrBandWidthUpFactor: 0.85,
+      // hls.js 1.7.3 progressive fMP4 demuxing drops buffered ranges and shrinks
+      // frag.duration on multi-moof segments (even unencrypted); deliver each
+      // authenticated segment once in onSuccess while streaming decryption.
+      progressive: false,
       ...(options.hlsConfig || {}),
-      progressive: true,
       fLoader: class extends V2CtrFragmentLoader {
         constructor() {
           const session = thisPlayer.session;

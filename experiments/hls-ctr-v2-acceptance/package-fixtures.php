@@ -79,8 +79,49 @@ function fixtureParseBoxes(string $s, int $start, int $end): array
 }
 
 /**
+ * Format an ISO/IEC 14496-15 / RFC 6381 HEVC codec string from an `hvcC` box payload (C20).
+ * Encodes all six general_constraint_indicator_flags bytes in order, omitting only trailing zero bytes.
+ */
+function formatHevcCodecString(string $hvcCPayload): string
+{
+    if (strlen($hvcCPayload) < 13) {
+        throw new RuntimeException('Truncated hvcC payload in init.');
+    }
+    $generalByte = ord($hvcCPayload[1]);
+    $space = ($generalByte >> 6) & 0x03;
+    $tier = ($generalByte >> 5) & 0x01;
+    $profileIdc = $generalByte & 0x1f;
+    $spaceChar = ['', 'A', 'B', 'C'][$space];
+    $tierChar = $tier ? 'H' : 'L';
+    $compatRaw = fixtureU32($hvcCPayload, 2);
+    $compatRev = 0;
+    for ($bit = 0; $bit < 32; ++$bit) {
+        $compatRev = ($compatRev << 1) | (($compatRaw >> $bit) & 1);
+    }
+    $levelIdc = ord($hvcCPayload[12]);
+
+    $constraintBytes = [];
+    for ($i = 0; $i < 6; ++$i) {
+        $constraintBytes[] = ord($hvcCPayload[6 + $i]);
+    }
+    $lastNonZero = -1;
+    for ($i = 5; $i >= 0; --$i) {
+        if ($constraintBytes[$i] !== 0) {
+            $lastNonZero = $i;
+            break;
+        }
+    }
+    $constraintSuffix = '';
+    for ($i = 0; $i <= $lastNonZero; ++$i) {
+        $constraintSuffix .= sprintf('.%X', $constraintBytes[$i]);
+    }
+
+    return sprintf('hvc1.%s%d.%X.%s%d%s', $spaceChar, $profileIdc, $compatRev, $tierChar, $levelIdc, $constraintSuffix);
+}
+
+/**
  * Derive exact resolution, video/audio RFC-6381 CODECS string, and audio presence
- * from an actual `init.mp4` using ffprobe + exact avcC/hvcC byte inspection (C19).
+ * from an actual `init.mp4` using ffprobe + exact avcC/hvcC byte inspection (C19, C20).
  *
  * @return array{width:int,height:int,codecs:string,hasAudio:bool}
  */
@@ -172,20 +213,7 @@ function inspectInitMetadata(string $initPath, string $videoCodec): array
                         $p = substr($initBytes, $cfg['payload'], 4);
                         $videoCodecStr = sprintf('avc1.%02x%02x%02x', ord($p[1]), ord($p[2]), ord($p[3]));
                     } elseif ($videoCodec === 'hevc' && $cfg['type'] === 'hvcC') {
-                        $p = substr($initBytes, $cfg['payload'], 13);
-                        $generalByte = ord($p[1]);
-                        $space = ($generalByte >> 6) & 0x03;
-                        $tier = ($generalByte >> 5) & 0x01;
-                        $profileIdc = $generalByte & 0x1f;
-                        $spaceChar = ['', 'A', 'B', 'C'][$space];
-                        $tierChar = $tier ? 'H' : 'L';
-                        $compatRaw = fixtureU32($p, 2);
-                        $compatRev = 0;
-                        for ($bit = 0; $bit < 32; ++$bit) {
-                            $compatRev = ($compatRev << 1) | (($compatRaw >> $bit) & 1);
-                        }
-                        $levelIdc = ord($p[12]);
-                        $videoCodecStr = sprintf('hvc1.%s%d.%X.%s%d.B0', $spaceChar, $profileIdc, $compatRev, $tierChar, $levelIdc);
+                        $videoCodecStr = formatHevcCodecString(substr($initBytes, $cfg['payload'], 13));
                     }
                 }
             }
@@ -200,23 +228,32 @@ function inspectInitMetadata(string $initPath, string $videoCodec): array
 }
 
 /**
- * Compute actual peak and average bandwidth (bits/sec) from the published playlist
- * byte ranges or object file sizes (C19).
+ * Compute RFC 8216 §4.1 peak and average bandwidth (bits/sec) from the published playlist
+ * byte ranges or object file sizes (C19, C21).
+ *
+ * Peak bandwidth evaluates contiguous segment windows whose duration lies in
+ * [0.5 * targetDuration, 1.5 * targetDuration]. When no window qualifies (e.g. a
+ * short-only playlist whose total duration is < 0.5 * targetDuration), peak falls
+ * back to average bandwidth.
  *
  * @return array{bandwidth:int,averageBandwidth:int}
  */
 function computePublishedBitrate(string $playlistPath, string $outputReal, string $layout): array
 {
     $lines = file($playlistPath, FILE_IGNORE_NEW_LINES) ?: [];
+    $targetDuration = null;
+    $segments = [];
     $totalBytes = 0;
     $totalSec = 0.0;
-    $peakBps = 0.0;
+    $maxSegDur = 0.0;
     $pendingDur = null;
     $pendingBytes = null;
 
     foreach ($lines as $line) {
         $trimmed = trim($line);
-        if (preg_match('/^#EXTINF:([0-9.]+),/', $trimmed, $m)) {
+        if (preg_match('/^#EXT-X-TARGETDURATION:(\d+)$/', $trimmed, $m)) {
+            $targetDuration = (int) $m[1];
+        } elseif (preg_match('/^#EXTINF:([0-9.]+),/', $trimmed, $m)) {
             $pendingDur = (float) $m[1];
         } elseif (preg_match('/^#EXT-X-BYTERANGE:(\d+)@(\d+)$/', $trimmed, $m)) {
             $pendingBytes = (int) $m[1];
@@ -227,11 +264,11 @@ function computePublishedBitrate(string $playlistPath, string $outputReal, strin
                 $segBytes = is_file($objPath) ? (int) filesize($objPath) : 0;
             }
             if ($pendingDur !== null && $pendingDur > 0 && $segBytes !== null && $segBytes > 0) {
+                $segments[] = ['duration' => $pendingDur, 'bytes' => $segBytes];
                 $totalBytes += $segBytes;
                 $totalSec += $pendingDur;
-                $bps = ($segBytes * 8.0) / $pendingDur;
-                if ($bps > $peakBps) {
-                    $peakBps = $bps;
+                if ($pendingDur > $maxSegDur) {
+                    $maxSegDur = $pendingDur;
                 }
             }
             $pendingDur = null;
@@ -240,6 +277,40 @@ function computePublishedBitrate(string $playlistPath, string $outputReal, strin
     }
 
     $avgBps = $totalSec > 0 ? ($totalBytes * 8.0) / $totalSec : 0.0;
+    $resolvedTarget = $targetDuration !== null && $targetDuration > 0
+        ? (float) $targetDuration
+        : ($maxSegDur > 0 ? ceil($maxSegDur) : 0.0);
+    $minWin = 0.5 * $resolvedTarget;
+    $maxWin = 1.5 * $resolvedTarget;
+    $peakBps = 0.0;
+    $foundWindow = false;
+    $count = count($segments);
+
+    if ($resolvedTarget > 0) {
+        for ($i = 0; $i < $count; ++$i) {
+            $winDur = 0.0;
+            $winBytes = 0;
+            for ($j = $i; $j < $count; ++$j) {
+                $winDur += $segments[$j]['duration'];
+                $winBytes += $segments[$j]['bytes'];
+                if ($winDur > $maxWin + 1e-9) {
+                    break;
+                }
+                if ($winDur >= $minWin - 1e-9) {
+                    $bps = ($winBytes * 8.0) / $winDur;
+                    if ($bps > $peakBps) {
+                        $peakBps = $bps;
+                    }
+                    $foundWindow = true;
+                }
+            }
+        }
+    }
+
+    if (!$foundWindow) {
+        $peakBps = $avgBps;
+    }
+
     return [
         'bandwidth' => max(1, (int) ceil($peakBps)),
         'averageBandwidth' => max(1, (int) ceil($avgBps)),

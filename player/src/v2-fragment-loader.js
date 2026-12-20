@@ -310,6 +310,8 @@ export class V2CtrFragmentLoader {
     const mediaQueue = new ByteChunkQueue();
     const initClearParts = [];
     let initClearLength = 0;
+    const completedMediaParts = !isInitSegment && typeof callbacks.onProgress !== 'function' ? [] : null;
+    let completedMediaLength = 0;
     let preamble = null;
     let recordCount = 0;
     let mediaFragmentCount = 0;
@@ -497,7 +499,12 @@ export class V2CtrFragmentLoader {
               for (const fragment of fragments) {
                 mediaFragmentCount += 1;
                 this.stats.chunkCount += 1;
-                callbacks.onProgress?.(this.stats, context, fragment.buffer, response);
+                if (completedMediaParts) {
+                  completedMediaParts.push(fragment);
+                  completedMediaLength += fragment.byteLength;
+                } else {
+                  callbacks.onProgress(this.stats, context, fragment.buffer, response);
+                }
               }
               if (mediaQueue.length > this.maxIncompleteMediaUnitBytes) {
                 throw Object.assign(new Error(`Incomplete MP4 fragment exceeded the ${this.maxIncompleteMediaUnitBytes} byte streaming limit`), { code: 'PLAYER_MEDIA_UNIT_CAPACITY_EXCEEDED' });
@@ -548,6 +555,11 @@ export class V2CtrFragmentLoader {
         mediaFragmentCount = 1;
       } else if (mediaQueue.length !== 0) {
         throw new Error('Media object ended with an incomplete MP4 moof/mdat unit');
+      } else if (completedMediaParts) {
+        const mediaBytes = new Uint8Array(completedMediaLength);
+        let pos = 0;
+        for (const part of completedMediaParts) { mediaBytes.set(part, pos); pos += part.byteLength; }
+        successPayload = mediaBytes.buffer;
       }
       complete = true;
       this.onSegmentAuthenticated({

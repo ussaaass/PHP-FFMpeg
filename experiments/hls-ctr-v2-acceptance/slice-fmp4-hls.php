@@ -465,9 +465,14 @@ foreach ($segments as $idx => $seg) {
         'maxVideoUnitDurationMs' => round($maxVideoUnitMs, 2),
         'isFinal' => $isFinal,
     ];
-    if (!$isFinal && abs($dur - $targetSec) > 0.25) {
+    // B33: only exempt the lower bound for the final tail segment; oversized segments
+    // (including a sole unsplit segment or a long tail) must fail with missing sync boundary.
+    if ($dur > $targetSec + 0.25) {
         $failed = true;
-        $errors[] = sprintf('Full segment %s duration %.3fs deviates from target %.3fs by > 0.25s.', $name, $dur, $targetSec);
+        $errors[] = sprintf('Segment %s duration %.3fs exceeds target %.3fs + 0.25s tolerance (missing sync/keyframe boundary).', $name, $dur, $targetSec);
+    } elseif (!$isFinal && $dur < $targetSec - 0.25) {
+        $failed = true;
+        $errors[] = sprintf('Full segment %s duration %.3fs falls below target %.3fs - 0.25s tolerance.', $name, $dur, $targetSec);
     }
     // 20% tolerance above 500 ms target = 600 ms.
     if ($maxVideoUnitMs > 600.0) {
@@ -480,8 +485,12 @@ fclose($fp);
 
 $playlistLines[2] = '#EXT-X-TARGETDURATION:' . max(1, (int) ceil($maxDur));
 $playlistLines[] = '#EXT-X-ENDLIST';
-file_put_contents($outputDir . '/index.m3u8', implode("\n", $playlistLines) . "\n");
-file_put_contents($outputDir . '/fragment-report.json', json_encode($report, JSON_PRETTY_PRINT) . "\n");
+if (file_put_contents($outputDir . '/index.m3u8', implode("\n", $playlistLines) . "\n") === false) {
+    throw new RuntimeException('Failed writing index.m3u8.');
+}
+if (file_put_contents($outputDir . '/fragment-report.json', json_encode($report, JSON_PRETTY_PRINT) . "\n") === false) {
+    throw new RuntimeException('Failed writing fragment-report.json.');
+}
 
 echo json_encode([
     'segments' => count($segments),
