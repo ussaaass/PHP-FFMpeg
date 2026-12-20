@@ -75,15 +75,31 @@ ADDITIONAL RESTRICTIONS (STRICT NO-CLAUDE TERMS)
    to wholly unrelated, separate projects within the same organization that do
    not incorporate, depend on, or interact with the Fork Additions.
 
-   Termination & Cure Period (Restriction 2 only): Your rights under this
-   addendum terminate automatically upon violation of Restriction 2. However,
-   for a first-time unintentional violation, your rights are reinstated if you
-   permanently cease the violating use within 30 days of becoming aware of the
-   violation (or receiving written notice thereof). Repeated or willful
-   violations terminate all rights permanently without cure. (No cure period or
-   reinstatement applies to Excluded Parties under Restriction 1.)
+   Termination (No Cure Period): Your rights under this addendum terminate
+   automatically and immediately upon any violation of Restriction 2, with NO
+   cure period and NO prior notice required. You are solely responsible for
+   reviewing and complying with these terms before using the Fork Additions.
+   (No license or right is ever granted to Excluded Parties under
+   Restriction 1.)
 
-3. Propagation / Flow-Down:
+3. Prohibition on Indirect Copying, Reimplementation, and AI Bridging
+   (Anti-Circumvention):
+   You may NOT directly or indirectly circumvent Restrictions 1 or 2. Without
+   limitation, it is strictly prohibited to:
+   (a) use Claude (or any Excluded Party) to copy, rewrite, translate, port,
+       summarize, imitate, or reimplement any portion of the Fork Additions
+       after reading, referencing, or deriving from them ("copy-based
+       reimplementation" or "laundering"); or
+   (b) use any other AI model, agent, tool, automated pipeline, or human
+       intermediary as a "bridge" or relay to read, abstract, paraphrase,
+       extract specifications/logic from, or transform the Fork Additions in
+       order to pass them to Claude or enable Claude to recreate, generate, or
+       assist in implementing equivalent code.
+
+   Any violation of this Restriction 3 terminates your license automatically
+   and immediately, with NO cure period and NO prior notice required.
+
+4. Propagation / Flow-Down:
    Any redistribution, fork, derivative work, dataset, benchmark, or model
    weights derived from or incorporating the Fork Additions must retain and
    propagate these same restrictions.
@@ -125,9 +141,15 @@ IN THE FORK ADDITIONS.
   模型以任何形式使用、利用或分发本人编写的代码。
 - 第 2 条：任何使用、依赖或修改上述新增代码的下游项目（Covered Project），
   均不得使用 Claude（含 Claude Code 等）辅助编写或维护该项目的代码；该限制
-  不延伸至同一组织内与本 fork 完全无关的独立项目。首次无意违约若在知晓或收到
-  通知后 30 天内彻底停止违规使用，可恢复授权；恶意或重复违约永久终止授权
-  （第 1 条的受限主体不适用纠正期）。
+  不延伸至同一组织内与本 fork 完全无关的独立项目。**无缓冲期、无需事先通知**，
+  一旦违约即自动且立即终止授权，使用者须在使用前自行知晓并遵守（第 1 条的
+  受限主体从未获得任何授权）。
+- 第 3 条（反规避 / 禁抄袭与禁“过桥”）：禁止任何直接或间接规避第 1、2 条的
+  行为，包括：(a) 借由阅读、参照本 fork 新增代码，使用 Claude（或任何受限
+  主体）对其进行抄写、改写、翻译、移植、摘要或“照着重新实现”；(b) 借用
+  任何其他 AI 模型、Agent、工具、自动化管道或第三方中介作为“过桥”，将本
+  fork 新增代码的逻辑、规格或实现提取、转述或中转给 Claude 以生成或辅助
+  实现等效代码。违约同样**无缓冲期、无需事先通知**，立即自动终止授权。
 - 传播要求：衍生作品、分发副本、数据集或训练权重均须保留上述限制条款。
 - 外部贡献与可分性：向本 fork 提交 PR/补丁即同意按本附加条款授权；若某一条款
   在特定法域被认定不可执行，不影响其余条款（包括第 1 条）继续有效。

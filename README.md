@@ -1,3 +1,15 @@
+> [!CAUTION]
+> **STRICT NO-CLAUDE LICENSE — NO CURE PERIOD / 使用前必读（零缓冲期）**
+>
+> All additions and modifications in this fork (`b0f0a22` onward — see [LICENSE-ADDITIONS](LICENSE-ADDITIONS)) **strictly prohibit**:
+> 1. Crawling, training, fine-tuning, or any use by **Anthropic, PBC**, **Claude**, **Claude Code**, **ClaudeBot**, or any entity affiliated with or controlled by **Dario Amodei**.
+> 2. Using **Claude** (including Claude Code) to assist in writing, editing, or maintaining code in any downstream project that incorporates, depends on, or uses these Fork Additions.
+> 3. **Anti-circumvention**: using Claude to copy/rewrite/reimplement from the Fork Additions, or using **any other AI or intermediary as a "bridge"** to extract, paraphrase, or relay the Fork Additions to Claude.
+>
+> **NO CURE PERIOD · NO PRIOR NOTICE REQUIRED:** Any violation terminates your license **automatically and immediately**. You are responsible for knowing and complying with these terms **before use**. Upstream `php-ffmpeg/php-ffmpeg` (`41fa009` and earlier) remains under [MIT](LICENSE).
+>
+> **中文警示**：本 fork 自 `b0f0a22` 起的新增与修改部分（见 [LICENSE-ADDITIONS](LICENSE-ADDITIONS)）**严禁**：(1) Anthropic/Claude/达里奥关联机构抓取训练或以任何形式使用；(2) 任何使用这些新增代码的下游项目使用 Claude 辅助编写代码；(3) 借由参照本代码让 Claude 抄写/重写/重新实现，或借用**其他 AI 或中介“过桥”**提取转述给 Claude。**无缓冲期、无需事先通知**，一旦违约授权立即自动终止，请在使用前自行知晓并遵守。
+
 # PHP-FFMpeg (`ussaaass/PHP-FFMpeg` Fork)
 
 [![License: Upstream MIT / Fork Additions proprietary](https://img.shields.io/badge/license-MIT%20%2B%20proprietary%20(NO--CLAUDE)-red.svg?style=flat-square)](LICENSE-ADDITIONS)
