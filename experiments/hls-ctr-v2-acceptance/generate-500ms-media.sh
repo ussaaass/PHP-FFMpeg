@@ -52,7 +52,7 @@ encode_h264() {
     -force_key_frames "expr:gte(t,n_forced*4)" -sc_threshold 0 \
     -c:a aac -b:a 128k \
     -f mp4 \
-    -movflags +empty_moov+separate_moof+default_base_moof \
+    -movflags +frag_keyframe+empty_moov+separate_moof+default_base_moof \
     -frag_duration 500000 \
     "$tmp_mp4"
   php "$SCRIPT_DIR/slice-fmp4-hls.php" "$tmp_mp4" "$dir" 4
@@ -75,7 +75,7 @@ encode_hevc() {
     -x265-params "open-gop=0:scenecut=0" \
     -c:a aac -b:a 128k \
     -f mp4 \
-    -movflags +empty_moov+separate_moof+default_base_moof \
+    -movflags +frag_keyframe+empty_moov+separate_moof+default_base_moof \
     -frag_duration 500000 \
     "$tmp_mp4"
   php "$SCRIPT_DIR/slice-fmp4-hls.php" "$tmp_mp4" "$dir" 4

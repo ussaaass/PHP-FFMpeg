@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 /**
  * Package a 5-rendition mixed-codec V2 release (H.264 360/720/1080 + HEVC hvc1 720/1080)
- * from the output of `generate-500ms-media.sh` (C9, C17).
+ * from the output of `generate-500ms-media.sh` (C9, C17, C19).
  *
- * Uses one asset (`42`), one key (`7`), and one release (`release-1`) across all
- * 5 renditions and emits a mixed `master.m3u8` + `manifest.json` directly from
- * the packager's returned playlist map (never hardcoding legacy flat paths).
+ * Derives RESOLUTION, CODECS (including exact avc1 profile/level and audio presence),
+ * BANDWIDTH, AVERAGE-BANDWIDTH, and `#EXT-X-INDEPENDENT-SEGMENTS` directly from the
+ * actual source `init.mp4`, fragment reports, and published byte ranges — never from
+ * hardcoded constants.
  *
  * Usage:
  *   php package-fixtures.php <source-media-dir> <output-dir> [layout=single|multi]
@@ -44,6 +45,207 @@ if (file_exists($output)) {
     throw new RuntimeException("Refusing to overwrite existing fixture output directory: {$output}");
 }
 
+function fixtureU32(string $s, int $off): int
+{
+    $v = unpack('Nval', substr($s, $off, 4));
+    if ($v === false) {
+        throw new RuntimeException('Truncated uint32 in init.');
+    }
+    return (int) $v['val'];
+}
+
+/** @return array<int,array{type:string,payload:int,end:int}> */
+function fixtureParseBoxes(string $s, int $start, int $end): array
+{
+    $out = [];
+    $off = $start;
+    while ($off < $end) {
+        if ($off + 8 > $end) {
+            throw new RuntimeException('Truncated box header in init.');
+        }
+        $size = fixtureU32($s, $off);
+        $type = substr($s, $off + 4, 4);
+        $hdr = 8;
+        if ($size === 0) {
+            $size = $end - $off;
+        }
+        if ($size < $hdr || $off + $size > $end) {
+            throw new RuntimeException("Invalid box {$type} in init.");
+        }
+        $out[] = ['type' => $type, 'payload' => $off + $hdr, 'end' => $off + $size];
+        $off += $size;
+    }
+    return $out;
+}
+
+/**
+ * Derive exact resolution, video/audio RFC-6381 CODECS string, and audio presence
+ * from an actual `init.mp4` using ffprobe + exact avcC/hvcC byte inspection (C19).
+ *
+ * @return array{width:int,height:int,codecs:string,hasAudio:bool}
+ */
+function inspectInitMetadata(string $initPath, string $videoCodec): array
+{
+    $cmd = sprintf('ffprobe -v error -print_format json -show_streams %s', escapeshellarg($initPath));
+    $json = shell_exec($cmd);
+    if (!is_string($json) || $json === '') {
+        throw new RuntimeException("ffprobe failed on {$initPath}");
+    }
+    $probe = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+    $video = null;
+    $hasAudio = false;
+    foreach ($probe['streams'] ?? [] as $stream) {
+        if (($stream['codec_type'] ?? '') === 'video' && $video === null) {
+            $video = $stream;
+        } elseif (($stream['codec_type'] ?? '') === 'audio') {
+            $hasAudio = true;
+        }
+    }
+    if ($video === null) {
+        throw new RuntimeException("No video stream found in {$initPath}");
+    }
+    $width = (int) ($video['width'] ?? 0);
+    $height = (int) ($video['height'] ?? 0);
+    if ($width <= 0 || $height <= 0) {
+        throw new RuntimeException("Invalid video dimensions in {$initPath}");
+    }
+
+    $initBytes = file_get_contents($initPath);
+    if ($initBytes === false) {
+        throw new RuntimeException("Unable to read {$initPath}");
+    }
+    $videoCodecStr = null;
+    $top = fixtureParseBoxes($initBytes, 0, strlen($initBytes));
+    foreach ($top as $b) {
+        if ($b['type'] !== 'moov') {
+            continue;
+        }
+        foreach (fixtureParseBoxes($initBytes, $b['payload'], $b['end']) as $tc) {
+            if ($tc['type'] !== 'trak') {
+                continue;
+            }
+            $tChildren = fixtureParseBoxes($initBytes, $tc['payload'], $tc['end']);
+            $mdia = null;
+            foreach ($tChildren as $c) {
+                if ($c['type'] === 'mdia') {
+                    $mdia = $c;
+                    break;
+                }
+            }
+            if ($mdia === null) {
+                continue;
+            }
+            $mChildren = fixtureParseBoxes($initBytes, $mdia['payload'], $mdia['end']);
+            $handler = '';
+            $minf = null;
+            foreach ($mChildren as $c) {
+                if ($c['type'] === 'hdlr') {
+                    $handler = substr($initBytes, $c['payload'] + 8, 4);
+                } elseif ($c['type'] === 'minf') {
+                    $minf = $c;
+                }
+            }
+            if ($handler !== 'vide' || $minf === null) {
+                continue;
+            }
+            $stbl = null;
+            foreach (fixtureParseBoxes($initBytes, $minf['payload'], $minf['end']) as $c) {
+                if ($c['type'] === 'stbl') {
+                    $stbl = $c;
+                    break;
+                }
+            }
+            if ($stbl === null) {
+                continue;
+            }
+            foreach (fixtureParseBoxes($initBytes, $stbl['payload'], $stbl['end']) as $c) {
+                if ($c['type'] !== 'stsd') {
+                    continue;
+                }
+                $entries = fixtureParseBoxes($initBytes, $c['payload'] + 8, $c['end']);
+                if ($entries === []) {
+                    continue;
+                }
+                $entry = $entries[0];
+                foreach (fixtureParseBoxes($initBytes, $entry['payload'] + 78, $entry['end']) as $cfg) {
+                    if ($videoCodec === 'h264' && $cfg['type'] === 'avcC') {
+                        $p = substr($initBytes, $cfg['payload'], 4);
+                        $videoCodecStr = sprintf('avc1.%02x%02x%02x', ord($p[1]), ord($p[2]), ord($p[3]));
+                    } elseif ($videoCodec === 'hevc' && $cfg['type'] === 'hvcC') {
+                        $p = substr($initBytes, $cfg['payload'], 13);
+                        $generalByte = ord($p[1]);
+                        $space = ($generalByte >> 6) & 0x03;
+                        $tier = ($generalByte >> 5) & 0x01;
+                        $profileIdc = $generalByte & 0x1f;
+                        $spaceChar = ['', 'A', 'B', 'C'][$space];
+                        $tierChar = $tier ? 'H' : 'L';
+                        $compatRaw = fixtureU32($p, 2);
+                        $compatRev = 0;
+                        for ($bit = 0; $bit < 32; ++$bit) {
+                            $compatRev = ($compatRev << 1) | (($compatRaw >> $bit) & 1);
+                        }
+                        $levelIdc = ord($p[12]);
+                        $videoCodecStr = sprintf('hvc1.%s%d.%X.%s%d.B0', $spaceChar, $profileIdc, $compatRev, $tierChar, $levelIdc);
+                    }
+                }
+            }
+        }
+    }
+    if ($videoCodecStr === null) {
+        throw new RuntimeException("Unable to derive RFC-6381 codec string from {$initPath}");
+    }
+
+    $codecs = $hasAudio ? ($videoCodecStr . ',mp4a.40.2') : $videoCodecStr;
+    return ['width' => $width, 'height' => $height, 'codecs' => $codecs, 'hasAudio' => $hasAudio];
+}
+
+/**
+ * Compute actual peak and average bandwidth (bits/sec) from the published playlist
+ * byte ranges or object file sizes (C19).
+ *
+ * @return array{bandwidth:int,averageBandwidth:int}
+ */
+function computePublishedBitrate(string $playlistPath, string $outputReal, string $layout): array
+{
+    $lines = file($playlistPath, FILE_IGNORE_NEW_LINES) ?: [];
+    $totalBytes = 0;
+    $totalSec = 0.0;
+    $peakBps = 0.0;
+    $pendingDur = null;
+    $pendingBytes = null;
+
+    foreach ($lines as $line) {
+        $trimmed = trim($line);
+        if (preg_match('/^#EXTINF:([0-9.]+),/', $trimmed, $m)) {
+            $pendingDur = (float) $m[1];
+        } elseif (preg_match('/^#EXT-X-BYTERANGE:(\d+)@(\d+)$/', $trimmed, $m)) {
+            $pendingBytes = (int) $m[1];
+        } elseif ($trimmed !== '' && $trimmed[0] !== '#') {
+            $segBytes = $pendingBytes;
+            if ($segBytes === null && $layout === 'multi') {
+                $objPath = $outputReal . '/' . ltrim($trimmed, '/');
+                $segBytes = is_file($objPath) ? (int) filesize($objPath) : 0;
+            }
+            if ($pendingDur !== null && $pendingDur > 0 && $segBytes !== null && $segBytes > 0) {
+                $totalBytes += $segBytes;
+                $totalSec += $pendingDur;
+                $bps = ($segBytes * 8.0) / $pendingDur;
+                if ($bps > $peakBps) {
+                    $peakBps = $bps;
+                }
+            }
+            $pendingDur = null;
+            $pendingBytes = null;
+        }
+    }
+
+    $avgBps = $totalSec > 0 ? ($totalBytes * 8.0) / $totalSec : 0.0;
+    return [
+        'bandwidth' => max(1, (int) ceil($peakBps)),
+        'averageBandwidth' => max(1, (int) ceil($avgBps)),
+    ];
+}
+
 $assetId = '42';
 $keyId = 7;
 $versionId = 'release-1';
@@ -51,47 +253,76 @@ $key = hex2bin('00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff
 $keyMaterial = new KeyMaterial($assetId, $keyId, $key);
 
 $specs = [
-    ['videoCodec' => 'h264', 'shortEdgePixels' => 360, 'width' => 640, 'height' => 360, 'bandwidth' => 700000, 'avgBandwidth' => 500000, 'codecs' => 'avc1.64001e,mp4a.40.2'],
-    ['videoCodec' => 'h264', 'shortEdgePixels' => 720, 'width' => 1280, 'height' => 720, 'bandwidth' => 2200000, 'avgBandwidth' => 1500000, 'codecs' => 'avc1.64001f,mp4a.40.2'],
-    ['videoCodec' => 'h264', 'shortEdgePixels' => 1080, 'width' => 1920, 'height' => 1080, 'bandwidth' => 5500000, 'avgBandwidth' => 4000000, 'codecs' => 'avc1.640028,mp4a.40.2'],
-    ['videoCodec' => 'hevc', 'shortEdgePixels' => 720, 'width' => 1280, 'height' => 720, 'bandwidth' => 1500000, 'avgBandwidth' => 1000000, 'codecs' => 'hvc1.1.6.L93.B0,mp4a.40.2'],
-    ['videoCodec' => 'hevc', 'shortEdgePixels' => 1080, 'width' => 1920, 'height' => 1080, 'bandwidth' => 3500000, 'avgBandwidth' => 2500000, 'codecs' => 'hvc1.1.6.L120.B0,mp4a.40.2'],
+    ['videoCodec' => 'h264', 'shortEdgePixels' => 360],
+    ['videoCodec' => 'h264', 'shortEdgePixels' => 720],
+    ['videoCodec' => 'h264', 'shortEdgePixels' => 1080],
+    ['videoCodec' => 'hevc', 'shortEdgePixels' => 720],
+    ['videoCodec' => 'hevc', 'shortEdgePixels' => 1080],
 ];
 
-$renditions = array_map(static function (array $spec) use ($source): array {
-    return [
-        'playlist' => sprintf('%s/%s-%d/index.m3u8', rtrim($source, '/'), $spec['videoCodec'], $spec['shortEdgePixels']),
+$allIndependent = true;
+$renditions = [];
+$initMeta = [];
+foreach ($specs as $spec) {
+    $dir = sprintf('%s/%s-%d', rtrim($source, '/'), $spec['videoCodec'], $spec['shortEdgePixels']);
+    $initMeta[$spec['videoCodec']][$spec['shortEdgePixels']] = inspectInitMetadata($dir . '/init.mp4', $spec['videoCodec']);
+    $reportPath = $dir . '/fragment-report.json';
+    if (is_file($reportPath)) {
+        $rep = json_decode(file_get_contents($reportPath), true, 512, JSON_THROW_ON_ERROR);
+        foreach ($rep as $segInfo) {
+            if (($segInfo['startsWithKeyframe'] ?? false) !== true) {
+                $allIndependent = false;
+            }
+        }
+    } else {
+        $allIndependent = false;
+    }
+    $renditions[] = [
+        'playlist' => $dir . '/index.m3u8',
         'videoCodec' => $spec['videoCodec'],
         'shortEdgePixels' => $spec['shortEdgePixels'],
     ];
-}, $specs);
+}
 
 $packager = new MediaPlaylistPackager();
 $result = $layout === 'single'
     ? $packager->packageSingleFileRenditions($renditions, $output, $versionId, $keyMaterial)
     : $packager->packageRenditions($renditions, $output, $versionId, $keyMaterial);
 
-$masterLines = ['#EXTM3U', '#EXT-X-VERSION:7', '#EXT-X-INDEPENDENT-SEGMENTS'];
+$masterLines = ['#EXTM3U', '#EXT-X-VERSION:7'];
+if ($allIndependent) {
+    $masterLines[] = '#EXT-X-INDEPENDENT-SEGMENTS';
+}
 $manifestVariants = [];
 $outputReal = realpath($output);
 
 foreach ($specs as $spec) {
-    $playlistPath = $result['playlists'][$spec['videoCodec']][$spec['shortEdgePixels']];
+    $codec = $spec['videoCodec'];
+    $edge = $spec['shortEdgePixels'];
+    $meta = $initMeta[$codec][$edge];
+    $playlistPath = $result['playlists'][$codec][$edge];
+    $bitrate = computePublishedBitrate($playlistPath, $outputReal, $layout);
     $relPlaylist = str_replace(DIRECTORY_SEPARATOR, '/', substr($playlistPath, strlen($outputReal) + 1));
+
     $masterLines[] = sprintf(
         '#EXT-X-STREAM-INF:BANDWIDTH=%d,AVERAGE-BANDWIDTH=%d,RESOLUTION=%dx%d,CODECS="%s"',
-        $spec['bandwidth'],
-        $spec['avgBandwidth'],
-        $spec['width'],
-        $spec['height'],
-        $spec['codecs']
+        $bitrate['bandwidth'],
+        $bitrate['averageBandwidth'],
+        $meta['width'],
+        $meta['height'],
+        $meta['codecs']
     );
     $masterLines[] = $relPlaylist;
     $manifestVariants[] = [
-        'videoCodec' => $spec['videoCodec'],
-        'shortEdgePixels' => $spec['shortEdgePixels'],
+        'videoCodec' => $codec,
+        'shortEdgePixels' => $edge,
+        'width' => $meta['width'],
+        'height' => $meta['height'],
+        'hasAudio' => $meta['hasAudio'],
+        'bandwidth' => $bitrate['bandwidth'],
+        'averageBandwidth' => $bitrate['averageBandwidth'],
         'playlist' => $relPlaylist,
-        'codecs' => $spec['codecs'],
+        'codecs' => $meta['codecs'],
     ];
 }
 
@@ -101,6 +332,7 @@ file_put_contents($outputReal . '/manifest.json', json_encode([
     'assetId' => $assetId,
     'keyId' => $keyId,
     'versionId' => $versionId,
+    'allIndependentSegments' => $allIndependent,
     'masterPlaylist' => 'master.m3u8',
     'objectCount' => count($result['objects']),
     'variants' => $manifestVariants,
@@ -111,5 +343,6 @@ fwrite(STDOUT, json_encode([
     'groups' => count($result['playlists']),
     'variants' => count($manifestVariants),
     'objects' => count($result['objects']),
+    'allIndependent' => $allIndependent,
     'master' => $outputReal . '/master.m3u8',
 ], JSON_THROW_ON_ERROR) . PHP_EOL);
