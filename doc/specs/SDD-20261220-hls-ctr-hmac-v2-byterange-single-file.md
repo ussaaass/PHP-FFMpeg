@@ -272,10 +272,10 @@ When a viewer opens `master.m3u8` in the browser player, the player fetches the 
 **Current status (three distinct states):**
 - **设计已确认**：全部决策（含方案 A、`init=65535`、`packageSingleFile()` + `packageSingleFileRenditions()`、`B10`、`C7`、`B14`、`B16`、`C12`）均已写入正文并完成四轮复核收口。
 - **Design confirmed:** All decisions (Option A, `init=65535`, `packageSingleFile()` + `packageSingleFileRenditions()`, `B10`, `C7`, `B14`, `B16`, and `C12`) are incorporated into the body after four review rounds.
-- **代码已实现**：**否**（先实施 Codec 基线，再实施本单文件 SDD）。
-- **Implemented in code:** **No** (the codec baseline ships first, then this single-file SDD).
-- **测试已通过**：**否**（尚未执行本功能的 PHPUnit、浏览器或 RustFS 验收；第 12/13/14 节原样保留为历史评审记录）。
-- **Tests passed:** **No** (PHPUnit, browser, and RustFS acceptance for this feature have not been run; §12, §13, and §14 are preserved as historical review records).
+- **代码已实现**：**阶段 2（PHP 打包侧）已完成**（在阶段 1 Codec 基线 `726d5a6` 之上，已实现 `MediaPlaylistPackager::packageSingleFile()`、`packageSingleFileRenditions()`、共享暂存根直写、加密 `init=65535`、`0..65534` 边界、源 `BYTERANGE` 拒绝、`EXT-X-VERSION >= 7` 及 `ftell()` / 物理大小校验；阶段 3 播放器 JS / Worker 闭合 Range、`B10`/`B14`/`B16` 尚未实施）。
+- **Implemented in code:** **Phase 2 (PHP packager) complete** (on top of Phase 1 codec baseline `726d5a6`, implemented `MediaPlaylistPackager::packageSingleFile()`, `packageSingleFileRenditions()`, direct shared-staging writes, encrypted `init=65535`, `0..65534` bounds, source `BYTERANGE` rejection, `EXT-X-VERSION >= 7`, and `ftell()` / physical size checks; Phase 3 player JS / Worker bounded Range, `B10`/`B14`/`B16` are not yet implemented).
+- **测试已通过**：**部分通过**——宿主 PHP `8.5.13` + PHPUnit `11.5.57` 执行 `CtrHmacV2Test.php`：**`OK (10 tests, 106 assertions)`**，覆盖单文件偏移连续性、加密 `init` 与分片独立解密、多档直写与中途失败清理、尾部重复键零写入及序号/源清单边界。播放器互操作、跨 2/4 GiB 实测、Docker 浏览器与 RustFS 验收**尚未执行**。
+- **Tests passed:** **Partial** — `CtrHmacV2Test.php` passed on host PHP `8.5.13` + PHPUnit `11.5.57`: **`OK (10 tests, 106 assertions)`**, covering single-file offset contiguity, independent decryption of encrypted `init` and segments, direct multi-rendition staging and failure cleanup, trailing duplicate zero-write, and sequence/source playlist boundaries. Player interop, 2/4 GiB tests, Docker browser playback, and RustFS acceptance have **not yet been run**.
 
 ## 12. 联合复评意见（2026-12-20，待维护者处理）
 ## 12. Joint review (2026-12-20, pending maintainer response)

@@ -5,6 +5,9 @@ namespace FFMpeg\Format\Hls\Encryption\CtrHmacV2;
 /** Packages one completed local fMP4 VOD media playlist without sidecars. */
 final class MediaPlaylistPackager
 {
+    public const INIT_SEGMENT_SEQUENCE = 65535;
+    public const SINGLE_FILE_MAX_MEDIA_SEQUENCE = 65534;
+
     private $encryptor;
 
     public function __construct(?Encryptor $encryptor = null)
@@ -129,26 +132,7 @@ final class MediaPlaylistPackager
 
         // Preflight all rendition entries and composite keys before creating any
         // staging directory or reading any playlist/media file (zero-write guarantee).
-        $seenKeys = [];
-        $validatedRenditions = [];
-        foreach ($renditions as $rendition) {
-            if (!isset($rendition['playlist'], $rendition['videoCodec'], $rendition['shortEdgePixels'])
-                || !is_string($rendition['playlist'])
-                || !is_string($rendition['videoCodec'])
-                || !is_int($rendition['shortEdgePixels'])) {
-                throw new \InvalidArgumentException('Each rendition requires a playlist path, videoCodec string, and integer shortEdgePixels.');
-            }
-            $codec = $rendition['videoCodec'];
-            $edge = $rendition['shortEdgePixels'];
-            InitVideoCodecValidator::assertSupportedCodec($codec);
-            if ($edge < 1 || $edge > 65535) throw new \InvalidArgumentException('shortEdgePixels must be between 1 and 65535.');
-            $compositeKey = $codec . '/' . $edge;
-            if (isset($seenKeys[$compositeKey])) {
-                throw new \InvalidArgumentException(sprintf('Duplicate rendition composite key "%s" (videoCodec=%s, shortEdgePixels=%d).', $compositeKey, $codec, $edge));
-            }
-            $seenKeys[$compositeKey] = true;
-            $validatedRenditions[] = ['playlist' => $rendition['playlist'], 'videoCodec' => $codec, 'shortEdgePixels' => $edge];
-        }
+        $validatedRenditions = self::preflightRenditions($renditions);
 
         $outputRoot = $parent . DIRECTORY_SEPARATOR . basename($outputRoot);
         $stage = $outputRoot . '.staging-' . bin2hex(random_bytes(8));
@@ -184,6 +168,350 @@ final class MediaPlaylistPackager
             self::removeDirectory($parts);
             throw $error;
         }
+    }
+
+    /**
+     * Package one completed local fMP4 VOD media playlist as a single encrypted
+     * `stream.m4s` object addressed with `#EXT-X-MAP` + `#EXT-X-BYTERANGE`.
+     *
+     * @return array{playlist:string,objects:array<int,string>}
+     */
+    public function packageSingleFile(string $sourcePlaylist, string $outputRoot, string $versionId, string $videoCodec, int $shortEdgePixels, KeyMaterial $keyMaterial): array
+    {
+        if (PHP_INT_SIZE < 8) {
+            throw new \RuntimeException('Single-file BYTERANGE packaging requires 64-bit PHP.');
+        }
+        if ($versionId === '' || !preg_match('/^[A-Za-z0-9._-]+$/', $versionId) || $versionId === '.' || $versionId === '..') {
+            throw new \InvalidArgumentException('versionId must be a safe single path component.');
+        }
+        InitVideoCodecValidator::assertSupportedCodec($videoCodec);
+        if ($shortEdgePixels < 1 || $shortEdgePixels > 65535) {
+            throw new \InvalidArgumentException('shortEdgePixels must be between 1 and 65535.');
+        }
+        if (file_exists($outputRoot)) {
+            throw new \InvalidArgumentException('The package output root must not already exist.');
+        }
+        $parent = realpath(dirname($outputRoot));
+        if ($parent === false || !is_dir($parent)) {
+            throw new \InvalidArgumentException('The output parent directory must already exist.');
+        }
+        $finalOutputRoot = $parent . DIRECTORY_SEPARATOR . basename($outputRoot);
+        $stage = $finalOutputRoot . '.staging-' . bin2hex(random_bytes(8));
+        if (!mkdir($stage, 0700)) {
+            throw new \RuntimeException('Unable to create a single-file staging package directory.');
+        }
+        try {
+            $result = $this->packageSingleFileIntoStage($sourcePlaylist, $stage, null, $versionId, $videoCodec, $shortEdgePixels, $keyMaterial);
+            if (file_exists($finalOutputRoot) || !rename($stage, $finalOutputRoot)) {
+                throw new \RuntimeException('Unable to publish the immutable single-file package output.');
+            }
+            return [
+                'playlist' => str_replace($stage, $finalOutputRoot, $result['playlist']),
+                'objects' => [str_replace($stage, $finalOutputRoot, $result['object'])],
+            ];
+        } catch (\Throwable $error) {
+            self::removeDirectory($stage);
+            throw $error;
+        }
+    }
+
+    /**
+     * Package multiple video renditions into single encrypted `stream.m4s` objects
+     * directly inside one shared staging root (no mergeDirectory re-copy).
+     *
+     * @param array<int,array{playlist:string,videoCodec:string,shortEdgePixels:int}> $renditions
+     * @return array{playlists:array<string,array<int,string>>,objects:array<int,string>}
+     */
+    public function packageSingleFileRenditions(array $renditions, string $outputRoot, string $versionId, KeyMaterial $keyMaterial): array
+    {
+        if (PHP_INT_SIZE < 8) {
+            throw new \RuntimeException('Single-file BYTERANGE packaging requires 64-bit PHP.');
+        }
+        if ($renditions === []) {
+            throw new \InvalidArgumentException('At least one media rendition is required.');
+        }
+        if ($versionId === '' || !preg_match('/^[A-Za-z0-9._-]+$/', $versionId) || $versionId === '.' || $versionId === '..') {
+            throw new \InvalidArgumentException('versionId must be a safe single path component.');
+        }
+        if (file_exists($outputRoot)) {
+            throw new \InvalidArgumentException('The package output root must not already exist.');
+        }
+        $parent = realpath(dirname($outputRoot));
+        if ($parent === false || !is_dir($parent)) {
+            throw new \InvalidArgumentException('The output parent directory must already exist.');
+        }
+
+        // Preflight all arguments and composite keys before creating any staging
+        // directory or reading any playlist/media file (zero-write guarantee).
+        $validatedRenditions = self::preflightRenditions($renditions);
+
+        $finalOutputRoot = $parent . DIRECTORY_SEPARATOR . basename($outputRoot);
+        $stage = $finalOutputRoot . '.staging-' . bin2hex(random_bytes(8));
+        if (!mkdir($stage, 0700)) {
+            throw new \RuntimeException('Unable to create a single-file rendition staging directory.');
+        }
+        $playlistPaths = [];
+        $objectPaths = [];
+        try {
+            foreach ($validatedRenditions as $rendition) {
+                $codec = $rendition['videoCodec'];
+                $edge = $rendition['shortEdgePixels'];
+                $playlistRelativeDir = 'renditions' . DIRECTORY_SEPARATOR . $codec . DIRECTORY_SEPARATOR . (string) $edge;
+                $result = $this->packageSingleFileIntoStage($rendition['playlist'], $stage, $playlistRelativeDir, $versionId, $codec, $edge, $keyMaterial);
+                $playlistPaths[$codec][$edge] = str_replace($stage, $finalOutputRoot, $result['playlist']);
+                $objectPaths[] = str_replace($stage, $finalOutputRoot, $result['object']);
+            }
+            if (file_exists($finalOutputRoot) || !rename($stage, $finalOutputRoot)) {
+                throw new \RuntimeException('Unable to publish the immutable single-file rendition package.');
+            }
+            return ['playlists' => $playlistPaths, 'objects' => $objectPaths];
+        } catch (\Throwable $error) {
+            self::removeDirectory($stage);
+            throw $error;
+        }
+    }
+
+    /**
+     * Validate all rendition entries and deduplicate `(videoCodec, shortEdgePixels)` keys.
+     *
+     * @param array<int,array<string,mixed>> $renditions
+     * @return array<int,array{playlist:string,videoCodec:string,shortEdgePixels:int}>
+     */
+    private static function preflightRenditions(array $renditions): array
+    {
+        $seenKeys = [];
+        $validated = [];
+        foreach ($renditions as $rendition) {
+            if (!isset($rendition['playlist'], $rendition['videoCodec'], $rendition['shortEdgePixels'])
+                || !is_string($rendition['playlist'])
+                || !is_string($rendition['videoCodec'])
+                || !is_int($rendition['shortEdgePixels'])) {
+                throw new \InvalidArgumentException('Each rendition requires a playlist path, videoCodec string, and integer shortEdgePixels.');
+            }
+            $codec = $rendition['videoCodec'];
+            $edge = $rendition['shortEdgePixels'];
+            InitVideoCodecValidator::assertSupportedCodec($codec);
+            if ($edge < 1 || $edge > 65535) {
+                throw new \InvalidArgumentException('shortEdgePixels must be between 1 and 65535.');
+            }
+            $compositeKey = $codec . '/' . $edge;
+            if (isset($seenKeys[$compositeKey])) {
+                throw new \InvalidArgumentException(sprintf('Duplicate rendition composite key "%s" (videoCodec=%s, shortEdgePixels=%d).', $compositeKey, $codec, $edge));
+            }
+            $seenKeys[$compositeKey] = true;
+            $validated[] = ['playlist' => $rendition['playlist'], 'videoCodec' => $codec, 'shortEdgePixels' => $edge];
+        }
+
+        return $validated;
+    }
+
+    /**
+     * Stream-encrypt one VOD rendition directly into `$stageRoot` as a single `stream.m4s`.
+     *
+     * @return array{playlist:string,object:string}
+     */
+    private function packageSingleFileIntoStage(
+        string $sourcePlaylist,
+        string $stageRoot,
+        ?string $playlistRelativeDir,
+        string $versionId,
+        string $videoCodec,
+        int $shortEdgePixels,
+        KeyMaterial $keyMaterial
+    ): array {
+        $resolvedPlaylist = realpath($sourcePlaylist) ?: '';
+        if ($resolvedPlaylist === '' || !is_file($resolvedPlaylist)) {
+            throw new \InvalidArgumentException('The source media playlist must be an existing local file.');
+        }
+        $sourceRoot = dirname($resolvedPlaylist);
+        $lines = file($resolvedPlaylist, FILE_IGNORE_NEW_LINES);
+        if ($lines === false || $lines === [] || trim($lines[0]) !== '#EXTM3U') {
+            throw new \UnexpectedValueException('Invalid HLS media playlist.');
+        }
+
+        $mediaSequence = 0;
+        $hasEndList = false;
+        $hasExtInf = false;
+        $hasVersion = false;
+        $mapSource = null;
+        $segments = [];
+        $parsedLines = [];
+
+        foreach ($lines as $line) {
+            $trimmed = trim($line);
+            if (strpos($trimmed, '#EXT-X-BYTERANGE:') === 0) {
+                throw new \InvalidArgumentException('Source playlists with existing EXT-X-BYTERANGE tags are not supported in single-file mode.');
+            }
+            if (preg_match('/^#EXT-X-VERSION:(\d+)$/', $trimmed, $matches)) {
+                $hasVersion = true;
+                $version = max(7, (int) $matches[1]);
+                $parsedLines[] = ['kind' => 'line', 'value' => '#EXT-X-VERSION:' . $version];
+                continue;
+            }
+            if (preg_match('/^#EXT-X-MEDIA-SEQUENCE:(\d+)$/', $trimmed, $matches)) {
+                $mediaSequence = (int) $matches[1];
+                $parsedLines[] = ['kind' => 'line', 'value' => $line];
+                continue;
+            }
+            if ($trimmed === '#EXT-X-ENDLIST') {
+                $hasEndList = true;
+                $parsedLines[] = ['kind' => 'line', 'value' => $line];
+                continue;
+            }
+            if (strpos($trimmed, '#EXTINF:') === 0) {
+                $hasExtInf = true;
+                $parsedLines[] = ['kind' => 'line', 'value' => $line];
+                continue;
+            }
+            if (strpos($trimmed, '#EXT-X-MAP:') === 0) {
+                if ($mapSource !== null) {
+                    throw new \UnexpectedValueException('Single-file mode requires exactly one EXT-X-MAP tag.');
+                }
+                if ($segments !== []) {
+                    throw new \UnexpectedValueException('EXT-X-MAP must appear before the first media segment.');
+                }
+                if (preg_match('/(?:^|,)\s*BYTERANGE=/i', substr($trimmed, strpos($trimmed, ':') + 1))) {
+                    throw new \InvalidArgumentException('Source EXT-X-MAP with existing BYTERANGE is not supported in single-file mode.');
+                }
+                $mapUri = self::attribute($trimmed, 'URI');
+                $mapSource = self::resolveLocal($sourceRoot, $mapUri);
+                $parsedLines[] = ['kind' => 'map'];
+                continue;
+            }
+            if ($trimmed !== '' && $trimmed[0] !== '#') {
+                if (!$hasExtInf) {
+                    throw new \UnexpectedValueException('Each media object URI must follow an EXTINF line.');
+                }
+                $segments[] = self::resolveLocal($sourceRoot, $trimmed);
+                $parsedLines[] = ['kind' => 'segment', 'index' => count($segments) - 1];
+                $hasExtInf = false;
+                continue;
+            }
+            $parsedLines[] = ['kind' => 'line', 'value' => $line];
+        }
+
+        if (!$hasEndList || $hasExtInf || $segments === []) {
+            throw new \UnexpectedValueException('Only complete non-empty VOD playlists ending in EXT-X-ENDLIST can be packaged.');
+        }
+        if ($mapSource === null) {
+            throw new \UnexpectedValueException('Single-file mode requires an EXT-X-MAP initialization segment.');
+        }
+        $lastSequence = $mediaSequence + count($segments) - 1;
+        if ($mediaSequence < 0 || $lastSequence > self::SINGLE_FILE_MAX_MEDIA_SEQUENCE) {
+            throw new \OutOfRangeException(sprintf(
+                'Single-file media sequence range %d..%d exceeds the reserved init limit (%d).',
+                $mediaSequence,
+                $lastSequence,
+                self::SINGLE_FILE_MAX_MEDIA_SEQUENCE
+            ));
+        }
+
+        $mapBytes = file_get_contents($mapSource);
+        if ($mapBytes === false) {
+            throw new \RuntimeException('Unable to read the initialization segment.');
+        }
+        InitVideoCodecValidator::assertMatchesCodec($mapBytes, $videoCodec);
+
+        $assetHex = self::assetIdHex($keyMaterial->getAssetId());
+        $relativeStream = 'media/' . $assetHex . '/' . $keyMaterial->getKeyId() . '/' . $versionId . '/' . $videoCodec . '/' . $shortEdgePixels . '/stream.m4s';
+        $rootRelativeUri = '/' . $relativeStream;
+        $targetStream = $stageRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relativeStream);
+        $targetDir = dirname($targetStream);
+        if (!is_dir($targetDir) && !mkdir($targetDir, 0700, true) && !is_dir($targetDir)) {
+            throw new \RuntimeException('Unable to create encrypted single-file object directory.');
+        }
+
+        $destination = @fopen($targetStream, 'xb');
+        if ($destination === false) {
+            throw new \RuntimeException('Refusing to overwrite an existing single-file package object.');
+        }
+
+        $offset = 0;
+        $initRange = null;
+        $segmentRanges = [];
+        try {
+            $initStream = fopen('php://temp', 'w+b');
+            if ($initStream === false) {
+                throw new \RuntimeException('Unable to open temporary stream for init encryption.');
+            }
+            try {
+                fwrite($initStream, $mapBytes);
+                rewind($initStream);
+                $this->encryptor->encryptStream($initStream, $destination, $keyMaterial, $shortEdgePixels, self::INIT_SEGMENT_SEQUENCE);
+            } finally {
+                fclose($initStream);
+            }
+            $afterInit = self::checkedFtell($destination);
+            $initLength = $afterInit - $offset;
+            if ($initLength <= 0) {
+                throw new \RuntimeException('Encrypted init segment produced an invalid byte length.');
+            }
+            $initRange = $initLength . '@' . $offset;
+            $offset = $afterInit;
+
+            foreach ($segments as $index => $segmentPath) {
+                $input = fopen($segmentPath, 'rb');
+                if ($input === false) {
+                    throw new \RuntimeException('Unable to open a source media segment.');
+                }
+                try {
+                    $this->encryptor->encryptStream($input, $destination, $keyMaterial, $shortEdgePixels, $mediaSequence + $index);
+                } finally {
+                    fclose($input);
+                }
+                $afterSeg = self::checkedFtell($destination);
+                $segLength = $afterSeg - $offset;
+                if ($segLength <= 0) {
+                    throw new \RuntimeException('Encrypted media segment produced an invalid byte length.');
+                }
+                $segmentRanges[$index] = $segLength . '@' . $offset;
+                $offset = $afterSeg;
+            }
+        } catch (\Throwable $error) {
+            fclose($destination);
+            @unlink($targetStream);
+            throw $error;
+        }
+        fclose($destination);
+
+        clearstatcache(true, $targetStream);
+        $physicalSize = filesize($targetStream);
+        if ($physicalSize === false || $physicalSize !== $offset) {
+            @unlink($targetStream);
+            throw new \RuntimeException('Single-file object size does not match accumulated BYTERANGE end offset.');
+        }
+
+        $rewritten = [];
+        foreach ($parsedLines as $idx => $entry) {
+            if ($entry['kind'] === 'map') {
+                $rewritten[] = '#EXT-X-MAP:URI="' . $rootRelativeUri . '",BYTERANGE="' . $initRange . '"';
+            } elseif ($entry['kind'] === 'segment') {
+                $rewritten[] = '#EXT-X-BYTERANGE:' . $segmentRanges[$entry['index']];
+                $rewritten[] = $rootRelativeUri;
+            } else {
+                $rewritten[] = $entry['value'];
+                if ($idx === 0 && !$hasVersion) {
+                    $rewritten[] = '#EXT-X-VERSION:7';
+                }
+            }
+        }
+
+        $playlistPath = $playlistRelativeDir === null
+            ? $stageRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, self::relativeUri($sourceRoot, $resolvedPlaylist))
+            : $stageRoot . DIRECTORY_SEPARATOR . $playlistRelativeDir . DIRECTORY_SEPARATOR . basename($resolvedPlaylist);
+        self::writeExclusive($playlistPath, implode("\n", $rewritten) . "\n");
+
+        return ['playlist' => $playlistPath, 'object' => $targetStream];
+    }
+
+    private static function checkedFtell($stream): int
+    {
+        $position = ftell($stream);
+        if ($position === false) {
+            throw new \RuntimeException('Unable to determine current byte offset in single-file stream.');
+        }
+
+        return $position;
     }
 
     /** Merge a package tree without overwriting any path; `$excluded` excludes top-level names. */

@@ -204,6 +204,193 @@ class CtrHmacV2Test extends TestCase
         }
     }
 
+    public function testSingleFilePackagingAndByteRangeContiguity(): void
+    {
+        $root = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'phpffmpeg-ctr-v2-sf-' . bin2hex(random_bytes(6));
+        $source = $root . DIRECTORY_SEPARATOR . 'source';
+        mkdir($source, 0700, true);
+        $init = $this->buildInitSegment(['vide' => ['avc1'], 'soun' => ['mp4a']]);
+        $seg1 = pack('N', 8) . 'moof' . pack('N', 12) . 'mdat1234';
+        $seg2 = pack('N', 8) . 'moof' . pack('N', 14) . 'mdatabcdef';
+        file_put_contents($source . '/init.mp4', $init);
+        file_put_contents($source . '/seg1.m4s', $seg1);
+        file_put_contents($source . '/seg2.m4s', $seg2);
+        file_put_contents($source . '/index.m3u8', "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4.0,\nseg1.m4s\n#EXTINF:4.0,\nseg2.m4s\n#EXT-X-ENDLIST\n");
+
+        $material = new KeyMaterial('42', 7, str_repeat("\x33", 32));
+        $packager = new MediaPlaylistPackager();
+        $encryptor = new Encryptor();
+        $output = $root . DIRECTORY_SEPARATOR . 'single';
+        try {
+            $result = $packager->packageSingleFile($source . '/index.m3u8', $output, 'release-sf-1', 'h264', 720, $material);
+            self::assertCount(1, $result['objects']);
+            self::assertSame('stream.m4s', basename($result['objects'][0]));
+            self::assertFileDoesNotExist($output . '/init.mp4');
+            self::assertFileDoesNotExist($result['objects'][0] . '.json');
+
+            $expectedUri = '/media/000000000000002a/7/release-sf-1/h264/720/stream.m4s';
+            $playlist = file_get_contents($result['playlist']);
+            self::assertStringContainsString('#EXT-X-VERSION:7', $playlist);
+            self::assertSame(1, preg_match('/#EXT-X-MAP:URI="([^"]+)",BYTERANGE="(\d+)@(\d+)"/', $playlist, $mapMatch));
+            self::assertSame($expectedUri, $mapMatch[1]);
+            $initLen = (int) $mapMatch[2];
+            $initOff = (int) $mapMatch[3];
+            self::assertSame(0, $initOff);
+
+            self::assertSame(2, preg_match_all('/#EXT-X-BYTERANGE:(\d+)@(\d+)\R([^\r\n]+)/', $playlist, $segMatches, PREG_SET_ORDER));
+            $streamBytes = file_get_contents($result['objects'][0]);
+            $fileSize = strlen($streamBytes);
+            self::assertSame($init, $encryptor->decrypt(substr($streamBytes, $initOff, $initLen), $material));
+
+            $expectedOffset = $initLen;
+            foreach ([$seg1, $seg2] as $i => $clearSeg) {
+                $len = (int) $segMatches[$i][1];
+                $off = (int) $segMatches[$i][2];
+                $uri = $segMatches[$i][3];
+                self::assertSame($expectedUri, $uri);
+                self::assertSame($expectedOffset, $off);
+                self::assertSame($clearSeg, $encryptor->decrypt(substr($streamBytes, $off, $len), $material));
+                $expectedOffset += $len;
+            }
+            // Exclusive final endpoint equals physical file size (last byte index is fileSize - 1).
+            self::assertSame($fileSize, $expectedOffset);
+
+            // Preserve higher EXT-X-VERSION from source playlist.
+            file_put_contents($source . '/index-v8.m3u8', "#EXTM3U\n#EXT-X-VERSION:8\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4.0,\nseg1.m4s\n#EXT-X-ENDLIST\n");
+            $v8Result = $packager->packageSingleFile($source . '/index-v8.m3u8', $root . '/single-v8', 'release-sf-v8', 'h264', 720, $material);
+            self::assertStringContainsString('#EXT-X-VERSION:8', file_get_contents($v8Result['playlist']));
+        } finally {
+            $this->removeDirectory($root);
+        }
+    }
+
+    public function testSingleFileRenditionsDirectStagingAndFailureCleanup(): void
+    {
+        $root = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'phpffmpeg-ctr-v2-sfr-' . bin2hex(random_bytes(6));
+        $source = $root . DIRECTORY_SEPARATOR . 'source';
+        foreach (['h264-360', 'h264-720', 'hevc-720', 'hev1-bad'] as $dir) {
+            mkdir($source . '/' . $dir, 0700, true);
+            file_put_contents($source . '/' . $dir . '/seg.m4s', pack('N', 8) . 'moof' . pack('N', 9) . 'mdatx');
+            file_put_contents($source . '/' . $dir . '/index.m3u8', "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4.0,\nseg.m4s\n#EXT-X-ENDLIST\n");
+        }
+        file_put_contents($source . '/h264-360/init.mp4', $this->buildInitSegment(['vide' => ['avc1']]));
+        file_put_contents($source . '/h264-720/init.mp4', $this->buildInitSegment(['vide' => ['avc1']]));
+        file_put_contents($source . '/hevc-720/init.mp4', $this->buildInitSegment(['vide' => ['hvc1']]));
+        file_put_contents($source . '/hev1-bad/init.mp4', $this->buildInitSegment(['vide' => ['hev1']]));
+
+        $material = new KeyMaterial('42', 7, str_repeat("\x44", 32));
+        $packager = new MediaPlaylistPackager();
+        try {
+            $multi = $packager->packageSingleFileRenditions([
+                ['playlist' => $source . '/h264-360/index.m3u8', 'videoCodec' => 'h264', 'shortEdgePixels' => 360],
+                ['playlist' => $source . '/h264-720/index.m3u8', 'videoCodec' => 'h264', 'shortEdgePixels' => 720],
+                ['playlist' => $source . '/hevc-720/index.m3u8', 'videoCodec' => 'hevc', 'shortEdgePixels' => 720],
+            ], $root . '/multi-sf', 'release-sfr-1', $material);
+
+            self::assertCount(3, $multi['objects']);
+            self::assertCount(2, $multi['playlists']);
+            self::assertCount(2, $multi['playlists']['h264']);
+            self::assertCount(1, $multi['playlists']['hevc']);
+            foreach ($multi['objects'] as $obj) {
+                self::assertSame('stream.m4s', basename($obj));
+                self::assertStringNotContainsString('.staging-', $obj);
+                self::assertFileExists($obj);
+            }
+            self::assertFileExists($root . '/multi-sf/media/000000000000002a/7/release-sfr-1/h264/360/stream.m4s');
+            self::assertFileExists($root . '/multi-sf/media/000000000000002a/7/release-sfr-1/h264/720/stream.m4s');
+            self::assertFileExists($root . '/multi-sf/media/000000000000002a/7/release-sfr-1/hevc/720/stream.m4s');
+
+            // Failure in the second rendition (hev1) must remove staging and not publish rendition one.
+            $failedOutput = $root . '/multi-sf-fail';
+            try {
+                $packager->packageSingleFileRenditions([
+                    ['playlist' => $source . '/h264-720/index.m3u8', 'videoCodec' => 'h264', 'shortEdgePixels' => 720],
+                    ['playlist' => $source . '/hev1-bad/index.m3u8', 'videoCodec' => 'hevc', 'shortEdgePixels' => 720],
+                ], $failedOutput, 'release-sfr-fail', $material);
+                self::fail('hev1 second rendition must fail.');
+            } catch (\UnexpectedValueException $expected) {
+                self::assertStringContainsString('hev1', $expected->getMessage());
+            }
+            self::assertFileDoesNotExist($failedOutput);
+            self::assertSame([], glob($failedOutput . '.staging-*') ?: []);
+
+            // Trailing duplicate composite key fails before reading missing first source (zero writes).
+            $dupRoot = $root . '/dup-check';
+            mkdir($dupRoot, 0700, true);
+            try {
+                $packager->packageSingleFileRenditions([
+                    ['playlist' => $dupRoot . '/missing.m3u8', 'videoCodec' => 'h264', 'shortEdgePixels' => 720],
+                    ['playlist' => $source . '/hevc-720/index.m3u8', 'videoCodec' => 'hevc', 'shortEdgePixels' => 720],
+                    ['playlist' => $source . '/h264-720/index.m3u8', 'videoCodec' => 'h264', 'shortEdgePixels' => 720],
+                ], $dupRoot . '/out', 'release-sfr-dup', $material);
+                self::fail('Duplicate composite key must fail preflight.');
+            } catch (\InvalidArgumentException $expected) {
+                self::assertStringContainsString('h264', $expected->getMessage());
+                self::assertStringContainsString('720', $expected->getMessage());
+            }
+            self::assertSame([], array_values(array_diff(scandir($dupRoot) ?: [], ['.', '..'])));
+        } finally {
+            $this->removeDirectory($root);
+        }
+    }
+
+    public function testSingleFileMediaSequenceBoundariesAndRejections(): void
+    {
+        $root = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'phpffmpeg-ctr-v2-sf-seq-' . bin2hex(random_bytes(6));
+        $source = $root . DIRECTORY_SEPARATOR . 'source';
+        mkdir($source, 0700, true);
+        file_put_contents($source . '/init.mp4', $this->buildInitSegment(['vide' => ['avc1']]));
+        file_put_contents($source . '/seg.m4s', pack('N', 8) . 'moof');
+        $packager = new MediaPlaylistPackager();
+        $material = new KeyMaterial('42', 7, str_repeat("\x55", 32));
+        try {
+            // Start 17 and 65534 (single segment) succeed; EXT-X-MEDIA-SEQUENCE preserved.
+            foreach ([17, 65534] as $seq) {
+                file_put_contents($source . '/ok.m3u8', "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXT-X-MEDIA-SEQUENCE:$seq\n#EXTINF:4.0,\nseg.m4s\n#EXT-X-ENDLIST\n");
+                $res = $packager->packageSingleFile($source . '/ok.m3u8', $root . '/ok-' . $seq, 'release-ok-' . $seq, 'h264', 720, $material);
+                self::assertStringContainsString('#EXT-X-MEDIA-SEQUENCE:' . $seq, file_get_contents($res['playlist']));
+            }
+
+            // 65534 with two segments overflows into reserved init sequence 65535.
+            file_put_contents($source . '/overflow2.m3u8', "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXT-X-MEDIA-SEQUENCE:65534\n#EXTINF:4.0,\nseg.m4s\n#EXTINF:4.0,\nseg.m4s\n#EXT-X-ENDLIST\n");
+            try {
+                $packager->packageSingleFile($source . '/overflow2.m3u8', $root . '/ov2', 'release-ov2', 'h264', 720, $material);
+                self::fail('65534 with 2 segments must overflow.');
+            } catch (\OutOfRangeException $expected) {
+                self::assertStringContainsString('65534', $expected->getMessage());
+            }
+
+            // 65535 with one segment is reserved for init in single-file mode.
+            file_put_contents($source . '/overflow1.m3u8', "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXT-X-MEDIA-SEQUENCE:65535\n#EXTINF:4.0,\nseg.m4s\n#EXT-X-ENDLIST\n");
+            try {
+                $packager->packageSingleFile($source . '/overflow1.m3u8', $root . '/ov1', 'release-ov1', 'h264', 720, $material);
+                self::fail('65535 must be rejected in single-file mode.');
+            } catch (\OutOfRangeException $expected) {
+                self::assertStringContainsString('65534', $expected->getMessage());
+            }
+
+            // Reject source BYTERANGE, MAP BYTERANGE, missing MAP, and late MAP.
+            $badPlaylists = [
+                'source media BYTERANGE' => ["#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4.0,\n#EXT-X-BYTERANGE:12@0\nseg.m4s\n#EXT-X-ENDLIST\n", \InvalidArgumentException::class],
+                'source MAP BYTERANGE' => ["#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\",BYTERANGE=\"12@0\"\n#EXTINF:4.0,\nseg.m4s\n#EXT-X-ENDLIST\n", \InvalidArgumentException::class],
+                'missing MAP' => ["#EXTM3U\n#EXTINF:4.0,\nseg.m4s\n#EXT-X-ENDLIST\n", \UnexpectedValueException::class],
+                'late MAP' => ["#EXTM3U\n#EXTINF:4.0,\nseg.m4s\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXT-X-ENDLIST\n", \UnexpectedValueException::class],
+            ];
+            foreach ($badPlaylists as $label => [$content, $exceptionClass]) {
+                $path = $source . '/bad-' . md5($label) . '.m3u8';
+                file_put_contents($path, $content);
+                try {
+                    $packager->packageSingleFile($path, $root . '/bad-' . md5($label), 'release-bad', 'h264', 720, $material);
+                    self::fail('Expected rejection: ' . $label);
+                } catch (\Throwable $error) {
+                    self::assertInstanceOf($exceptionClass, $error, $label);
+                }
+            }
+        } finally {
+            $this->removeDirectory($root);
+        }
+    }
+
     /**
      * Build a structurally valid minimal fMP4 init segment for unit tests.
      *
