@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createCipheriv, createHmac, hkdfSync } from 'node:crypto';
-import { V2CtrFragmentLoader } from '../src/v2-fragment-loader.js';
-import { PlaybackProfile, RequestPurpose } from '../src/constants.js';
+import { V2CtrFragmentLoader, validateMaxIncompleteMediaUnitBytes } from '../src/v2-fragment-loader.js';
+import { MediaUnitBuffer, PlaybackProfile, RequestPurpose } from '../src/constants.js';
 
 const masterKey = Buffer.from(Array.from({ length: 32 }, (_value, index) => index));
 const info = {
@@ -170,3 +170,171 @@ await assert.rejects(runObject(wireChunks, () => {}, 'auth-denied'), /Media auth
 await assert.rejects(runObject(wireChunks, () => {}, 'retry-limit'), /Range resumption limit exceeded/);
 
 console.log('CTR/HMAC V2 loader streams authenticated MP4 units without sidecars and fails closed on tampering.');
+
+// --- Phase 3: Single-file bounded BYTERANGE, initSegment, B10/B14, B11/B16 ---
+
+// 1. B14 validation matrix
+assert.equal(validateMaxIncompleteMediaUnitBytes(undefined), MediaUnitBuffer.DEFAULT_MAX_INCOMPLETE_BYTES);
+assert.equal(validateMaxIncompleteMediaUnitBytes(MediaUnitBuffer.MAXIMUM_INCOMPLETE_BYTES), MediaUnitBuffer.MAXIMUM_INCOMPLETE_BYTES);
+for (const bad of [0, -1, 1.5, MediaUnitBuffer.MAXIMUM_INCOMPLETE_BYTES + 1, NaN, Infinity, '16777216']) {
+  assert.throws(() => validateMaxIncompleteMediaUnitBytes(bad), RangeError);
+}
+
+// 2. B2: 0/0 defaults to multi-file (no Range header); malformed bounds issue zero fetches
+{
+  const reqs = [];
+  globalThis.fetch = async (url, init) => {
+    reqs.push({ url: String(url), headers: new Headers(init.headers) });
+    return new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array(encrypted.object)); c.close(); } }), {
+      status: 200,
+      headers: { 'content-length': String(encrypted.object.length), etag: '"zero-zero"' },
+    });
+  };
+  const loader = new V2CtrFragmentLoader({ playbackInfo: info, masterKey: new Uint8Array(masterKey) });
+  try {
+    await new Promise((resolve, reject) => loader.load(
+      { url: 'https://cdn.example.test/media/legacy.m4s', rangeStart: 0, rangeEnd: 0, frag: { level: 0, sn: 0 } },
+      {},
+      { onProgress: () => {}, onSuccess: resolve, onError: e => reject(new Error(e.text)), onAbort: () => reject(new Error('abort')) },
+    ));
+    assert.equal(reqs.length, 1);
+    assert.equal(reqs[0].headers.get('range'), null, '0/0 must behave as legacy multi-file without Range');
+  } finally {
+    loader.destroy();
+    globalThis.fetch = originalFetch;
+  }
+
+  for (const badBounds of [
+    { rangeStart: 0 },
+    { rangeEnd: 100 },
+    { rangeStart: -1, rangeEnd: 100 },
+    { rangeStart: 10, rangeEnd: 10 },
+    { rangeStart: 20, rangeEnd: 10 },
+    { rangeStart: 0.5, rangeEnd: 100 },
+    { rangeStart: 0, rangeEnd: Number.MAX_SAFE_INTEGER + 1 },
+  ]) {
+    let fetchCalls = 0;
+    globalThis.fetch = async () => { fetchCalls += 1; throw new Error('must not fetch'); };
+    const badLoader = new V2CtrFragmentLoader({ playbackInfo: info, masterKey: new Uint8Array(masterKey) });
+    try {
+      await assert.rejects(
+        new Promise((resolve, reject) => badLoader.load(
+          { url: 'https://cdn.example.test/media/bad.m4s', ...badBounds, frag: { level: 0, sn: 0 } },
+          {},
+          { onProgress: () => {}, onSuccess: resolve, onError: e => reject(new Error(e.text)), onAbort: () => reject(new Error('abort')) },
+        )),
+        /PLAYER_SEGMENT_RANGE_INVALID/,
+      );
+      assert.equal(fetchCalls, 0, 'malformed range bounds must trigger zero fetches');
+    } finally {
+      badLoader.destroy();
+      globalThis.fetch = originalFetch;
+    }
+  }
+}
+
+// 3. Single-file stream.m4s containing encrypted init + seg1 + seg2
+const initClear = Buffer.concat([
+  box('ftyp', Buffer.concat([Buffer.from('isom', 'ascii'), Buffer.from([0, 0, 2, 0]), Buffer.from('isomiso6', 'ascii')])),
+  box('moov', box('trak', box('mdia', Buffer.alloc(8)))),
+]);
+const encInit = makeObject(initClear);
+const encSeg = encrypted;
+const singleStream = Buffer.concat([encInit.object, encSeg.object]);
+const initStart = 0;
+const initEnd = encInit.object.length;
+const segStart = initEnd;
+const segEnd = singleStream.length;
+
+const sharedVersions = new Map();
+const singleFileUrl1 = 'https://cdn.example.test/media/000000000000002a/7/r1/h264/720/stream.m4s?sig=one';
+const singleFileUrl2 = 'https://cdn.example.test/media/000000000000002a/7/r1/h264/720/stream.m4s?sig=two';
+
+async function runBoundedSlice({ url, start, end, sn, etag = '"single-etag-v1"', objectVersions = sharedVersions, resolveMediaObjectId = null, interruptTwice = false }) {
+  const reqs = [];
+  globalThis.fetch = async (reqUrl, init) => {
+    const reqHeaders = new Headers(init.headers);
+    reqs.push({ url: String(reqUrl), headers: reqHeaders });
+    const rangeHeader = reqHeaders.get('range') || '';
+    const match = /^bytes=(\d+)-(\d+)$/.exec(rangeHeader);
+    assert.ok(match, `expected bounded Range header, got "${rangeHeader}"`);
+    const rStart = Number(match[1]);
+    const rEnd = Number(match[2]);
+    let slice = singleStream.subarray(rStart, rEnd + 1);
+    const fullLen = slice.length;
+    if (interruptTwice && reqs.length <= 2) {
+      // Truncate each of the first two responses to force two successive resumptions.
+      const cut = reqs.length === 1 ? 40 + encSeg.recordChunks[0].length : 10;
+      slice = slice.subarray(0, Math.min(cut, slice.length));
+    }
+    return new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array(slice)); c.close(); } }), {
+      status: 206,
+      headers: {
+        'content-range': `bytes ${rStart}-${rEnd}/${singleStream.length}`,
+        'content-length': String(fullLen),
+        etag,
+        'content-encoding': 'identity',
+      },
+    });
+  };
+  const progress = [];
+  const loader = new V2CtrFragmentLoader({
+    playbackInfo: info,
+    masterKey: new Uint8Array(masterKey),
+    objectVersions,
+    resolveMediaObjectId,
+  });
+  try {
+    const res = await new Promise((resolve, reject) => loader.load(
+      { url, rangeStart: start, rangeEnd: end, frag: { level: 0, sn } },
+      {},
+      {
+        onProgress: (_s, _c, data) => progress.push(Buffer.from(data)),
+        onSuccess: payload => resolve(payload),
+        onError: e => reject(new Error(e.text)),
+        onAbort: () => reject(new Error('unexpected abort')),
+      },
+    ));
+    return { reqs, progress, data: Buffer.from(res.data) };
+  } finally {
+    loader.destroy();
+    globalThis.fetch = originalFetch;
+  }
+}
+
+// 3a. Encrypted initSegment: no If-Range on initial request, 0 onProgress, full plaintext in onSuccess.data
+const initOut = await runBoundedSlice({ url: singleFileUrl1, start: initStart, end: initEnd, sn: 'initSegment' });
+assert.equal(initOut.reqs.length, 1);
+assert.equal(initOut.reqs[0].headers.get('range'), `bytes=0-${initEnd - 1}`);
+assert.equal(initOut.reqs[0].headers.get('if-range'), null, 'initial bounded request must omit If-Range');
+assert.equal(initOut.progress.length, 0, 'initSegment must never emit via onProgress');
+assert.deepEqual(initOut.data, initClear, 'initSegment must return full verified plaintext via onSuccess.data');
+
+// 3b. Bounded media slice with refreshed signature + two successive resumptions from nonzero offset
+const segOut = await runBoundedSlice({ url: singleFileUrl2, start: segStart, end: segEnd, sn: 0, interruptTwice: true });
+assert.equal(segOut.reqs.length, 3, 'expected initial bounded fetch + two successive resumptions');
+assert.equal(segOut.reqs[0].headers.get('range'), `bytes=${segStart}-${segEnd - 1}`);
+assert.equal(segOut.reqs[0].headers.get('if-range'), null);
+assert.equal(segOut.reqs[1].headers.get('range'), `bytes=${segStart + 40 + encSeg.recordChunks[0].length}-${segEnd - 1}`);
+assert.equal(segOut.reqs[1].headers.get('if-range'), '"single-etag-v1"');
+assert.equal(segOut.reqs[2].headers.get('if-range'), '"single-etag-v1"');
+assert.deepEqual(segOut.progress, [firstClear, secondClear]);
+assert.equal(segOut.data.byteLength, 0);
+
+// 3c. Cross-slice ETag mismatch detected via session objectVersions
+await assert.rejects(
+  runBoundedSlice({ url: singleFileUrl2, start: segStart, end: segEnd, sn: 1, etag: '"single-etag-v2"' }),
+  /PLAYER_SEGMENT_VERSION_MISMATCH/,
+);
+
+// 3d. resolveMediaObjectId throw or empty string fails closed
+await assert.rejects(
+  runBoundedSlice({ url: singleFileUrl1, start: initStart, end: initEnd, sn: 'initSegment', resolveMediaObjectId: () => { throw new Error('boom'); } }),
+  /PLAYER_SEGMENT_VERSION_MISMATCH/,
+);
+await assert.rejects(
+  runBoundedSlice({ url: singleFileUrl1, start: initStart, end: initEnd, sn: 'initSegment', resolveMediaObjectId: () => '   ' }),
+  /PLAYER_SEGMENT_VERSION_MISMATCH/,
+);
+
+console.log('CTR/HMAC V2 single-file BYTERANGE, initSegment, B10/B14, and B11/B16 checks passed.');

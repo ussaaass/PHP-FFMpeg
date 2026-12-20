@@ -1,6 +1,6 @@
 import Hls from 'hls.js';
-import { V2CtrFragmentLoader } from './v2-fragment-loader.js';
-import { KeyRequestTimeout, PlaybackProfile, PlayerErrorCode, RequestPurpose } from './constants.js';
+import { V2CtrFragmentLoader, validateMaxIncompleteMediaUnitBytes } from './v2-fragment-loader.js';
+import { KeyRequestTimeout, MediaUnitBuffer, PlaybackProfile, PlayerErrorCode, RequestPurpose } from './constants.js';
 import { startPlaybackSession } from './playback-session.js';
 import { HlsCtrPlayerError } from './errors.js';
 import { classifyHlsError, redactDiagnostic } from './error-classification.js';
@@ -11,6 +11,10 @@ export class HlsCtrPlayer {
     const keyRequestTimeoutMilliseconds = options.keyRequestTimeoutMilliseconds ?? KeyRequestTimeout.DEFAULT_MILLISECONDS;
     if (!Number.isInteger(keyRequestTimeoutMilliseconds) || keyRequestTimeoutMilliseconds < 1 || keyRequestTimeoutMilliseconds > KeyRequestTimeout.MAXIMUM_MILLISECONDS) {
       throw new RangeError(`keyRequestTimeoutMilliseconds must be an integer from 1 to ${KeyRequestTimeout.MAXIMUM_MILLISECONDS}`);
+    }
+    const maxIncompleteMediaUnitBytes = validateMaxIncompleteMediaUnitBytes(options.maxIncompleteMediaUnitBytes);
+    if (options.resolveMediaObjectId !== undefined && typeof options.resolveMediaObjectId !== 'function') {
+      throw new TypeError('resolveMediaObjectId must be a function');
     }
     if (!Hls.isSupported()) throw new Error('This browser does not support the Media Source Extensions required by HlsCtrPlayer');
 
@@ -36,7 +40,15 @@ export class HlsCtrPlayer {
         constructor() {
           const session = thisPlayer.session;
           if (!session) throw new HlsCtrPlayerError(PlayerErrorCode.PLAYBACK_INFO_INVALID, 'Playback information and Key must load before HLS media requests');
-          super({ playbackInfo: session.playbackInfo, masterKey: session.masterKey, requestOptions, onSegmentAuthenticated: result => options.onEvent?.({ type: 'segment-authenticated', ...result }) });
+          super({
+            playbackInfo: session.playbackInfo,
+            masterKey: session.masterKey,
+            requestOptions,
+            maxIncompleteMediaUnitBytes,
+            resolveMediaObjectId: options.resolveMediaObjectId ?? null,
+            objectVersions: session.objectVersions,
+            onSegmentAuthenticated: result => options.onEvent?.({ type: 'segment-authenticated', ...result }),
+          });
         }
       },
       fetchSetup: (context, initParams) => {
@@ -149,7 +161,7 @@ export class HlsCtrPlayer {
       abortKeyRequest: () => this.sessionAbortController?.abort(),
       allowInsecureHttp: this.options.allowInsecureHttp === true,
       onKeyReady: (info, masterKey) => {
-        this.session = { playbackInfo: info, masterKey };
+        this.session = { playbackInfo: info, masterKey, objectVersions: new Map() };
         this.masterPlaylistUrl = info.masterPlaylistUri;
         this.hls.loadSource(this.masterPlaylistUrl);
       },
@@ -198,5 +210,5 @@ export class HlsCtrPlayer {
 }
 
 export { HlsCtrPlayerError } from './errors.js';
-export { HttpCredentials, KeyRequestTimeout, PlaybackProfile, PlayerErrorCode, RequestPurpose } from './constants.js';
+export { HttpCredentials, KeyRequestTimeout, MediaUnitBuffer, PlaybackProfile, PlayerErrorCode, RequestPurpose } from './constants.js';
 export { validatePlaybackInfo } from './playback-info.js';

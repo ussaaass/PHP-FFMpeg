@@ -1,4 +1,4 @@
-import { RequestPurpose } from './constants.js';
+import { MediaUnitBuffer, RequestPurpose } from './constants.js';
 import { assetIdToBytes } from './playback-info.js';
 
 const PREAMBLE_LENGTH = 40;
@@ -37,41 +37,190 @@ function concat(left, right) {
   return output;
 }
 
-function parseMediaFragments(buffer) {
+/**
+ * Chunked byte queue that avoids repeated full-buffer concat()/slice() copies
+ * while waiting for a complete MP4 moof/mdat pair (B10).
+ */
+class ByteChunkQueue {
+  constructor() {
+    this.chunks = [];
+    this.headOffset = 0;
+    this.length = 0;
+  }
+
+  push(chunk) {
+    if (!chunk?.byteLength) return;
+    this.chunks.push(chunk);
+    this.length += chunk.byteLength;
+  }
+
+  peekByte(index) {
+    let remaining = index + this.headOffset;
+    for (let i = 0; i < this.chunks.length; i += 1) {
+      const chunk = this.chunks[i];
+      if (remaining < chunk.byteLength) return chunk[remaining];
+      remaining -= chunk.byteLength;
+    }
+    throw new RangeError('ByteChunkQueue peek out of range');
+  }
+
+  peekBytes(index, count) {
+    const out = new Uint8Array(count);
+    let srcIndex = index + this.headOffset;
+    let outPos = 0;
+    for (let i = 0; i < this.chunks.length && outPos < count; i += 1) {
+      const chunk = this.chunks[i];
+      if (srcIndex >= chunk.byteLength) {
+        srcIndex -= chunk.byteLength;
+        continue;
+      }
+      const take = Math.min(count - outPos, chunk.byteLength - srcIndex);
+      out.set(chunk.subarray(srcIndex, srcIndex + take), outPos);
+      outPos += take;
+      srcIndex = 0;
+    }
+    return out;
+  }
+
+  peekUint32BE(index) {
+    const b = this.peekBytes(index, 4);
+    return new DataView(b.buffer, b.byteOffset, 4).getUint32(0, false);
+  }
+
+  peekBigUint64BE(index) {
+    const b = this.peekBytes(index, 8);
+    return new DataView(b.buffer, b.byteOffset, 8).getBigUint64(0, false);
+  }
+
+  peekAscii4(index) {
+    const b = this.peekBytes(index, 4);
+    return String.fromCharCode(b[0], b[1], b[2], b[3]);
+  }
+
+  shiftBytes(count) {
+    if (count === 0) return new Uint8Array(0);
+    const out = new Uint8Array(count);
+    let outPos = 0;
+    while (outPos < count) {
+      const head = this.chunks[0];
+      const available = head.byteLength - this.headOffset;
+      const take = Math.min(count - outPos, available);
+      out.set(head.subarray(this.headOffset, this.headOffset + take), outPos);
+      outPos += take;
+      this.headOffset += take;
+      this.length -= take;
+      if (this.headOffset === head.byteLength) {
+        this.chunks.shift();
+        this.headOffset = 0;
+      }
+    }
+    return out;
+  }
+
+  drainCompleteMediaFragments() {
+    const fragments = [];
+    let scanOffset = 0;
+    let fragmentStart = -1;
+    let prefixStart = -1;
+
+    while (scanOffset + 8 <= this.length) {
+      let size = this.peekUint32BE(scanOffset);
+      const type = this.peekAscii4(scanOffset + 4);
+      let headerSize = 8;
+      if (size === 1) {
+        if (scanOffset + 16 > this.length) break;
+        const largeSize = this.peekBigUint64BE(scanOffset + 8);
+        if (largeSize > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('MP4 box is too large');
+        size = Number(largeSize);
+        headerSize = 16;
+      }
+      if (size < headerSize) throw new Error(`Invalid ${type} MP4 box length`);
+      if (scanOffset + size > this.length) break;
+      if (type === 'moof') {
+        if (fragmentStart !== -1) throw new Error('A new moof arrived before the prior mdat');
+        fragmentStart = prefixStart === -1 ? scanOffset : prefixStart;
+        prefixStart = -1;
+      } else if (type === 'mdat') {
+        if (fragmentStart === -1) throw new Error('An mdat arrived without its moof');
+        const unitEnd = scanOffset + size;
+        // Shift out any leading prefix (already included in fragmentStart) and emit the complete unit.
+        if (fragmentStart > 0) {
+          this.shiftBytes(fragmentStart);
+          scanOffset -= fragmentStart;
+          const unitLen = unitEnd - fragmentStart;
+          fragments.push(this.shiftBytes(unitLen));
+          scanOffset = 0;
+        } else {
+          fragments.push(this.shiftBytes(unitEnd));
+          scanOffset = 0;
+        }
+        fragmentStart = -1;
+        continue;
+      } else if ((type === 'styp' || type === 'sidx') && fragmentStart === -1) {
+        if (prefixStart === -1) prefixStart = scanOffset;
+      } else {
+        throw new Error(`Unexpected ${type} box in V2 fMP4 media`);
+      }
+      scanOffset += size;
+    }
+
+    return fragments;
+  }
+}
+
+function resolveRangeBounds(context) {
+  const start = context?.rangeStart;
+  const end = context?.rangeEnd;
+  const startAbsent = start === undefined || start === null;
+  const endAbsent = end === undefined || end === null;
+  // hls.js 1.7.3 defaults both rangeStart and rangeEnd to 0 on non-byterange requests.
+  if ((startAbsent && endAbsent) || (start === 0 && end === 0)) return null;
+  if (startAbsent || endAbsent
+    || !Number.isSafeInteger(start)
+    || !Number.isSafeInteger(end)
+    || start < 0
+    || end <= start) {
+    throw Object.assign(new RangeError('Invalid byte range bounds in loader context'), { code: 'PLAYER_SEGMENT_RANGE_INVALID' });
+  }
+  return { start, endExclusive: end, inclusiveEnd: end - 1, length: end - start };
+}
+
+function validateInitSegmentBoxes(bytes) {
   let offset = 0;
-  let fragmentStart = -1;
-  let prefixStart = -1;
-  const fragments = [];
-  while (offset + 8 <= buffer.length) {
-    let size = new DataView(buffer.buffer, buffer.byteOffset + offset, 4).getUint32(0, false);
-    const type = String.fromCharCode(...buffer.subarray(offset + 4, offset + 8));
+  let sawFtyp = false;
+  let sawMoov = false;
+  while (offset < bytes.byteLength) {
+    if (offset + 8 > bytes.byteLength) throw new Error('Truncated MP4 box header in init segment');
+    const view = new DataView(bytes.buffer, bytes.byteOffset + offset, Math.min(16, bytes.byteLength - offset));
+    let size = view.getUint32(0, false);
+    const type = String.fromCharCode(bytes[offset + 4], bytes[offset + 5], bytes[offset + 6], bytes[offset + 7]);
     let headerSize = 8;
     if (size === 1) {
-      if (offset + 16 > buffer.length) break;
-      const largeSize = new DataView(buffer.buffer, buffer.byteOffset + offset + 8, 8).getBigUint64(0, false);
-      if (largeSize > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('MP4 box is too large');
+      if (offset + 16 > bytes.byteLength) throw new Error('Truncated 64-bit MP4 box header in init segment');
+      const largeSize = view.getBigUint64(8, false);
+      if (largeSize > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('MP4 box is too large in init segment');
       size = Number(largeSize);
       headerSize = 16;
     }
-    if (size < headerSize) throw new Error(`Invalid ${type} MP4 box length`);
-    if (offset + size > buffer.length) break;
-    if (type === 'moof') {
-      if (fragmentStart !== -1) throw new Error('A new moof arrived before the prior mdat');
-      fragmentStart = prefixStart === -1 ? offset : prefixStart;
-      prefixStart = -1;
-    } else if (type === 'mdat') {
-      if (fragmentStart === -1) throw new Error('An mdat arrived without its moof');
-      fragments.push(buffer.slice(fragmentStart, offset + size));
-      fragmentStart = -1;
-    } else if ((type === 'styp' || type === 'sidx') && fragmentStart === -1) {
-      if (prefixStart === -1) prefixStart = offset;
-    } else {
-      throw new Error(`Unexpected ${type} box in V2 fMP4 media`);
-    }
+    if (size < headerSize || offset + size > bytes.byteLength) throw new Error(`Invalid or truncated ${type} box in init segment`);
+    if (type === 'ftyp') sawFtyp = true;
+    else if (type === 'moov') sawMoov = true;
     offset += size;
   }
-  const keepFrom = fragmentStart !== -1 ? fragmentStart : prefixStart !== -1 ? prefixStart : offset;
-  return { fragments, remainder: buffer.slice(keepFrom) };
+  if (!sawFtyp || !sawMoov) throw new Error('Decrypted init segment must contain both ftyp and moov boxes');
+}
+
+function defaultObjectId(url) {
+  const parsed = new URL(url, globalThis.location?.href || 'http://localhost');
+  return `${parsed.origin}${parsed.pathname}`;
+}
+
+export function validateMaxIncompleteMediaUnitBytes(value) {
+  const resolved = value === undefined ? MediaUnitBuffer.DEFAULT_MAX_INCOMPLETE_BYTES : value;
+  if (!Number.isSafeInteger(resolved) || resolved < 1 || resolved > MediaUnitBuffer.MAXIMUM_INCOMPLETE_BYTES) {
+    throw new RangeError(`maxIncompleteMediaUnitBytes must be a safe integer from 1 to ${MediaUnitBuffer.MAXIMUM_INCOMPLETE_BYTES}`);
+  }
+  return resolved;
 }
 
 function isMagic(bytes) {
@@ -79,11 +228,25 @@ function isMagic(bytes) {
 }
 
 export class V2CtrFragmentLoader {
-  constructor({ playbackInfo, masterKey, requestOptions = () => ({}), onSegmentAuthenticated = () => {} }) {
+  constructor({
+    playbackInfo,
+    masterKey,
+    requestOptions = () => ({}),
+    onSegmentAuthenticated = () => {},
+    maxIncompleteMediaUnitBytes = MediaUnitBuffer.DEFAULT_MAX_INCOMPLETE_BYTES,
+    resolveMediaObjectId = null,
+    objectVersions = null,
+  }) {
     this.playbackInfo = playbackInfo;
     this.masterKey = masterKey;
     this.requestOptions = requestOptions;
     this.onSegmentAuthenticated = onSegmentAuthenticated;
+    this.maxIncompleteMediaUnitBytes = validateMaxIncompleteMediaUnitBytes(maxIncompleteMediaUnitBytes);
+    if (resolveMediaObjectId !== null && typeof resolveMediaObjectId !== 'function') {
+      throw new TypeError('resolveMediaObjectId must be a function');
+    }
+    this.resolveMediaObjectId = resolveMediaObjectId;
+    this.objectVersions = objectVersions instanceof Map ? objectVersions : new Map();
     this.abortController = null;
     this.worker = null;
     this.pendingWorkerMessages = new Map();
@@ -116,34 +279,51 @@ export class V2CtrFragmentLoader {
   }
 
   async run(context, callbacks) {
+    // Reject malformed range bounds before issuing any network request (B2).
+    const rangeBounds = resolveRangeBounds(context);
+    const isBounded = rangeBounds !== null;
+    const isInitSegment = context.frag?.sn === 'initSegment';
+    let objectId;
+    try {
+      objectId = this.resolveMediaObjectId ? this.resolveMediaObjectId(context.url) : defaultObjectId(context.url);
+    } catch (error) {
+      throw Object.assign(new Error('resolveMediaObjectId threw an error'), { code: 'PLAYER_SEGMENT_VERSION_MISMATCH', cause: error });
+    }
+    if (typeof objectId !== 'string' || objectId.trim() === '') {
+      throw Object.assign(new Error('resolveMediaObjectId must return a non-empty string'), { code: 'PLAYER_SEGMENT_VERSION_MISMATCH' });
+    }
+
     let response;
     let verifiedOffset = 0;
-    let totalLength = null;
+    let totalLength = isBounded ? rangeBounds.length : null;
+    let objectLength = null;
     let etag = null;
     let resumeCount = 0;
     let sniff = new Uint8Array(0);
     let mode = null;
     let clearParts = [];
     let pending = new Uint8Array(0);
-    let pendingClear = new Uint8Array(0);
+    const mediaQueue = new ByteChunkQueue();
+    const initClearParts = [];
+    let initClearLength = 0;
     let preamble = null;
     let recordCount = 0;
     let mediaFragmentCount = 0;
     let sawFinal = false;
-    let objectByteCount = 0;
     let complete = false;
 
     while (!complete) {
       const headers = new Headers();
-      let requestUrl = context.url;
-      if (resumeCount > 0) {
-        headers.set('Range', `bytes=${verifiedOffset}-`);
-        headers.set('If-Range', etag);
-      }
+      const requestUrl = context.url;
       const requestOptions = await this.getRequestOptions(requestUrl, RequestPurpose.SEGMENT, context);
       const suppliedHeaders = new Headers(requestOptions.headers || {});
       for (const [name, value] of suppliedHeaders) headers.set(name, value);
-      if (resumeCount > 0) {
+      if (isBounded) {
+        const rangeStart = rangeBounds.start + verifiedOffset;
+        headers.set('Range', `bytes=${rangeStart}-${rangeBounds.inclusiveEnd}`);
+        if (resumeCount > 0) headers.set('If-Range', etag);
+        else headers.delete('If-Range');
+      } else if (resumeCount > 0) {
         headers.set('Range', `bytes=${verifiedOffset}-`);
         headers.set('If-Range', etag);
       }
@@ -159,7 +339,38 @@ export class V2CtrFragmentLoader {
       }
       if (response.status === 401 || response.status === 403) throw Object.assign(new Error(`Media authorization failed with HTTP ${response.status}`), { status: response.status, code: 'PLAYER_SEGMENT_AUTHORIZATION_FAILED' });
       if (response.status === 416) throw Object.assign(new Error('Range request was rejected with HTTP 416'), { status: 416, code: 'PLAYER_SEGMENT_RANGE_INVALID' });
-      if (resumeCount === 0) {
+
+      const contentEncoding = (response.headers.get('content-encoding') || 'identity').toLowerCase();
+
+      if (isBounded) {
+        const range = parseContentRange(response.headers.get('content-range'));
+        const rawLength = response.headers.get('content-length');
+        const responseLength = rawLength !== null && /^\d+$/.test(rawLength) ? Number(rawLength) : NaN;
+        const responseEtag = strongEtag(response.headers.get('etag'));
+        const expectedStart = rangeBounds.start + verifiedOffset;
+        const expectedLen = rangeBounds.length - verifiedOffset;
+        if (response.status !== 206 || !range || range.start !== expectedStart || range.end !== rangeBounds.inclusiveEnd || responseLength !== expectedLen || !responseEtag || contentEncoding !== 'identity') {
+          throw Object.assign(new Error('Bounded Range response did not match requested slice, strong ETag, encoding, or Content-Length'), {
+            code: resumeCount > 0 ? 'PLAYER_SEGMENT_VERSION_MISMATCH' : 'PLAYER_SEGMENT_RANGE_INVALID',
+            status: response.status,
+          });
+        }
+        const recorded = this.objectVersions.get(objectId);
+        if (recorded) {
+          if (recorded.etag !== responseEtag || recorded.objectLength !== range.total) {
+            throw Object.assign(new Error('Immutable physical object version changed across byte-range requests'), { code: 'PLAYER_SEGMENT_VERSION_MISMATCH', status: response.status });
+          }
+        } else {
+          this.objectVersions.set(objectId, { etag: responseEtag, objectLength: range.total });
+        }
+        if (resumeCount > 0 && (responseEtag !== etag || range.total !== objectLength)) {
+          throw Object.assign(new Error('Range resume response did not match the original object, ETag, or total length'), { code: 'PLAYER_SEGMENT_VERSION_MISMATCH', status: response.status });
+        }
+        etag = responseEtag;
+        objectLength = range.total;
+        totalLength = rangeBounds.length;
+        this.stats.total = rangeBounds.length;
+      } else if (resumeCount === 0) {
         if (response.status !== 200 && response.status !== 206) throw Object.assign(new Error(`Media request failed with HTTP ${response.status}`), { status: response.status });
         etag = strongEtag(response.headers.get('etag'));
         const rawLength = response.headers.get('content-length');
@@ -172,23 +383,21 @@ export class V2CtrFragmentLoader {
           }
           totalLength = range.total;
         }
+        if (contentEncoding !== 'identity') throw Object.assign(new Error('Encoded media responses cannot be parsed or resumed by byte offset'), { code: 'PLAYER_SEGMENT_RANGE_INVALID' });
         this.stats.total = totalLength || 0;
       } else {
         const range = parseContentRange(response.headers.get('content-range'));
         const rangeLength = Number(response.headers.get('content-length'));
         const responseEtag = strongEtag(response.headers.get('etag'));
-        const encoding = (response.headers.get('content-encoding') || 'identity').toLowerCase();
-        if (response.status !== 206 || !range || range.start !== verifiedOffset || range.end !== totalLength - 1 || range.total !== totalLength || rangeLength !== range.end - range.start + 1 || responseEtag !== etag || encoding !== 'identity') {
+        if (response.status !== 206 || !range || range.start !== verifiedOffset || range.end !== totalLength - 1 || range.total !== totalLength || rangeLength !== range.end - range.start + 1 || responseEtag !== etag || contentEncoding !== 'identity') {
           throw Object.assign(new Error('Range resume response did not match the original object, ETag, encoding, or Content-Range'), { code: 'PLAYER_SEGMENT_VERSION_MISMATCH', status: response.status });
         }
       }
-      const contentEncoding = (response.headers.get('content-encoding') || 'identity').toLowerCase();
-      if (contentEncoding !== 'identity') throw Object.assign(new Error('Encoded media responses cannot be parsed or resumed by byte offset'), { code: 'PLAYER_SEGMENT_RANGE_INVALID' });
 
       const reader = response.body?.getReader?.();
       if (!reader) {
         const data = new Uint8Array(await response.arrayBuffer());
-        if (resumeCount > 0 || isMagic(data)) throw new Error('CTR/HMAC V2 requires a streaming response body');
+        if (isBounded || resumeCount > 0 || isMagic(data)) throw new Error('CTR/HMAC V2 requires a streaming response body');
         this.finishClearResponse(response, data, context, callbacks);
         return;
       }
@@ -203,16 +412,22 @@ export class V2CtrFragmentLoader {
           const value = chunk.value;
           if (!value?.byteLength) continue;
           responseBytes += value.byteLength;
-          objectByteCount = responseStart + responseBytes;
           this.stats.loaded = verifiedOffset + (mode === 'v2' ? pending.length : responseBytes);
           if (!this.stats.loading.first) this.stats.loading.first = performance.now();
           if (mode === null) {
             sniff = concat(sniff, value);
             if (sniff.length < MAGIC.length) continue;
-            mode = isMagic(sniff) ? 'v2' : 'clear';
-            if (mode === 'clear') { clearParts.push(sniff); sniff = new Uint8Array(0); continue; }
-            pending = sniff;
-            sniff = new Uint8Array(0);
+            if (isMagic(sniff)) {
+              mode = 'v2';
+              pending = sniff;
+              sniff = new Uint8Array(0);
+            } else {
+              if (isBounded) throw Object.assign(new Error('Single-file byte-range responses must use CTR/HMAC V2 format'), { code: 'PLAYER_RECORD_AUTH_FAILED' });
+              mode = 'clear';
+              clearParts.push(sniff);
+              sniff = new Uint8Array(0);
+              continue;
+            }
           } else if (mode === 'clear') {
             clearParts.push(value.slice());
             continue;
@@ -245,16 +460,25 @@ export class V2CtrFragmentLoader {
             recordCount += 1;
             if (result.final) sawFinal = true;
             if (sawFinal && pending.length > 0) throw new Error('Data follows the authenticated FINAL record');
-            pendingClear = concat(pendingClear, new Uint8Array(result.clear));
-            const parsed = parseMediaFragments(pendingClear);
-            pendingClear = parsed.remainder;
-            for (const fragment of parsed.fragments) {
-              mediaFragmentCount += 1;
-              this.stats.chunkCount += 1;
-              callbacks.onProgress?.(this.stats, context, fragment.buffer, response);
+            const clearChunk = new Uint8Array(result.clear);
+            if (isInitSegment) {
+              // Init segments must never emit via onProgress; return full verified plaintext via onSuccess.data (B3).
+              initClearParts.push(clearChunk);
+              initClearLength += clearChunk.byteLength;
+              if (initClearLength > this.maxIncompleteMediaUnitBytes) throw new Error('Encrypted init segment exceeded the configured streaming limit');
+            } else {
+              mediaQueue.push(clearChunk);
+              const fragments = mediaQueue.drainCompleteMediaFragments();
+              for (const fragment of fragments) {
+                mediaFragmentCount += 1;
+                this.stats.chunkCount += 1;
+                callbacks.onProgress?.(this.stats, context, fragment.buffer, response);
+              }
+              if (mediaQueue.length > this.maxIncompleteMediaUnitBytes) {
+                throw new Error(`Incomplete MP4 fragment exceeded the ${this.maxIncompleteMediaUnitBytes} byte streaming limit`);
+              }
             }
             this.stats.parsing.end = performance.now();
-            if (pendingClear.length > 2 * 1024 * 1024) throw new Error('Incomplete MP4 fragment exceeded the 2 MiB streaming limit');
           }
         }
       } finally {
@@ -282,7 +506,17 @@ export class V2CtrFragmentLoader {
       if (pending.length !== 0) throw new Error('Media object ended with a truncated encrypted record');
       if (totalLength !== null && verifiedOffset !== totalLength) throw Object.assign(new Error('Verified object length does not match Content-Length'), { code: 'PLAYER_SEGMENT_VERSION_MISMATCH' });
       const completion = await this.workerRequest({ type: 'finish' });
-      if (pendingClear.length !== 0) throw new Error('Media object ended with an incomplete MP4 moof/mdat unit');
+      let successPayload = new ArrayBuffer(0);
+      if (isInitSegment) {
+        const initBytes = new Uint8Array(initClearLength);
+        let pos = 0;
+        for (const part of initClearParts) { initBytes.set(part, pos); pos += part.byteLength; }
+        validateInitSegmentBoxes(initBytes);
+        successPayload = initBytes.buffer;
+        mediaFragmentCount = 1;
+      } else if (mediaQueue.length !== 0) {
+        throw new Error('Media object ended with an incomplete MP4 moof/mdat unit');
+      }
       complete = true;
       this.onSegmentAuthenticated({
         level: context.frag?.level,
@@ -299,7 +533,7 @@ export class V2CtrFragmentLoader {
       this.stats.total = totalLength || verifiedOffset;
       this.stats.parsing.end = this.stats.loading.end;
       this.completed = true;
-      callbacks.onSuccess({ url: response.url, data: new ArrayBuffer(0), code: response.status, text: 'CTR/HMAC V2 verified and media units emitted' }, this.stats, context, response);
+      callbacks.onSuccess({ url: response.url, data: successPayload, code: response.status, text: 'CTR/HMAC V2 verified and media units emitted' }, this.stats, context, response);
       this.cleanupWorker();
     }
   }

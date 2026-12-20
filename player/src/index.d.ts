@@ -19,6 +19,11 @@ export const KeyRequestTimeout: Readonly<{
   MAXIMUM_MILLISECONDS: 120000;
 }>;
 
+export const MediaUnitBuffer: Readonly<{
+  DEFAULT_MAX_INCOMPLETE_BYTES: 16777216;
+  MAXIMUM_INCOMPLETE_BYTES: 33554432;
+}>;
+
 export const PlayerErrorCode: Readonly<{
   KEY_FETCH_FAILED: 'PLAYER_KEY_FETCH_FAILED';
   KEY_TIMEOUT: 'PLAYER_KEY_TIMEOUT';
@@ -82,6 +87,10 @@ export interface HlsCtrPlayerOptions {
   hlsConfig?: Record<string, unknown>;
   allowInsecureHttp?: boolean;
   keyRequestTimeoutMilliseconds?: number;
+  /** Maximum incomplete MP4 moof/mdat plaintext bytes buffered per request (default 16 MiB, max 32 MiB). */
+  maxIncompleteMediaUnitBytes?: number;
+  /** Synchronous callback returning a stable session-scoped object identity without altering request URLs. */
+  resolveMediaObjectId?: (url: string) => string;
   onError?: (error: { source: string; code?: string; type?: string; details?: string; codec?: string; error?: string; fatal?: boolean }) => void;
   onEvent?: (event: Record<string, unknown>) => void;
 }

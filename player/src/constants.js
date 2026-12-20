@@ -19,6 +19,11 @@ export const KeyRequestTimeout = Object.freeze({
   MAXIMUM_MILLISECONDS: 120000,
 });
 
+export const MediaUnitBuffer = Object.freeze({
+  DEFAULT_MAX_INCOMPLETE_BYTES: 16 * 1024 * 1024,
+  MAXIMUM_INCOMPLETE_BYTES: 32 * 1024 * 1024,
+});
+
 export const PlayerErrorCode = Object.freeze({
   KEY_FETCH_FAILED: 'PLAYER_KEY_FETCH_FAILED',
   KEY_TIMEOUT: 'PLAYER_KEY_TIMEOUT',
