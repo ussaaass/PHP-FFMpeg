@@ -1,5 +1,5 @@
 import Hls from 'hls.js';
-import { V2CtrFragmentLoader, validateMaxIncompleteMediaUnitBytes } from './v2-fragment-loader.js';
+import { V2CtrFragmentLoader, validateMaxBufferedSegmentBytes, validateMaxIncompleteMediaUnitBytes } from './v2-fragment-loader.js';
 import { KeyRequestTimeout, MediaUnitBuffer, PlaybackProfile, PlayerErrorCode, RequestPurpose } from './constants.js';
 import { startPlaybackSession } from './playback-session.js';
 import { HlsCtrPlayerError } from './errors.js';
@@ -13,6 +13,7 @@ export class HlsCtrPlayer {
       throw new RangeError(`keyRequestTimeoutMilliseconds must be an integer from 1 to ${KeyRequestTimeout.MAXIMUM_MILLISECONDS}`);
     }
     const maxIncompleteMediaUnitBytes = validateMaxIncompleteMediaUnitBytes(options.maxIncompleteMediaUnitBytes);
+    const maxBufferedSegmentBytes = validateMaxBufferedSegmentBytes(options.maxBufferedSegmentBytes);
     if (options.resolveMediaObjectId !== undefined && typeof options.resolveMediaObjectId !== 'function') {
       throw new TypeError('resolveMediaObjectId must be a function');
     }
@@ -48,6 +49,7 @@ export class HlsCtrPlayer {
             masterKey: session.masterKey,
             requestOptions,
             maxIncompleteMediaUnitBytes,
+            maxBufferedSegmentBytes,
             resolveMediaObjectId: options.resolveMediaObjectId ?? null,
             objectVersions: session.objectVersions,
             onSegmentAuthenticated: result => options.onEvent?.({ type: 'segment-authenticated', ...result }),

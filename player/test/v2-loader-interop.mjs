@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createCipheriv, createHmac, hkdfSync } from 'node:crypto';
-import { V2CtrFragmentLoader, validateMaxIncompleteMediaUnitBytes } from '../src/v2-fragment-loader.js';
+import { V2CtrFragmentLoader, validateMaxBufferedSegmentBytes, validateMaxIncompleteMediaUnitBytes } from '../src/v2-fragment-loader.js';
 import { MediaUnitBuffer, PlaybackProfile, RequestPurpose } from '../src/constants.js';
 
 const masterKey = Buffer.from(Array.from({ length: 32 }, (_value, index) => index));
@@ -466,4 +466,118 @@ await assert.rejects(
   }
 }
 
-console.log('CTR/HMAC V2 single-file BYTERANGE, initSegment, B10/B14, B11/B16, and B21-B26 checks passed.');
+// 4. B34: independent whole-segment compatibility budget when onProgress is omitted
+{
+  assert.equal(validateMaxBufferedSegmentBytes(undefined), MediaUnitBuffer.DEFAULT_MAX_SEGMENT_BYTES);
+  assert.equal(validateMaxBufferedSegmentBytes(1), 1);
+  assert.equal(validateMaxBufferedSegmentBytes(MediaUnitBuffer.MAXIMUM_SEGMENT_BYTES), MediaUnitBuffer.MAXIMUM_SEGMENT_BYTES);
+  for (const bad of [0, -1, 1.5, NaN, Infinity, MediaUnitBuffer.MAXIMUM_SEGMENT_BYTES + 1]) {
+    assert.throws(() => validateMaxBufferedSegmentBytes(bad), RangeError);
+  }
+
+  // Ten tiny 200-byte moof/mdat units (total 2000 bytes), each far below maxIncompleteMediaUnitBytes (4096).
+  const tinyUnit = Buffer.concat([box('moof', Buffer.alloc(10, 1)), box('mdat', Buffer.alloc(174, 2))]);
+  assert.equal(tinyUnit.length, 200);
+  const multiUnitClear = Buffer.concat(Array.from({ length: 10 }, () => tinyUnit));
+  const multiUnitObj = makeObject(multiUnitClear, 0);
+  const originalFetch = globalThis.fetch;
+
+  async function runWholeSegment(isSingle, { maxBufferedSegmentBytes, maxIncompleteMediaUnitBytes = 4096, truncateAt = null, abortAfterFirstChunk = false }) {
+    let requestIndex = 0;
+    const seenIfRange = [];
+    globalThis.fetch = async (_u, init) => {
+      requestIndex += 1;
+      const headersIn = new Headers(init.headers);
+      seenIfRange.push(headersIn.get('if-range'));
+      const rangeHeader = headersIn.get('range');
+      let rStart = 0;
+      let rEnd = multiUnitObj.object.length - 1;
+      if (rangeHeader) {
+        const m = /^bytes=(\d+)-(\d*)$/.exec(rangeHeader);
+        rStart = Number(m[1]);
+        rEnd = m[2] ? Number(m[2]) : multiUnitObj.object.length - 1;
+      }
+      const status = (isSingle || rangeHeader) ? 206 : 200;
+      const fullSlice = multiUnitObj.object.subarray(rStart, rEnd + 1);
+      const emitEnd = (truncateAt !== null && requestIndex === 1) ? Math.min(truncateAt, fullSlice.length) : fullSlice.length;
+      const respHeaders = {
+        'content-length': String(fullSlice.length),
+        etag: '"b34-etag"',
+        'content-encoding': 'identity',
+      };
+      if (status === 206) {
+        respHeaders['content-range'] = `bytes ${rStart}-${rEnd}/${multiUnitObj.object.length}`;
+      }
+      return new Response(new ReadableStream({
+        start(c) {
+          c.enqueue(new Uint8Array(fullSlice.subarray(0, emitEnd)));
+          if (abortAfterFirstChunk) {
+            init.signal?.addEventListener('abort', () => {
+              try { c.error(new DOMException('Aborted', 'AbortError')); } catch {}
+            }, { once: true });
+            return;
+          }
+          c.close();
+        },
+      }), { status, headers: respHeaders });
+    };
+
+    const loader = new V2CtrFragmentLoader({
+      playbackInfo: info,
+      masterKey: new Uint8Array(masterKey),
+      objectVersions: new Map(),
+      maxIncompleteMediaUnitBytes,
+      maxBufferedSegmentBytes,
+    });
+    const ctx = isSingle
+      ? { url: 'https://cdn.example/b34/stream.m4s', rangeStart: 0, rangeEnd: multiUnitObj.object.length, frag: { level: 0, sn: 0 } }
+      : { url: 'https://cdn.example/b34/seg-00000.m4s', frag: { level: 0, sn: 0 } };
+    try {
+      const outcome = await new Promise((resolve, reject) => {
+        loader.load(ctx, {}, {
+          // Intentionally omit onProgress to exercise whole-segment compatibility mode.
+          onSuccess: res => resolve({ kind: 'success', data: Buffer.from(res.data), requests: requestIndex, seenIfRange }),
+          onError: e => reject(new Error(e.text)),
+          onAbort: () => resolve({ kind: 'abort', requests: requestIndex, seenIfRange }),
+        });
+        if (abortAfterFirstChunk) {
+          setTimeout(() => loader.abort(), 10);
+        }
+      });
+      return outcome;
+    } finally {
+      loader.destroy();
+    }
+  }
+
+  try {
+    for (const isSingle of [false, true]) {
+      // Exact limit succeeds and returns identical plaintext.
+      const exact = await runWholeSegment(isSingle, { maxBufferedSegmentBytes: multiUnitClear.length });
+      assert.equal(exact.kind, 'success');
+      assert.deepEqual(exact.data, multiUnitClear);
+
+      // Overflow by 1 byte with many small units fails closed with capacity error.
+      await assert.rejects(
+        runWholeSegment(isSingle, { maxBufferedSegmentBytes: multiUnitClear.length - 1, maxIncompleteMediaUnitBytes: 4096 }),
+        /PLAYER_MEDIA_UNIT_CAPACITY_EXCEEDED/,
+      );
+
+      // Resumption under compatibility mode succeeds with If-Range on retry.
+      const resumed = await runWholeSegment(isSingle, { maxBufferedSegmentBytes: multiUnitClear.length, truncateAt: 400 });
+      assert.equal(resumed.kind, 'success');
+      assert.equal(resumed.requests, 2);
+      assert.equal(resumed.seenIfRange[0], null);
+      assert.equal(resumed.seenIfRange[1], '"b34-etag"');
+      assert.deepEqual(resumed.data, multiUnitClear);
+
+      // Cancellation aborts cleanly without invoking onSuccess.
+      const aborted = await runWholeSegment(isSingle, { maxBufferedSegmentBytes: multiUnitClear.length, abortAfterFirstChunk: true });
+      assert.equal(aborted.kind, 'abort');
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+console.log('CTR/HMAC V2 single-file BYTERANGE, initSegment, B10/B14, B11/B16, B21-B26, and B34 checks passed.');

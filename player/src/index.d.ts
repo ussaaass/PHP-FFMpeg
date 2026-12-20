@@ -23,6 +23,8 @@ export const MediaUnitBuffer: Readonly<{
   DEFAULT_MAX_INCOMPLETE_BYTES: 16777216;
   MAXIMUM_INCOMPLETE_BYTES: 33554432;
   DEFAULT_MAX_INIT_BYTES: 16777216;
+  DEFAULT_MAX_SEGMENT_BYTES: 67108864;
+  MAXIMUM_SEGMENT_BYTES: 134217728;
 }>;
 
 export const PlayerErrorCode: Readonly<{
@@ -91,6 +93,12 @@ export interface HlsCtrPlayerOptions {
   keyRequestTimeoutMilliseconds?: number;
   /** Maximum incomplete MP4 moof/mdat plaintext bytes buffered per request (default 16 MiB, max 32 MiB). */
   maxIncompleteMediaUnitBytes?: number;
+  /**
+   * Maximum total decrypted plaintext bytes buffered per HLS segment in whole-segment
+   * compatibility mode when `onProgress` is absent (default 64 MiB, max 128 MiB).
+   * Independent from `maxIncompleteMediaUnitBytes`.
+   */
+  maxBufferedSegmentBytes?: number;
   /** Synchronous callback returning a stable session-scoped object identity without altering request URLs. */
   resolveMediaObjectId?: (url: string) => string;
   onError?: (error: { source: string; code?: string; type?: string; details?: string; codec?: string; error?: string; fatal?: boolean }) => void;

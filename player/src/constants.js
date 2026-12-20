@@ -23,6 +23,8 @@ export const MediaUnitBuffer = Object.freeze({
   DEFAULT_MAX_INCOMPLETE_BYTES: 16 * 1024 * 1024,
   MAXIMUM_INCOMPLETE_BYTES: 32 * 1024 * 1024,
   DEFAULT_MAX_INIT_BYTES: 16 * 1024 * 1024,
+  DEFAULT_MAX_SEGMENT_BYTES: 64 * 1024 * 1024,
+  MAXIMUM_SEGMENT_BYTES: 128 * 1024 * 1024,
 });
 
 export const PlayerErrorCode = Object.freeze({

@@ -227,6 +227,14 @@ export function validateMaxIncompleteMediaUnitBytes(value) {
   return resolved;
 }
 
+export function validateMaxBufferedSegmentBytes(value) {
+  const resolved = value === undefined ? MediaUnitBuffer.DEFAULT_MAX_SEGMENT_BYTES : value;
+  if (!Number.isSafeInteger(resolved) || resolved < 1 || resolved > MediaUnitBuffer.MAXIMUM_SEGMENT_BYTES) {
+    throw new RangeError(`maxBufferedSegmentBytes must be a safe integer from 1 to ${MediaUnitBuffer.MAXIMUM_SEGMENT_BYTES}`);
+  }
+  return resolved;
+}
+
 function isMagic(bytes) {
   return bytes.length >= MAGIC.length && MAGIC.every((byte, index) => bytes[index] === byte);
 }
@@ -238,6 +246,7 @@ export class V2CtrFragmentLoader {
     requestOptions = () => ({}),
     onSegmentAuthenticated = () => {},
     maxIncompleteMediaUnitBytes = MediaUnitBuffer.DEFAULT_MAX_INCOMPLETE_BYTES,
+    maxBufferedSegmentBytes = MediaUnitBuffer.DEFAULT_MAX_SEGMENT_BYTES,
     resolveMediaObjectId = null,
     objectVersions = null,
   }) {
@@ -246,6 +255,7 @@ export class V2CtrFragmentLoader {
     this.requestOptions = requestOptions;
     this.onSegmentAuthenticated = onSegmentAuthenticated;
     this.maxIncompleteMediaUnitBytes = validateMaxIncompleteMediaUnitBytes(maxIncompleteMediaUnitBytes);
+    this.maxBufferedSegmentBytes = validateMaxBufferedSegmentBytes(maxBufferedSegmentBytes);
     if (resolveMediaObjectId !== null && typeof resolveMediaObjectId !== 'function') {
       throw new TypeError('resolveMediaObjectId must be a function');
     }
@@ -500,6 +510,10 @@ export class V2CtrFragmentLoader {
                 mediaFragmentCount += 1;
                 this.stats.chunkCount += 1;
                 if (completedMediaParts) {
+                  // B34: enforce an independent whole-segment plaintext budget before accumulating.
+                  if (completedMediaLength + fragment.byteLength > this.maxBufferedSegmentBytes) {
+                    throw Object.assign(new Error(`Buffered HLS segment exceeded the ${this.maxBufferedSegmentBytes} byte compatibility limit`), { code: 'PLAYER_MEDIA_UNIT_CAPACITY_EXCEEDED' });
+                  }
                   completedMediaParts.push(fragment);
                   completedMediaLength += fragment.byteLength;
                 } else {
@@ -558,7 +572,13 @@ export class V2CtrFragmentLoader {
       } else if (completedMediaParts) {
         const mediaBytes = new Uint8Array(completedMediaLength);
         let pos = 0;
-        for (const part of completedMediaParts) { mediaBytes.set(part, pos); pos += part.byteLength; }
+        for (let i = 0; i < completedMediaParts.length; i += 1) {
+          const part = completedMediaParts[i];
+          mediaBytes.set(part, pos);
+          pos += part.byteLength;
+          completedMediaParts[i] = null;
+        }
+        completedMediaParts.length = 0;
         successPayload = mediaBytes.buffer;
       }
       complete = true;
