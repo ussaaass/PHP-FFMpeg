@@ -121,8 +121,11 @@ final class InitVideoCodecValidator
             );
         }
         $configBox = $configBoxes[0];
-        if ($configBox['end'] <= $configBox['payloadStart']) {
-            throw new \UnexpectedValueException(sprintf('Video codec configuration box "%s" is empty.', $requiredConfigBox));
+        $configPayload = substr($initBytes, $configBox['payloadStart'], $configBox['end'] - $configBox['payloadStart']);
+        if ($videoCodec === 'h264') {
+            self::assertValidAvcC($configPayload);
+        } else {
+            self::assertValidHvcC($configPayload);
         }
     }
 
@@ -229,6 +232,91 @@ final class InitVideoCodecValidator
         }
 
         return $entries;
+    }
+
+    /**
+     * Validate ISO/IEC 14496-15 AVCDecoderConfigurationRecord structure (`avcC`)
+     * without decoding video frames (C18).
+     */
+    private static function assertValidAvcC(string $payload): void
+    {
+        $length = strlen($payload);
+        if ($length < 7) {
+            throw new \UnexpectedValueException(sprintf('Video avcC configuration record is truncated (%d bytes, minimum 7).', $length));
+        }
+        $version = ord($payload[0]);
+        if ($version !== 1) {
+            throw new \UnexpectedValueException(sprintf('Invalid avcC configurationVersion %d (expected 1).', $version));
+        }
+
+        $offset = 5;
+        $numSps = ord($payload[$offset]) & 0x1f;
+        $offset += 1;
+        for ($i = 0; $i < $numSps; ++$i) {
+            if ($offset + 2 > $length) {
+                throw new \UnexpectedValueException('Truncated avcC SPS length field.');
+            }
+            $spsLen = unpack('nlen', substr($payload, $offset, 2))['len'];
+            $offset += 2;
+            if ($spsLen === 0 || $offset + $spsLen > $length) {
+                throw new \UnexpectedValueException(sprintf('Invalid or truncated avcC SPS entry (length %d).', $spsLen));
+            }
+            $offset += $spsLen;
+        }
+
+        if ($offset >= $length) {
+            throw new \UnexpectedValueException('Missing avcC numOfPictureParameterSets field.');
+        }
+        $numPps = ord($payload[$offset]);
+        $offset += 1;
+        for ($i = 0; $i < $numPps; ++$i) {
+            if ($offset + 2 > $length) {
+                throw new \UnexpectedValueException('Truncated avcC PPS length field.');
+            }
+            $ppsLen = unpack('nlen', substr($payload, $offset, 2))['len'];
+            $offset += 2;
+            if ($ppsLen === 0 || $offset + $ppsLen > $length) {
+                throw new \UnexpectedValueException(sprintf('Invalid or truncated avcC PPS entry (length %d).', $ppsLen));
+            }
+            $offset += $ppsLen;
+        }
+    }
+
+    /**
+     * Validate ISO/IEC 14496-15 HEVCDecoderConfigurationRecord structure (`hvcC`)
+     * without decoding video frames (C18).
+     */
+    private static function assertValidHvcC(string $payload): void
+    {
+        $length = strlen($payload);
+        if ($length < 23) {
+            throw new \UnexpectedValueException(sprintf('Video hvcC configuration record is truncated (%d bytes, minimum 23).', $length));
+        }
+        $version = ord($payload[0]);
+        if ($version !== 1) {
+            throw new \UnexpectedValueException(sprintf('Invalid hvcC configurationVersion %d (expected 1).', $version));
+        }
+
+        $numArrays = ord($payload[22]);
+        $offset = 23;
+        for ($a = 0; $a < $numArrays; ++$a) {
+            if ($offset + 3 > $length) {
+                throw new \UnexpectedValueException('Truncated hvcC array header.');
+            }
+            $numNalus = unpack('ncount', substr($payload, $offset + 1, 2))['count'];
+            $offset += 3;
+            for ($n = 0; $n < $numNalus; ++$n) {
+                if ($offset + 2 > $length) {
+                    throw new \UnexpectedValueException('Truncated hvcC NAL unit length field.');
+                }
+                $naluLen = unpack('nlen', substr($payload, $offset, 2))['len'];
+                $offset += 2;
+                if ($naluLen === 0 || $offset + $naluLen > $length) {
+                    throw new \UnexpectedValueException(sprintf('Invalid or truncated hvcC NAL unit (length %d).', $naluLen));
+                }
+                $offset += $naluLen;
+            }
+        }
     }
 
     private static function readUint32(string $bytes, int $offset): int

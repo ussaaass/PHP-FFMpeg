@@ -164,6 +164,10 @@ class CtrHmacV2Test extends TestCase
             'truncated hvc1 fixed fields rejected' => [$this->buildInitSegmentWithRawEntry('hvc1', str_repeat("\0", 40)), 'hevc'],
             'avc1 missing avcC rejected' => [$this->buildInitSegmentWithRawEntry('avc1', str_repeat("\0", 78)), 'h264'],
             'hvc1 missing hvcC rejected' => [$this->buildInitSegmentWithRawEntry('hvc1', str_repeat("\0", 78)), 'hevc'],
+            'avc1 zeroed avcC rejected' => [$this->buildInitSegmentWithRawEntry('avc1', str_repeat("\0", 78) . $this->box('avcC', str_repeat("\0", 46))), 'h264'],
+            'hvc1 zeroed hvcC rejected' => [$this->buildInitSegmentWithRawEntry('hvc1', str_repeat("\0", 78) . $this->box('hvcC', str_repeat("\0", 46))), 'hevc'],
+            'avc1 truncated avcC SPS rejected' => [$this->buildInitSegmentWithRawEntry('avc1', str_repeat("\0", 78) . $this->box('avcC', "\x01\x64\x00\x1f\xff\xe1\x00\x10\x67")), 'h264'],
+            'hvc1 truncated hvcC NALU rejected' => [$this->buildInitSegmentWithRawEntry('hvc1', str_repeat("\0", 78) . $this->box('hvcC', "\x01" . str_repeat("\0", 21) . "\x01\x20\x00\x01\x00\x10\x40")), 'hevc'],
             'malformed track missing mdia rejected' => [$this->box('ftyp', 'isom' . pack('N', 512) . 'isomiso6') . $this->box('moov', $this->box('trak', '')), 'h264'],
             'truncated init rejected' => ['not-an-mp4', 'h264'],
         ];
@@ -484,9 +488,13 @@ class CtrHmacV2Test extends TestCase
         $entriesBytes = '';
         foreach ($sampleEntries as $fourCc) {
             if ($handlerType === 'vide' && $fourCc === 'avc1') {
-                $entriesBytes .= $this->box($fourCc, str_repeat("\0", 78) . $this->box('avcC', "\x01\x64\x00\x1f\xff"));
+                // Minimal structurally valid AVCDecoderConfigurationRecord (version=1, 1 SPS of 1B, 1 PPS of 1B).
+                $avcC = "\x01\x64\x00\x1f\xff\xe1\x00\x01\x67\x01\x00\x01\x68";
+                $entriesBytes .= $this->box($fourCc, str_repeat("\0", 78) . $this->box('avcC', $avcC));
             } elseif ($handlerType === 'vide' && $fourCc === 'hvc1') {
-                $entriesBytes .= $this->box($fourCc, str_repeat("\0", 78) . $this->box('hvcC', "\x01\x01\x60\x00\x00"));
+                // Minimal structurally valid HEVCDecoderConfigurationRecord (version=1, 1 array with 1 NALU of 1B).
+                $hvcC = "\x01" . str_repeat("\0", 21) . "\x01\x20\x00\x01\x00\x01\x40";
+                $entriesBytes .= $this->box($fourCc, str_repeat("\0", 78) . $this->box('hvcC', $hvcC));
             } elseif ($handlerType === 'vide') {
                 $entriesBytes .= $this->box($fourCc, str_repeat("\0", 78));
             } else {

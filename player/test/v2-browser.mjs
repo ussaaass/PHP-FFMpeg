@@ -43,7 +43,8 @@ function signedObject(path, expiresAt = Math.floor(Date.now() / 1000) + 3600) {
 
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1');
-  requests.push({ method: request.method, ...safeUrl(url.href), range: request.headers.range || null, ifRange: request.headers['if-range'] || null });
+  const requestRecord = { method: request.method, ...safeUrl(url.href), range: request.headers.range || null, ifRange: request.headers['if-range'] || null };
+  requests.push(requestRecord);
   if (request.method !== 'GET') return send(response, 405, {}, 'method not allowed');
   if (url.pathname === '/') {
     const html = `<!doctype html><meta charset="utf-8"><video id="video" muted playsinline></video><script type="module">
@@ -142,8 +143,7 @@ const server = createServer(async (request, response) => {
         maxBytes: shouldTruncate ? 120 : null,
         extraHeaders: { 'cache-control': 'no-store' },
         onBytesRead: info => {
-          const entry = requests[requests.length - 1];
-          if (entry) entry.bytesRead = info.bytesRead;
+          requestRecord.bytesRead = info.bytesRead;
         },
       });
       return;

@@ -10,7 +10,12 @@ export function classifyHlsError(data) {
   const responseText = data?.response?.text || '';
   const loaderCode = responseText.match(/\b(PLAYER_[A-Z0-9_]+):/)?.[1];
   if (loaderCode) {
-    if (loaderCode.startsWith('PLAYER_SEGMENT_') || loaderCode === PlayerErrorCode.RECORD_AUTH_FAILED || loaderCode === PlayerErrorCode.MP4_INVALID) {
+    if (
+      loaderCode.startsWith('PLAYER_SEGMENT_')
+      || loaderCode === PlayerErrorCode.RECORD_AUTH_FAILED
+      || loaderCode === PlayerErrorCode.MP4_INVALID
+      || loaderCode === PlayerErrorCode.MEDIA_UNIT_CAPACITY_EXCEEDED
+    ) {
       return { source: 'segment', code: loaderCode };
     }
     return { source: 'hls', code: loaderCode };

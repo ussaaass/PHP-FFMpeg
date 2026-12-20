@@ -88,18 +88,31 @@ try {
   const oob = await fetch(baseUrl, { headers: { Range: `bytes=${FILE_SIZE}-${FILE_SIZE + 10}` } });
   assert.equal(oob.status, 416);
 
-  // 5. Concurrent reads with one aborted do not break the other.
+  // 5. Concurrent reads: abort a 32 MiB read after its first chunk and verify early stop (B28)
+  // while the concurrent tail read completes cleanly.
+  const largeRangeLen = 32 * 1024 * 1024;
   const abortController = new AbortController();
   const [abortedRes, okRes] = await Promise.allSettled([
-    fetch(baseUrl, { headers: { Range: `bytes=${MID_OFFSET}-${MID_OFFSET + 65535}` }, signal: abortController.signal }).then(r => {
+    (async () => {
+      const r = await fetch(baseUrl, {
+        headers: { Range: `bytes=${MID_OFFSET}-${MID_OFFSET + largeRangeLen - 1}` },
+        signal: abortController.signal,
+      });
+      const reader = r.body.getReader();
+      await reader.read(); // Read only the first chunk, then abort immediately.
       abortController.abort();
-      return r.arrayBuffer();
-    }),
+      await reader.cancel().catch(() => {});
+      throw new Error('aborted after first chunk');
+    })(),
     fetch(baseUrl, { headers: { Range: `bytes=${TAIL_OFFSET}-${TAIL_OFFSET + markers[2].bytes.length - 1}` } }).then(async r => ({
       status: r.status,
       body: Buffer.from(await r.arrayBuffer()),
     })),
   ]);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  const abortedEntry = reads.find(entry => entry.start === MID_OFFSET && entry.end === MID_OFFSET + largeRangeLen - 1);
+  assert.ok(abortedEntry, 'expected server read record for aborted 32 MiB request');
+  assert.ok(abortedEntry.bytesRead < largeRangeLen, `expected early stop (< ${largeRangeLen}), got ${abortedEntry.bytesRead}`);
   assert.equal(abortedRes.status, 'rejected');
   assert.equal(okRes.status, 'fulfilled');
   assert.equal(okRes.value.status, 206);
