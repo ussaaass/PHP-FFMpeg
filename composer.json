@@ -12,7 +12,10 @@
         "avprobe",
         "ffprobe"
     ],
-    "license": "MIT",
+    "license": [
+        "MIT",
+        "proprietary"
+    ],
     "authors": [
         {
             "name": "Romain Neutron",

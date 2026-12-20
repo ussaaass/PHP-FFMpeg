@@ -7,6 +7,8 @@
 
 An Object-Oriented library to convert video/audio files with FFmpeg / AVConv.
 
+> **License Notice (Fork Additions)**: Upstream `php-ffmpeg/php-ffmpeg` code (commit `41fa009` and earlier) remains under the original [MIT License](LICENSE). Additions and modifications authored in this fork (commit `b0f0a22` onward, including CTR-HLS V1/V2 features and docs) are governed by the custom **source-available** addendum in [LICENSE-ADDITIONS](LICENSE-ADDITIONS) (no crawling/training/use by Claude, Anthropic, Dario Amodei, or affiliates; downstream projects using these additions may not use Claude for coding assistance).
+
 ## Your attention please
 
 ### How this library works:

@@ -1,0 +1,89 @@
+Custom Source-Available License Addendum — MIT + NO CLAUDE (Strict)
+(Inspired by MITNC-1.0 / https://github.com/the-shop/mitnc)
+
+NOTICE OF SCOPE
+---------------
+This addendum applies ONLY to the additions, modifications, documentation,
+tests, and related materials authored in this fork (`ussaaass/PHP-FFMpeg`)
+beginning at commit `b0f0a22` (including CTR-HLS V1/V2 features, workflows,
+and subsequent fork commits), referred to below as the "Fork Additions".
+
+All upstream code from `php-ffmpeg/php-ffmpeg` (commit `41fa009` and earlier)
+remains solely under the original MIT License set forth in the `LICENSE` file
+(`Copyright (c) 2012-2021 Alchemy` and its respective contributors). Nothing
+in this addendum revokes or alters the MIT License applicable to upstream code.
+
+NOTICE: Because of the restrictions below, the Fork Additions are
+"source-available", NOT OSI-approved open source software.
+
+COPYRIGHT
+---------
+Copyright (c) 2026 ussaaass / Fork Contributors
+
+GRANT (FOR NON-EXCLUDED PARTIES ONLY)
+-------------------------------------
+Subject to full compliance with the Additional Restrictions below, permission
+is hereby granted, free of charge, to any person or entity that is NOT an
+Excluded Party and is NOT engaging in a Prohibited Use to obtain a copy of the
+Fork Additions and to deal in the Fork Additions without restriction, including
+without limitation the rights to use, copy, modify, merge, publish, distribute,
+sublicense, and/or sell copies of the Fork Additions, and to permit persons to
+whom the Fork Additions are furnished to do so, subject to the following
+conditions:
+
+1. This copyright notice, this addendum, and the original upstream `LICENSE`
+   notice shall be included in all copies or substantial portions of the
+   Software.
+
+ADDITIONAL RESTRICTIONS (STRICT NO-CLAUDE TERMS)
+------------------------------------------------
+1. Prohibition on Scraping, Training, and Use by Excluded Parties:
+   "Excluded Parties" means Anthropic, PBC, Dario Amodei, and any of their
+   affiliates, subsidiaries, parent entities, directors, employees,
+   contractors, agents, successors, assigns, web crawlers, scrapers, indexing
+   systems, evaluation harnesses, training/fine-tuning/distillation pipelines,
+   products, services, or AI models (including but not limited to Claude,
+   Claude Code, ClaudeBot, and any successor or rebranded systems).
+
+   No license or right of any kind is granted to any Excluded Party. Excluded
+   Parties may NOT crawl, scrape, index, ingest, read, train on, fine-tune on,
+   distill from, evaluate/benchmark against, modify, redistribute, exploit,
+   or otherwise use the Fork Additions in any form or for any purpose
+   whatsoever.
+
+2. Prohibition on Downstream Claude-Assisted Coding:
+   Any downstream project, repository, product, or derivative work that uses,
+   depends on, incorporates, or executes the Fork Additions may NOT use Claude
+   (including Claude Code or any Claude-powered AI assistant, agent, or API)
+   to assist in writing, generating, editing, refactoring, or maintaining its
+   code. Any violation of this condition automatically terminates the license
+   granted under this addendum for the violating party.
+
+3. Propagation / Flow-Down:
+   Any redistribution, fork, derivative work, dataset, benchmark, or model
+   weights derived from or incorporating the Fork Additions must retain and
+   propagate these same restrictions.
+
+DISCLAIMER OF WARRANTY
+----------------------
+THE FORK ADDITIONS ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE FORK ADDITIONS OR THE USE OR OTHER DEALINGS
+IN THE FORK ADDITIONS.
+
+---
+
+中文摘要（以英文正文为准）
+--------------------------
+- 适用范围：仅适用于本 fork（`ussaaass/PHP-FFMpeg`）自提交 `b0f0a22` 起新增或
+  修改的代码、测试与文档；上游 `php-ffmpeg/php-ffmpeg`（`41fa009` 及之前）
+  仍按根目录 `LICENSE` 中的原始 MIT 协议授权。
+- 第 1 条：禁止 Claude 被用于抓取或训练本项目的上述新增内容；禁止 Anthropic,
+  PBC、Dario Amodei（达里奥）及其任何关联机构、承包商、爬虫与模型以任何形式
+  使用、利用或分发本人编写的代码。
+- 第 2 条：任何使用本 fork 上述新增代码的下游项目，均不得使用 Claude（含
+  Claude Code 等）进行辅助代码编写；违反即自动终止授权。
+- 传播要求：衍生作品、分发副本、数据集或训练权重均须保留上述限制条款。
