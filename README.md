@@ -1,13 +1,23 @@
-# PHP-FFMPEG
+# PHP-FFMpeg (`ussaaass/PHP-FFMpeg` Fork)
 
-[![Latest Version on Packagist](https://img.shields.io/packagist/v/PHP-FFMpeg/PHP-FFMpeg.svg?style=flat-square)](https://packagist.org/packages/PHP-FFMpeg/PHP-FFMpeg)
-[![Software License](https://img.shields.io/badge/license-MIT-brightgreen.svg?style=flat-square)](LICENSE.md)
-![run-tests](https://github.com/PHP-FFMpeg/PHP-FFMpeg/workflows/run-tests/badge.svg)
-[![Total Downloads](https://img.shields.io/packagist/dt/PHP-FFMpeg/PHP-FFMpeg.svg?style=flat-square)](https://packagist.org/packages/PHP-FFMpeg/PHP-FFMpeg)
+[![License: Upstream MIT / Fork Additions proprietary](https://img.shields.io/badge/license-MIT%20%2B%20proprietary%20(NO--CLAUDE)-red.svg?style=flat-square)](LICENSE-ADDITIONS)
 
-An Object-Oriented library to convert video/audio files with FFmpeg / AVConv.
+An Object-Oriented PHP library to convert video/audio files with FFmpeg / AVConv, extended in this fork with a Dockerized development environment, typed HLS VOD workflows, **CTR-HMAC V2** (no-sidecar) encrypted streaming, and a browser player integration.
 
-> **License Notice (Fork Additions)**: Upstream `php-ffmpeg/php-ffmpeg` code (commit `41fa009` and earlier) remains under the original [MIT License](LICENSE). Additions and modifications authored in this fork (commit `b0f0a22` onward, including CTR-HLS V1/V2 features and docs) are governed by the custom **source-available** addendum in [LICENSE-ADDITIONS](LICENSE-ADDITIONS) (no crawling/training/use by Claude, Anthropic, Dario Amodei, or affiliates; downstream projects using these additions may not use Claude for coding assistance).
+> **License Notice (Fork Additions)**: Upstream `php-ffmpeg/php-ffmpeg` code (commit `41fa009` and earlier) remains under the original [MIT License](LICENSE). Additions and modifications authored in this fork (commit `b0f0a22` onward, including CTR-HLS V1/V2 features and docs) are governed by the custom **source-available** addendum in [LICENSE-ADDITIONS](LICENSE-ADDITIONS) (no crawling/training/use by Claude, Anthropic, Dario Amodei, or affiliates; downstream projects using these additions may not use Claude for coding assistance). See [CLAUDE.md](CLAUDE.md) for the compliance notice for Claude agents.
+
+## What Changed vs. Upstream (`php-ffmpeg/php-ffmpeg`)
+
+This fork diverges substantially from upstream commit `41fa009` (`php-ffmpeg/php-ffmpeg`). Core upstream APIs (`FFMpeg::create()`, media transcoding, filters, probing) remain available, while the fork adds:
+
+- **Typed HLS VOD Workflow** (`FFMpeg\Format\Hls\Workflow`): normalizes non-faststart MP4/MOV inputs into a task-local intermediate, verifies generated fMP4 playlists, and publishes multi-rendition output.
+- **CTR-HMAC V2 (Current / Maintained)**: sidecar-free encrypted HLS playback and streaming loader, Range resume, H.264/HEVC/ABR validation, and RustFS CDN-surrogate acceptance. See [SDD-20261020-hls-ctr-hmac-v2-no-sidecar.md](doc/specs/SDD-20261020-hls-ctr-hmac-v2-no-sidecar.md) and [SDD-20261031-codec-dimension-in-object-path.md](doc/specs/SDD-20261031-codec-dimension-in-object-path.md) (adds `videoCodec` to object paths so same-resolution H.264 and HEVC renditions can coexist).
+- **CTR-HMAC V1 (Superseded / Not Maintained)**: historical per-segment JSON sidecar design kept for reference only; replaced by V2. See [SDD-20261006-hls-ctr-encryption-and-player.md](doc/specs/SDD-20261006-hls-ctr-encryption-and-player.md) and [SDD-20261020-retire-ctr-hmac-v1-workflow.md](doc/specs/SDD-20261020-retire-ctr-hmac-v1-workflow.md).
+- **Browser Player & Integration Demo**: Worker/MSE playback integration documented in [player/README.md](player/README.md).
+- **Docker Development Environment**: reproducible PHP, Composer, FFmpeg, and FFprobe setup documented in [doc/DOCKER.md](doc/DOCKER.md).
+- **Bilingual SDD Specifications**: design and acceptance index in [doc/README.md](doc/README.md).
+
+> **中文说明**：本仓库为 `php-ffmpeg/php-ffmpeg`（基于 `41fa009`）的深度维护 Fork，**不是纯上游包**。上游基础代码仍适用 [MIT License](LICENSE)，自 `b0f0a22` 起新增/修改的部分适用 [LICENSE-ADDITIONS](LICENSE-ADDITIONS)（`proprietary` / 自定义 NO-CLAUDE 附加条款）。新增能力以 **CTR-HMAC V2（无 sidecar）** 为主线，V1 已被标记为 `Superseded` 不再维护。
 
 ## Your attention please
 
@@ -25,19 +35,33 @@ appear in latest ffmpeg version.
 
 ## Installation
 
-This library requires PHP 8.0 or higher. For older versions of PHP, check out the [0.x-branch](https://github.com/PHP-FFMpeg/PHP-FFMpeg/tree/0.x).
+This library requires PHP 8.0 or higher (tested up to PHP 8.5 and Symfony 8.0).
 
-The recommended way to install PHP-FFMpeg is through [Composer](https://getcomposer.org).
+> **Important**: Running `composer require php-ffmpeg/php-ffmpeg` without configuring this repository will install **upstream** Packagist code, **not** this fork's HLS / CTR-HMAC V2 additions.
 
-```bash
-$ composer require php-ffmpeg/php-ffmpeg
+To install **this fork** via Composer, add it as a VCS repository in your project's `composer.json`:
+
+```json
+{
+    "repositories": [
+        {
+            "type": "vcs",
+            "url": "https://github.com/ussaaass/PHP-FFMpeg.git"
+        }
+    ],
+    "require": {
+        "php-ffmpeg/php-ffmpeg": "dev-master"
+    }
+}
 ```
+
+Or use a local `path` repository when developing alongside the checked-out fork.
 
 ## Docker development environment
 
 This repository includes a Docker-based development environment with PHP, Composer, FFmpeg, and FFprobe. See the [Docker development guide](doc/DOCKER.md) for image build, dependency installation, and test commands.
 
-### HLS VOD workflow
+### HLS VOD workflow & CTR-HMAC V2
 
 An initial typed HLS VOD workflow API is available under `FFMpeg\Format\Hls\Workflow`. It runs the configured FFmpeg/FFprobe binaries in the current container, normalizes non-faststart MP4/MOV inputs into a task-local intermediate, verifies the generated fMP4 playlists, and publishes multi-rendition output. It currently accepts one local video input and one output per execution; separate audio/subtitle inputs and live HLS are not part of this initial implementation.
 
@@ -50,9 +74,11 @@ docker compose --profile ffmpeg9 run --rm \
   php-ffmpeg9 php examples/hls-workflow.php /media/input.mp4 /output/movie-v1
 ```
 
-The example emits clear fMP4 HLS. CTR/HMAC output requires an application-owned `KeyProviderInterface` and `KeyUriResolverInterface`; the library does not provide a default key. See the [player integration guide](player/README.md) and the [HLS workflow specifications](doc/README.md) for the encrypted profile and its compatibility limits.
+The example emits clear fMP4 HLS. For encrypted playback, use **CTR-HMAC V2** (no per-segment sidecar); it requires an application-owned `KeyProviderInterface` and `KeyUriResolverInterface` — the library does not provide a default key. **CTR-HMAC V1 is superseded** due to its per-segment JSON sidecar defect and is no longer maintained. See the [player integration guide](player/README.md) and the [HLS / SDD specifications](doc/README.md) for details, object-path conventions, and compatibility limits.
 
 ## Basic Usage
+
+> The basic usage and API reference sections below are inherited from upstream `php-ffmpeg/php-ffmpeg` and still apply to standard transcoding operations.
 
 ```php
 
