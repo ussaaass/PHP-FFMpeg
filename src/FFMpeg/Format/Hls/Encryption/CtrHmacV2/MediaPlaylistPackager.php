@@ -15,11 +15,12 @@ final class MediaPlaylistPackager
     /**
      * @return array{playlist:string,objects:array<int,string>}
      */
-    public function package(string $sourcePlaylist, string $outputRoot, string $versionId, int $shortEdgePixels, KeyMaterial $keyMaterial): array
+    public function package(string $sourcePlaylist, string $outputRoot, string $versionId, string $videoCodec, int $shortEdgePixels, KeyMaterial $keyMaterial): array
     {
         $sourcePlaylist = realpath($sourcePlaylist) ?: '';
         if ($sourcePlaylist === '' || !is_file($sourcePlaylist)) throw new \InvalidArgumentException('The source media playlist must be an existing local file.');
         if ($versionId === '' || !preg_match('/^[A-Za-z0-9._-]+$/', $versionId) || $versionId === '.' || $versionId === '..') throw new \InvalidArgumentException('versionId must be a safe single path component.');
+        InitVideoCodecValidator::assertSupportedCodec($videoCodec);
         if ($shortEdgePixels < 1 || $shortEdgePixels > 65535) throw new \InvalidArgumentException('shortEdgePixels must be between 1 and 65535.');
         if (file_exists($outputRoot)) throw new \InvalidArgumentException('The package output root must not already exist.');
         $parent = realpath(dirname($outputRoot));
@@ -39,7 +40,7 @@ final class MediaPlaylistPackager
         $rewritten = [];
         $objects = [];
         $assetHex = self::assetIdHex($keyMaterial->getAssetId());
-        $prefix = 'media/' . $assetHex . '/' . $keyMaterial->getKeyId() . '/' . $shortEdgePixels . '/' . $versionId . '/';
+        $prefix = 'media/' . $assetHex . '/' . $keyMaterial->getKeyId() . '/' . $versionId . '/' . $videoCodec . '/' . $shortEdgePixels . '/';
 
         foreach ($lines as $line) {
             $trimmed = trim($line);
@@ -53,9 +54,12 @@ final class MediaPlaylistPackager
             if (strpos($trimmed, '#EXT-X-MAP:') === 0) {
                 $mapUri = self::attribute($trimmed, 'URI');
                 $mapSource = self::resolveLocal($sourceRoot, $mapUri);
+                $mapBytes = file_get_contents($mapSource);
+                if ($mapBytes === false) throw new \RuntimeException('Unable to read the initialization segment.');
+                InitVideoCodecValidator::assertMatchesCodec($mapBytes, $videoCodec);
                 $mapRelative = self::relativeUri($sourceRoot, $mapSource);
                 $mapTarget = $outputRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $mapRelative);
-                self::copyExclusive($mapSource, $mapTarget);
+                self::writeExclusive($mapTarget, $mapBytes);
                 $line = preg_replace('/URI="[^"]*"/', 'URI="' . addcslashes($mapRelative, "\\\"") . '"', $line, 1);
             } elseif ($trimmed !== '' && $trimmed[0] !== '#') {
                 if ($segmentSequence === null) $segmentSequence = 0;
@@ -108,18 +112,44 @@ final class MediaPlaylistPackager
 
     /**
      * Package all video renditions for one asset with the same KeyMaterial.
-     * Each item has `playlist` (source path) and `shortEdgePixels` (integer).
+     * Each item has `playlist` (source path), `videoCodec` (`h264` or `hevc`),
+     * and `shortEdgePixels` (integer).
      * The caller can assemble its master playlist from the returned playlist map.
      *
-     * @param array<int,array{playlist:string,shortEdgePixels:int}> $renditions
-     * @return array{playlists:array<int,string>,objects:array<int,string>}
+     * @param array<int,array{playlist:string,videoCodec:string,shortEdgePixels:int}> $renditions
+     * @return array{playlists:array<string,array<int,string>>,objects:array<int,string>}
      */
     public function packageRenditions(array $renditions, string $outputRoot, string $versionId, KeyMaterial $keyMaterial): array
     {
         if ($renditions === []) throw new \InvalidArgumentException('At least one media rendition is required.');
+        if ($versionId === '' || !preg_match('/^[A-Za-z0-9._-]+$/', $versionId) || $versionId === '.' || $versionId === '..') throw new \InvalidArgumentException('versionId must be a safe single path component.');
         if (file_exists($outputRoot)) throw new \InvalidArgumentException('The package output root must not already exist.');
         $parent = realpath(dirname($outputRoot));
         if ($parent === false || !is_dir($parent)) throw new \InvalidArgumentException('The output parent directory must already exist.');
+
+        // Preflight all rendition entries and composite keys before creating any
+        // staging directory or reading any playlist/media file (zero-write guarantee).
+        $seenKeys = [];
+        $validatedRenditions = [];
+        foreach ($renditions as $rendition) {
+            if (!isset($rendition['playlist'], $rendition['videoCodec'], $rendition['shortEdgePixels'])
+                || !is_string($rendition['playlist'])
+                || !is_string($rendition['videoCodec'])
+                || !is_int($rendition['shortEdgePixels'])) {
+                throw new \InvalidArgumentException('Each rendition requires a playlist path, videoCodec string, and integer shortEdgePixels.');
+            }
+            $codec = $rendition['videoCodec'];
+            $edge = $rendition['shortEdgePixels'];
+            InitVideoCodecValidator::assertSupportedCodec($codec);
+            if ($edge < 1 || $edge > 65535) throw new \InvalidArgumentException('shortEdgePixels must be between 1 and 65535.');
+            $compositeKey = $codec . '/' . $edge;
+            if (isset($seenKeys[$compositeKey])) {
+                throw new \InvalidArgumentException(sprintf('Duplicate rendition composite key "%s" (videoCodec=%s, shortEdgePixels=%d).', $compositeKey, $codec, $edge));
+            }
+            $seenKeys[$compositeKey] = true;
+            $validatedRenditions[] = ['playlist' => $rendition['playlist'], 'videoCodec' => $codec, 'shortEdgePixels' => $edge];
+        }
+
         $outputRoot = $parent . DIRECTORY_SEPARATOR . basename($outputRoot);
         $stage = $outputRoot . '.staging-' . bin2hex(random_bytes(8));
         $parts = $stage . '.parts';
@@ -129,21 +159,18 @@ final class MediaPlaylistPackager
         }
         $playlistPaths = [];
         $objectPaths = [];
-        $seenEdges = [];
         try {
-            foreach ($renditions as $rendition) {
-                if (!isset($rendition['playlist'], $rendition['shortEdgePixels']) || !is_int($rendition['shortEdgePixels'])) throw new \InvalidArgumentException('Each rendition requires a playlist path and integer shortEdgePixels.');
+            foreach ($validatedRenditions as $rendition) {
+                $codec = $rendition['videoCodec'];
                 $edge = $rendition['shortEdgePixels'];
-                if (isset($seenEdges[$edge])) throw new \InvalidArgumentException('Each packaged rendition must use a unique short-edge pixel value.');
-                $seenEdges[$edge] = true;
-                $partRoot = $parts . DIRECTORY_SEPARATOR . (string) $edge;
+                $partRoot = $parts . DIRECTORY_SEPARATOR . $codec . '-' . (string) $edge;
                 mkdir($partRoot, 0700);
-                $result = $this->package($rendition['playlist'], $partRoot . DIRECTORY_SEPARATOR . 'package', $versionId, $edge, $keyMaterial);
+                $result = $this->package($rendition['playlist'], $partRoot . DIRECTORY_SEPARATOR . 'package', $versionId, $codec, $edge, $keyMaterial);
                 $packageRoot = $partRoot . DIRECTORY_SEPARATOR . 'package';
                 $this->mergeDirectory($packageRoot . DIRECTORY_SEPARATOR . 'media', $stage . DIRECTORY_SEPARATOR . 'media');
-                $renditionRoot = $stage . DIRECTORY_SEPARATOR . 'renditions' . DIRECTORY_SEPARATOR . (string) $edge;
+                $renditionRoot = $stage . DIRECTORY_SEPARATOR . 'renditions' . DIRECTORY_SEPARATOR . $codec . DIRECTORY_SEPARATOR . (string) $edge;
                 $this->mergeDirectory($packageRoot, $renditionRoot, ['media']);
-                $playlistPaths[$edge] = $outputRoot . DIRECTORY_SEPARATOR . 'renditions' . DIRECTORY_SEPARATOR . (string) $edge . DIRECTORY_SEPARATOR . basename($result['playlist']);
+                $playlistPaths[$codec][$edge] = $outputRoot . DIRECTORY_SEPARATOR . 'renditions' . DIRECTORY_SEPARATOR . $codec . DIRECTORY_SEPARATOR . (string) $edge . DIRECTORY_SEPARATOR . basename($result['playlist']);
                 foreach ($result['objects'] as $object) {
                     $objectPaths[] = $outputRoot . DIRECTORY_SEPARATOR . str_replace($packageRoot . DIRECTORY_SEPARATOR, '', $object);
                 }

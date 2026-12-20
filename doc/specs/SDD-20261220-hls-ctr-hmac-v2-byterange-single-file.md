@@ -1,0 +1,451 @@
+# SDD：CTR-HMAC V2 单文件 EXT-X-BYTERANGE 打包与播放
+# SDD: CTR-HMAC V2 single-file EXT-X-BYTERANGE packaging and playback
+
+> 状态：Review  
+> Status: Review  
+> 创建日期：2026-12-20  
+> Created: 2026-12-20  
+> 负责人：ussaaass  
+> Owner: ussaaass  
+> 关联文档：[SDD-20261020-hls-ctr-hmac-v2-no-sidecar.md](SDD-20261020-hls-ctr-hmac-v2-no-sidecar.md) · [SDD-20261031-codec-dimension-in-object-path.md](SDD-20261031-codec-dimension-in-object-path.md)  
+> Related docs: [SDD-20261020-hls-ctr-hmac-v2-no-sidecar.md](SDD-20261020-hls-ctr-hmac-v2-no-sidecar.md) · [SDD-20261031-codec-dimension-in-object-path.md](SDD-20261031-codec-dimension-in-object-path.md)
+
+> **强制规则：每一行有实际含义的中文内容，下一行必须提供意思一致的英文。**
+> **Mandatory: Every meaningful Chinese line must be followed by an English line with the same meaning.**
+
+## 1. 背景与问题
+## 1. Background and problem
+
+CTR-HMAC V2 已消除 V1 的逐片 JSON sidecar，使每个密文对象可以独立解析和通过 HTTP Range 续传。
+CTR-HMAC V2 has already eliminated V1's per-segment JSON sidecars so each ciphertext object can be parsed independently and resumed via HTTP Range.
+
+然而，当前 `MediaPlaylistPackager` 仍为每个逻辑分片生成一个独立的 `.m4s` 文件，并将 `#EXT-X-MAP` 指向的 `init.mp4` 明文拷贝为独立文件。
+However, `MediaPlaylistPackager` still emits a separate `.m4s` file for every logical segment and copies the `init.mp4` referenced by `#EXT-X-MAP` as a separate plaintext file.
+
+对于长视频或多档码率（例如 2 小时、4 秒一片、4 档码率），这会产生约 7,200 个细碎对象，增加对象存储（RustFS / S3 / OSS）的上传、列举、删除与 CDN 索引开销。
+For long videos or multi-rendition ladders (e.g., 2 hours, 4-second segments, 4 renditions), this produces roughly 7,200 small objects, increasing upload, listing, deletion, and CDN indexing overhead on object storage (RustFS / S3 / OSS).
+
+同时，由于解密完全在喂给 MSE 之前的 Web Worker 中完成，不再依赖标准 HLS 的 `EXT-X-KEY`，因此 `init` 与所有媒体分片可以统一加密并拼接进同一个物理文件。
+At the same time, because decryption runs entirely in a Web Worker upstream of MSE rather than relying on standard HLS `EXT-X-KEY`, both `init` and all media segments can be encrypted uniformly and concatenated into a single physical file.
+
+## 2. 目标与范围
+## 2. Goals and scope
+
+### 目标
+### Goals
+
+- **GOAL-1：** 每档码率仅产出 1 个加密后的单文件（如 `stream.m4s`，同时包含加密的 `init` 与所有加密媒体分片）和 1 个 media playlist（`.m3u8`）。
+- **GOAL-1:** Each rendition emits only 1 encrypted single file (e.g., `stream.m4s`, containing both the encrypted `init` and all encrypted media segments) and 1 media playlist (`.m3u8`).
+
+- **GOAL-2：** 保持现有 CTR-HMAC V2 字节记录格式（`PFFHLS2\n` preamble、AES-CTR、逐条 HMAC-SHA-256 与 `FINAL` 标记）不变，不重写加密算法与 Worker 核心。
+- **GOAL-2:** Preserve the existing CTR-HMAC V2 record format (`PFFHLS2\n` preamble, AES-CTR, per-record HMAC-SHA-256, and `FINAL` flag) without rewriting the cipher or Worker core.
+
+- **GOAL-3：** 播放器通过 hls.js 的闭合 HTTP `Range` 请求按 `#EXT-X-BYTERANGE` 区间拉取、校验、解密并播放 `init` 与任意分片，保持 Seek、ABR 与断点续传能力。
+- **GOAL-3:** The player fetches, authenticates, decrypts, and plays `init` and arbitrary segments via bounded HTTP `Range` requests matching `#EXT-X-BYTERANGE`, preserving seeking, ABR, and Range resumption.
+
+- **GOAL-4：** 以 [Codec SDD](SDD-20261031-codec-dimension-in-object-path.md) 迁移后的契约为统一基线，保留多文件 V2 作为默认布局，新增显式单文件布局入口（`packageSingleFile()` 与 `packageSingleFileRenditions()`）。
+- **GOAL-4:** Treat the migrated contract of the [codec SDD](SDD-20261031-codec-dimension-in-object-path.md) as the baseline, keep multi-file V2 as the default layout, and add explicit single-file entry points (`packageSingleFile()` and `packageSingleFileRenditions()`).
+
+- **GOAL-5（高码率有界流式播放 — B10）：** 采用转码细分与 Loader 有界缓冲协同方案：转码层将内部 MP4 `moof`/`mdat` 目标时长初定为 `500 ms`（保持 HLS 逻辑分片时长、HTTP 请求粒度与 V2 Record 格式不变）；Loader 未完成媒体单元缓冲上限初定默认 `16 MiB`、最大可配置 `32 MiB`（禁止无界增长），并消除 `concat()` / `slice()` 对未完成数据的反复复制。
+- **GOAL-5 (Bounded high-bitrate streaming — B10):** Combine transcoder fragmentation with bounded loader buffering: target internal MP4 `moof`/`mdat` fragments of `500 ms` (keeping HLS logical segment duration, HTTP request granularity, and V2 record format unchanged); set the loader's incomplete-media-unit buffer cap to a default of `16 MiB` and configurable maximum of `32 MiB` (never unbounded), and eliminate repeated `concat()` / `slice()` copies of incomplete media data.
+
+- 不在首版接入 `WorkflowRunner` / `WorkflowVerifier`（当前 `WorkflowRunner` 仍引用 V1，V2 接入单独规划）。
+- Integrating `WorkflowRunner` / `WorkflowVerifier` in this first version (`WorkflowRunner` still references V1; V2 integration is planned separately).
+
+### 不在本次范围
+### Out of scope
+
+- 不恢复、兼容或迁移已废弃的 CTR-HMAC V1。
+- Restoring, supporting, or migrating the deprecated CTR-HMAC V1.
+
+- 不支持直播 / 滑窗 playlist（仅限以 `#EXT-X-ENDLIST` 结束的 VOD playlist）。
+- Live or sliding-window playlists (only VOD playlists ending in `#EXT-X-ENDLIST` are supported).
+
+- 不在本次修改 CTR-HMAC V2 密钥派生算法（HKDF）或记录最大长度（65,536 字节）。
+- Changing the CTR-HMAC V2 key derivation (HKDF) or maximum record length (65,536 bytes).
+
+- 不接管外部 CDN 的部署与计费策略（仅记录 CDN 需支持的 Range / 分片缓存要求）。
+- Managing external CDN deployment or billing configuration (only documenting required Range / slice-caching behavior).
+
+## 3. 用户场景
+## 3. User scenarios
+
+开发者或后台转码流程通过 `MediaPlaylistPackager` 打包完成后的本地 fMP4 VOD playlist，选择单文件 `BYTERANGE` 模式，将每档码率的 `stream.m4s` 与 `index.m3u8` 上传至对象存储/CDN。
+A developer or backend transcoding job packages a completed local fMP4 VOD playlist with `MediaPlaylistPackager` in single-file `BYTERANGE` mode and uploads each rendition's `stream.m4s` and `index.m3u8` to object storage/CDN.
+
+观众在浏览器播放器打开 `master.m3u8` 后，播放器先取回会话密钥，再按 `#EXT-X-MAP` 的 `BYTERANGE` 发起闭合 `Range` 请求解密 `init` 段（`ftyp`/`moov`）送入 MSE，随后按需拉取任意分片区间完成起播、拖动 Seek 与清晰度切换。
+When a viewer opens `master.m3u8` in the browser player, the player fetches the session key once, issues a bounded `Range` request matching `#EXT-X-MAP`'s `BYTERANGE` to decrypt the `init` segment (`ftyp`/`moov`) into MSE, and then fetches arbitrary segment ranges on demand for startup, seeking, and quality switching.
+
+## 4. 需求与预期行为
+## 4. Requirements and expected behavior
+
+- **REQ-1（物理布局与对象路径）：** 单文件模式下，每档码率的所有加密逻辑对象（`init` 与全部媒体分片）按播放顺序首尾拼接写入同一个不可变对象文件（`stream.m4s`）。未签名对象路径统一采用方案 A：`/media/{assetIdHex}/{keyId}/{versionId}/{videoCodec}/{shortEdgePixels}/stream.m4s`，便于按发布版本 `versionId` 前缀定位回滚与清理（`videoCodec` 仅接受小写白名单字面量 `h264` 与 `hevc`，不得推断或做大小写归一化）。`#EXT-X-MAP` 与所有媒体行必须输出同一根相对路径 URI（以 `/` 开头），确保从嵌套 playlist 解析与签名后仍指向同一物理对象。
+- **REQ-1 (Physical layout and object path):** In single-file mode, all encrypted logical objects for a rendition (`init` and every media segment) are concatenated sequentially into one immutable file (`stream.m4s`). The unsigned object path uses Option A: `/media/{assetIdHex}/{keyId}/{versionId}/{videoCodec}/{shortEdgePixels}/stream.m4s` so a release can be located by `versionId` prefix for rollback and cleanup (`videoCodec` accepts only lowercase literals `h264` and `hevc`, with no inference or case normalization). `#EXT-X-MAP` and all media lines must emit the same root-relative URI (starting with `/`) so both resolve to the same physical object after signing from nested playlists.
+
+- **REQ-1a（HEVC `hvc1` 三层责任边界 — C7）：** **多文件 V2 与单文件 V2 统一强制 `hvc1`，均拒绝 `hev1`**，两种布局共用同一套媒体封装校验规则。按三层分工确保 Apple / Safari / iOS 等遵循 ISO/HLS 规范的播放器兼容：(1) 转码层负责生成合规的 `hvc1` 媒体；(2) 打包层校验实际 `init` 视频轨 sample entry 与显式 `videoCodec` 一致性（拒绝 `hev1` 或声明不匹配，**不允许静默改写标签，不允许推断或默认 codec**）；(3) master playlist 生成方核对完整 `CODECS` 字符串。该约束仅限 V2 打包契约，不扩大至通用 FFmpeg 及其他非 V2 输出；且 `hvc1` 标签本身不能保证原生 HLS 支持自定义密文。
+- **REQ-1a (HEVC `hvc1` three-layer ownership — C7):** **Both multi-file V2 and single-file V2 enforce `hvc1` and reject `hev1`**, sharing the same media-container validation rules. Three layers enforce compatibility with Apple / Safari / iOS and strict ISO/HLS players: (1) the transcoder emits compliant `hvc1` media; (2) the packager validates that the actual `init` video-track sample entry matches the explicit `videoCodec` (rejecting `hev1` or mismatched declarations, with **no silent tag rewriting, no inference, and no default codec**); (3) the master playlist generator checks the full `CODECS` string. This constraint applies solely to V2 packaging contracts and does not extend to general FFmpeg or non-V2 outputs. Tagging alone does not give native HLS support for custom ciphertext.
+
+- **REQ-2（独立密文单元）：** `init` 段与每个媒体分片均须封装为各自独立的 CTR-HMAC V2 密文对象单元（各自拥有独立的 `PFFHLS2\n` preamble、随机 `contentId`/`baseCounter`、连续记录序号和末尾带 HMAC 的 `FINAL` 标记），使每个 `BYTERANGE` 区间均可单独拉取、独立验签解密。
+- **REQ-2 (Self-contained ciphertext units):** Both the `init` segment and each media segment must be encoded as self-contained CTR-HMAC V2 ciphertext units (each with its own `PFFHLS2\n` preamble, random `contentId`/`baseCounter`, contiguous record sequence, and HMAC-authenticated `FINAL` flag) so every `BYTERANGE` slice can be fetched, verified, and decrypted independently.
+
+- **REQ-3（精确密文偏移）：** 打包器输出的 `#EXT-X-MAP:URI="<rootRelative>",BYTERANGE="<len>@0"` 与每条 `#EXT-X-BYTERANGE:<len>@<offset>` 必须使用**加密封装后**的真实字节长度与从 0 开始的偏移量；相邻区间严格连续、无空洞、无重叠，末区间满足 `lastOffset + lastLength === fileSize`（最后一个字节的含端点偏移为 `fileSize - 1`）。输出清单的 `EXT-X-VERSION` 至少为 `7`（若源清单更高则保留更高版本）。
+- **REQ-3 (Exact ciphertext offsets):** The emitted `#EXT-X-MAP:URI="<rootRelative>",BYTERANGE="<len>@0"` and each `#EXT-X-BYTERANGE:<len>@<offset>` must specify the **post-encryption** byte length and 0-based offset; adjacent ranges must be strictly contiguous with no gaps or overlaps, and the last slice must satisfy `lastOffset + lastLength === fileSize` (the inclusive last-byte offset is `fileSize - 1`). Emitted playlists must have `EXT-X-VERSION` of at least `7` (preserving higher versions from the source).
+
+- **REQ-4（区间识别、闭合 Range 加载与续传）：** hls.js `1.7.3` 默认设置 `rangeStart = rangeEnd = 0`，因此仅当两者均缺失或均为 `0` 时走多文件模式；仅当两者均为安全整数且 `0 <= rangeStart < rangeEnd` 时走单文件模式；单边缺失、负数、非零等值、逆序或不安全整数必须在发请求前拒绝。单文件模式下区分物理总长 `objectLength`、逻辑长度 `sliceLength = rangeEnd - rangeStart` 与本次响应长度 `sliceLength - verifiedOffset`（`verifiedOffset` 相对本区间，`stats.total` 使用 `sliceLength`）。首次请求发 `Range: bytes=<rangeStart>-<rangeEnd - 1>`（无 `If-Range`），续传发 `Range: bytes=<rangeStart + verifiedOffset>-<rangeEnd - 1>` 与 `If-Range: <etag>`；会话内按不可变对象标识校验跨区间的强 `ETag` 与 `objectLength`（切档时按对象隔离）。网络中断在重试预算内续传，重试耗尽或完整性检查失败时终止；单文件区间必须按 V2 处理，不得回退到明文响应分支。
+- **REQ-4 (Range detection, bounded loading, and resumption):** hls.js `1.7.3` defaults to `rangeStart = rangeEnd = 0`, so treat both absent or `0/0` as multi-file; enter single-file mode only when both are safe integers with `0 <= rangeStart < rangeEnd`; reject a missing endpoint, negative values, equal nonzero endpoints, reversed bounds, or unsafe integers before fetching. In single-file mode, distinguish physical `objectLength`, logical `sliceLength = rangeEnd - rangeStart`, and response length `sliceLength - verifiedOffset` (`verifiedOffset` is relative to the slice and `stats.total` uses `sliceLength`). The initial request sends `Range: bytes=<rangeStart>-<rangeEnd - 1>` (no `If-Range`), and resumptions send `Range: bytes=<rangeStart + verifiedOffset>-<rangeEnd - 1>` with `If-Range: <etag>`. Validate strong `ETag` and `objectLength` across slices per immutable object within the playback session, isolating objects on rendition switches. Resume interrupted transfers within the retry budget and fail on exhausted retries or integrity errors; single-file ranges require V2 and must not fall back to clear responses.
+
+- **REQ-5（加密 `init` 段解析与回调）：** 统一以 `context.frag?.sn === 'initSegment'` 识别 `init` 请求。对于 `init` 段，须在整段 HMAC 验签、`FINAL`、长度及 `ftyp`/`moov` 检查全部完成后，通过 **`onSuccess.data` 一次性返回完整明文**，不得经 `onProgress` 输出，也不得复用媒体分片“成功回调返回空缓冲区”的行为；对于媒体分片，维持现有渐进输出与 `moof`/`mdat`/`styp`/`sidx` 严格校验。
+- **REQ-5 (Encrypted `init` segment parsing and callback):** Identify `init` requests strictly by `context.frag?.sn === 'initSegment'`. For `init`, after full HMAC authentication, `FINAL`, length, and `ftyp`/`moov` validation, return all plaintext once in **`onSuccess.data`** — never via `onProgress` and never reusing the media path's empty success buffer. For media segments, keep progressive delivery and strict `moof`/`mdat`/`styp`/`sidx` validation.
+
+- **REQ-6（源清单序号与 `init` 隔离 — 方案 A）：** 保持现有 `Encryptor` 的 `0..65535` 范围与 V2 preamble 不变；规定加密 `init` 段固定占用 `segmentSequence = 65535`。保留源清单 `EXT-X-MEDIA-SEQUENCE`（缺省为 `0`），要求非空且 `0 <= first <= first + count - 1 <= 65534`（单档最多 65,535 个媒体分片，超过时快速失败），确保 `init` 与任何媒体分片都不会复用同一个 `(shortEdgePixels, segmentSequence)`。
+- **REQ-6 (Source numbering and `init` isolation — Option A):** Keep `Encryptor`'s existing `0..65535` range and V2 preamble unchanged; reserve `segmentSequence = 65535` exclusively for the encrypted `init` segment. Preserve source `EXT-X-MEDIA-SEQUENCE` (defaulting to `0`), require a nonempty playlist, and enforce `0 <= first <= first + count - 1 <= 65534` (at most 65,535 media segments per rendition, failing fast if exceeded), ensuring `init` never shares `(shortEdgePixels, segmentSequence)` with any media segment.
+
+- **REQ-7（高码率 MP4 单元与有界缓冲 — B10）：** 转码层以 `500 ms` 为初始内部 `moof`/`mdat` 目标时长，保持 HLS 逻辑分片时长、HTTP 请求粒度与 V2 Record 格式不变；须核实实际产物的 `moof`/`mdat` 分布，不得仅凭 FFmpeg 参数判断。Loader 未完成媒体单元缓冲上限初定默认 `16 MiB`、最大可配置 `32 MiB`，禁止无界增长，并须消除 `concat()` / `slice()` 对未完成明文的反复整段复制；上述数值作为初始工程参数，经真实高码率 H.264/HEVC 验收后定稿。
+- **REQ-7 (High-bitrate MP4 units and bounded buffering — B10):** The transcoder targets `500 ms` internal `moof`/`mdat` fragments initially while keeping HLS logical segment duration, HTTP request granularity, and V2 record format unchanged; actual output `moof`/`mdat` distribution must be inspected rather than assumed from FFmpeg flags. The loader caps incomplete media-unit buffering at an initial default of `16 MiB` and configurable maximum of `32 MiB` (never unbounded) and eliminates repeated full-buffer `concat()` / `slice()` copies of incomplete plaintext. These values are initial engineering parameters to be finalized after real high-bitrate H.264/HEVC acceptance.
+
+### 错误与边界情况
+### Errors and edge cases
+
+- 源 playlist 缺少 `#EXT-X-ENDLIST`、缺少 `#EXT-X-MAP`、存在多个或位于首片之后的 `#EXT-X-MAP`、已包含媒体或 MAP `BYTERANGE`、为空，或 `first + count - 1 > 65534` 时，打包器须快速失败并清理临时 `.staging-*` 目录。
+- If the source playlist lacks `#EXT-X-ENDLIST`, lacks `#EXT-X-MAP`, contains multiple or late `#EXT-X-MAP` lines, already contains media or MAP `BYTERANGE` tags, is empty, or has `first + count - 1 > 65534`, the packager must fail fast and clean up the temporary `.staging-*` directory.
+
+- 运行环境与大文件：单文件模式要求 **64 位 PHP** 并检查 `ftell()` 失败返回值，避免超过 2 GiB / 4 GiB 时溢出。
+- Runtime and large files: Single-file mode requires **64-bit PHP** and checks `ftell()` failures to prevent overflow across 2 GiB / 4 GiB offsets.
+
+- 服务端对闭合 `Range` 请求返回非 `206`（如忽略 Range 返回整文件 `200`）、`416`、不匹配的 `Content-Range`、弱/缺失/变化的 `ETag` 或非 `identity` `Content-Encoding` 时，播放器须 fail closed，不得把未校验字节喂给 MSE。
+- If the server responds to a bounded `Range` request with a non-`206` status (e.g., ignoring Range and returning full `200`), `416`, a mismatched `Content-Range`, a weak/missing/changed `ETag`, or non-`identity` `Content-Encoding`, the player must fail closed and never append unverified bytes to MSE.
+
+- 中断与完整性错误（B6）：区分三种结果——(1) 响应头合法但读取中断或提前 EOF 时，在满足续传条件且预算未耗尽时恢复续传（成功输出过的数据不得重复输出）；(2) 状态码、区间、对象版本（强 `ETag`/`objectLength`）或 HMAC/box 完整性错误立即终止；(3) 重试预算耗尽、无法恢复或收齐声明长度仍缺 `FINAL`（或 `FINAL` 后仍有多余字节）时最终失败并报错中止。未完成媒体单元余量超过配置的缓冲上限时，按有界策略失败中止，不得无界增长内存。
+- Interruption and integrity errors (B6): Distinguish three outcomes: (1) on an interrupted read or early EOF after valid headers, resume when eligible and within budget (never re-emitting already-delivered data); (2) terminate immediately on status, range, object-version (strong `ETag`/`objectLength`), or HMAC/box integrity errors; (3) fail finally when the retry budget is exhausted, recovery is impossible, or the declared length arrives without `FINAL` (or with trailing bytes after `FINAL`). If an incomplete media-unit remainder exceeds the configured buffer cap, fail closed rather than growing memory unboundedly.
+
+## 5. API 与兼容性
+## 5. API and compatibility
+
+- `MediaPlaylistPackager`：以 [Codec SDD](SDD-20261031-codec-dimension-in-object-path.md) 迁移后的 `package()` / `packageRenditions()`（多文件默认布局）为统一基线，新增以下两个单文件入口（B18 逐行双语排版）：
+- `MediaPlaylistPackager`: Use the migrated `package()` / `packageRenditions()` (default multi-file layout) from the [codec SDD](SDD-20261031-codec-dimension-in-object-path.md) as the baseline, and add the following two single-file entry points (B18 line-by-line bilingual layout):
+
+  - `packageSingleFile(string $sourcePlaylist, string $outputRoot, string $versionId, string $videoCodec, int $shortEdgePixels, KeyMaterial $keyMaterial): array`（返回 `playlist` 与单个物理 `objects` 条目，同样校验 `ftell()` / 物理大小并原子 `rename()` 发布）。
+  - `packageSingleFile(string $sourcePlaylist, string $outputRoot, string $versionId, string $videoCodec, int $shortEdgePixels, KeyMaterial $keyMaterial): array` (returns `playlist` and one physical `objects` entry, with the same `ftell()` / physical size checks and atomic `rename()` publication).
+
+  - `packageSingleFileRenditions(array $renditions, string $outputRoot, string $versionId, KeyMaterial $keyMaterial): array`（先完成全部 `(videoCodec, shortEdgePixels)` 复合键预检，再直接流式写入统一暂存根避免二次复制大文件，整批失败清理并一次原子 `rename()` 发布；返回 `playlists: [videoCodec => [shortEdgePixels => playlistPath]]` 与每档 1 条的 `objects` 列表）。
+  - `packageSingleFileRenditions(array $renditions, string $outputRoot, string $versionId, KeyMaterial $keyMaterial): array` (runs full `(videoCodec, shortEdgePixels)` composite-key preflight first, streams directly into one shared staging root to avoid a second copy of large files, cleans up the batch on failure, and publishes once via atomic `rename()`; returns `playlists: [videoCodec => [shortEdgePixels => playlistPath]]` and one `objects` entry per rendition).
+
+- `HlsCtrPlayerOptions` 新增公开配置（B14）：`maxIncompleteMediaUnitBytes?: number`（字节，默认 `16,777,216` = `16 MiB`，最大 `33,554,432` = `32 MiB`，仅接受正安全整数；非法值或超限在构造阶段抛出 `RangeError`，不静默截断；按播放器实例隔离，多文件与单文件 V2 共用）。同步更新 `player/src/index.d.ts`、运行时校验、Loader 传参与文档。
+- `HlsCtrPlayerOptions` adds public option (B14): `maxIncompleteMediaUnitBytes?: number` (bytes, default `16,777,216` = `16 MiB`, maximum `33,554,432` = `32 MiB`, positive safe integers only; invalid or out-of-range values throw `RangeError` at construction without silent clamping; isolated per player instance and shared by multi-file and single-file V2). Update `player/src/index.d.ts`, runtime validation, loader wiring, and docs together.
+
+- `HlsCtrPlayerOptions` 新增物理对象标识回调（B16）：`resolveMediaObjectId?: (url: string) => string`。默认标识为不含查询参数的规范化 URL（`origin + pathname`），适用于查询参数不参与对象/版本选择的不可变路径；若查询参数参与实际对象选择，宿主须返回区分版本的稳定 `objectId` 或保留身份参数；不同 CDN 域名默认隔离，宿主可显式声明等价。`objectId` 仅用于会话内状态管理，不改变实际请求 URL；回调抛错或返回空/非字符串时 fail closed 报错中止，不静默回退到文件名。
+- `HlsCtrPlayerOptions` adds physical object identity callback (B16): `resolveMediaObjectId?: (url: string) => string`. The default identity is the normalized URL without query parameters (`origin + pathname`), valid when query parameters do not select the object or version. When query parameters participate in object selection, the host must return a version-distinguishing stable `objectId` or preserve identity parameters. Different CDN hosts are isolated by default unless the host explicitly declares equivalence. `objectId` is used solely for session state and never modifies the request URL; if the callback throws or returns an empty/non-string value, fail closed without falling back to a filename.
+
+- `V2CtrFragmentLoader`：兼容无 `rangeStart`/`rangeEnd`（或 `0/0`）的多文件请求和带闭合 `rangeStart`/`rangeEnd` 的单文件请求。
+- `V2CtrFragmentLoader`: Remain compatible with both multi-file requests (no `rangeStart`/`rangeEnd` or `0/0`) and single-file requests (bounded `rangeStart`/`rangeEnd`).
+
+- `WorkflowRunner` / `WorkflowVerifier`：首版**明确排除**（当前 `WorkflowRunner` 仍引用 V1），后续随 V2 接入单独规划。
+- `WorkflowRunner` / `WorkflowVerifier`: Explicitly **excluded** from this first version (`WorkflowRunner` still references V1); V2 integration will be planned separately.
+
+- 部署与 CDN/CORS 契约：发布须使用新 `versionId` 并保留旧对象至会话与缓存过期；大文件须使用分片上传；CDN 须支持最大对象限制、Range 回源 / Slice Caching 与 CORS（允许请求头 `Range`、`If-Range`，暴露响应头 `ETag`、`Content-Range`、`Content-Encoding`）。
+- Deployment and CDN/CORS contract: Publish under a new `versionId` and retain old objects until sessions and caches expire; upload large files via multipart upload; CDN must support the object size limit, origin Range fetch / slice caching, and CORS (allowing `Range` and `If-Range` request headers and exposing `ETag`, `Content-Range`, and `Content-Encoding` response headers).
+
+- 环境兼容：保持 PHP `>= 8.0`（已测至 `8.5`）、Symfony `5.4–8.0` 与现有浏览器 MSE/Web Worker 支持范围不变。
+- Environment compatibility: Keep PHP `>= 8.0` (tested through `8.5`), Symfony `5.4–8.0`, and existing browser MSE/Web Worker support unchanged.
+
+## 6. 设计方案
+## 6. Design
+
+### 打包流程（PHP）
+### Packaging flow (PHP)
+
+1. 先对全部输入做参数合法性（`versionId`、`videoCodec`、短边像素）与 `(videoCodec, shortEdgePixels)` 复合键去重预检（B17）；在读取清单或创建暂存目录前失败，保证零写入。
+1. Validate all arguments (`versionId`, `videoCodec`, short-edge pixels) and deduplicate `(videoCodec, shortEdgePixels)` composite keys first (B17); fail before reading playlists or creating staging directories to guarantee zero writes.
+
+2. 读取全部源 VOD playlist，校验唯一且位于首片之前的 `#EXT-X-MAP`、`EXT-X-MEDIA-SEQUENCE` 边界（`0..65534`）、拒绝源 `BYTERANGE`、确认源文件存在并校验 `init` 视频轨 sample entry（`h264 → avc1`、`hevc → hvc1`）。
+2. Read all source VOD playlists, validate a single `#EXT-X-MAP` before the first segment and `EXT-X-MEDIA-SEQUENCE` bounds (`0..65534`), reject source `BYTERANGE`, confirm source files exist, and validate `init` video-track sample entries (`h264 → avc1`, `hevc → hvc1`).
+
+3. 预检通过后创建唯一共享暂存根 `.staging-*`；单档与多档均直接以 `xb` 模式打开各档最终相对路径下的 `stream.m4s`，维护 `$offset = 0`。
+3. After preflight passes, create one shared `.staging-*` root; both single- and multi-rendition modes open `stream.m4s` directly at each rendition's final relative path with `xb` mode, tracking `$offset = 0`.
+
+4. 将 `init`（固定 `segmentSequence = 65535`）与各媒体分片依次经 `Encryptor::encryptStream()` 流式加密追加写入 `stream.m4s`（校验每次 `ftell()` 非 `false`），输出 `#EXT-X-MAP:URI="<rootRelative>",BYTERANGE="<initLength>@0"` 及连续 `#EXT-X-BYTERANGE:<segLength>@<offset>`（如 `/media/000000000000002a/7/release-1/h264/720/stream.m4s`）。
+4. Stream-encrypt `init` (fixed `segmentSequence = 65535`) and each media segment sequentially into `stream.m4s` via `Encryptor::encryptStream()` (checking `ftell() !== false`), emitting `#EXT-X-MAP:URI="<rootRelative>",BYTERANGE="<initLength>@0"` and contiguous `#EXT-X-BYTERANGE:<segLength>@<offset>` (e.g., `/media/000000000000002a/7/release-1/h264/720/stream.m4s`).
+
+5. 逐档核对 `ftell()`、物理文件实际大小与末区间排他终点（`lastOffset + lastLength === fileSize`），写完全部 `.m3u8` 后执行一次原子 `rename()` 发布；任何中途失败均清理整个暂存根（B12、B17）。
+5. Per rendition, verify `ftell()`, physical file size, and the final exclusive endpoint (`lastOffset + lastLength === fileSize`). After writing all `.m3u8` files, publish once via atomic `rename()`, cleaning up the entire staging root on any failure (B12, B17).
+
+### 播放加载流程（JS / Worker）
+### Playback loading flow (JS / Worker)
+
+1. 在 `V2CtrFragmentLoader::load()` 中检查 `context.rangeStart` 与 `context.rangeEnd`：两者缺失或 `0/0` 时走多文件模式；仅当均为安全整数且 `0 <= rangeStart < rangeEnd` 时进入闭合区间模式（hls.js 定义 `rangeEnd` 为排他上界，`inclusiveEnd = rangeEnd - 1`，逻辑长度 `sliceLength = rangeEnd - rangeStart`）；畸形区间发请求前直接拒绝。
+1. In `V2CtrFragmentLoader::load()`, inspect `context.rangeStart` and `context.rangeEnd`: treat both absent or `0/0` as multi-file; enter bounded-range mode only for safe integers with `0 <= rangeStart < rangeEnd` (hls.js defines `rangeEnd` as exclusive, so `inclusiveEnd = rangeEnd - 1` and `sliceLength = rangeEnd - rangeStart`); reject malformed bounds before fetching.
+
+2. 初始请求发送 `Range: bytes=<rangeStart>-<inclusiveEnd>`（无 `If-Range`）；断点续传发送 `Range: bytes=<rangeStart + verifiedOffset>-<inclusiveEnd>` 与 `If-Range: <etag>`。
+2. Initial request sends `Range: bytes=<rangeStart>-<inclusiveEnd>` (without `If-Range`); resumption sends `Range: bytes=<rangeStart + verifiedOffset>-<inclusiveEnd>` with `If-Range: <etag>`.
+
+3. 会话级版本状态与校验（B11）：播放会话按不可变物理对象标识维护强 `ETag` 与物理总长 `objectLength`（切档隔离，新 `load()` 与 `destroy()` 释放）；区间起止、续传偏移 `verifiedOffset`、解析余量与取消信号仍归单次请求链所有。校验 `206` 响应的 `Content-Range: bytes <start>-<end>/<objectLength>`：要求 `start === rangeStart + verifiedOffset`、`end === inclusiveEnd`、`objectLength` 与会话内记录一致、`Content-Length === sliceLength - verifiedOffset`、`ETag` 强且未变化。
+3. Session-scoped version state and validation (B11): The playback session tracks strong `ETag` and physical `objectLength` per immutable physical object (isolated per rendition and cleared on new `load()` or `destroy()`); slice bounds, `verifiedOffset`, parser remainder, and abort signals stay local to one request chain. Validate the `206` response's `Content-Range: bytes <start>-<end>/<objectLength>`: require `start === rangeStart + verifiedOffset`, `end === inclusiveEnd`, `objectLength` matching the session record, `Content-Length === sliceLength - verifiedOffset`, and an unchanged strong `ETag`.
+
+4. 解密与有界缓冲（B3、B10）：当 `context.frag?.sn === 'initSegment'` 时，整段校验 HMAC、`FINAL`、长度与 `ftyp`/`moov` 完整性后，通过 `onSuccess.data` 一次返回完整明文（不走 `onProgress`）；媒体分片继续渐进输出，并改用分段/有界缓冲消除对未完成明文的反复 `concat()`/`slice()` 复制，上限初定默认 `16 MiB`、最大可配置 `32 MiB`。
+4. Decryption and bounded buffering (B3, B10): When `context.frag?.sn === 'initSegment'`, validate full HMAC, `FINAL`, length, and `ftyp`/`moov` completeness, then return all plaintext once in `onSuccess.data` (never via `onProgress`); media segments continue progressive delivery using chunked/bounded buffering to eliminate repeated `concat()`/`slice()` copies of incomplete plaintext, with an initial default cap of `16 MiB` and configurable maximum of `32 MiB`.
+
+### 取舍说明
+### Trade-offs
+
+- **为何保留每个逻辑分片独立的 `PFFHLS2\n` 头与 `FINAL`**：每个逻辑单元的封装开销为 `40 + 56 × recordCount` 字节（只有 1 条记录时才是 96 字节），对既有 V2 媒体单元而言，拼接本身不增加额外封装开销，同时换来了零协议改动、单段完全自包含、可独立 Seek / 续传 / 验签的工程收益。
+- **Why keep per-segment `PFFHLS2\n` preamble and `FINAL`:** Framing costs `40 + 56 × recordCount` bytes per logical unit (96 bytes only for a single record). Concatenation itself adds no framing to existing V2 media units while avoiding any wire-format change and keeping every segment self-contained for independent seeking, resumption, and authentication.
+
+## 7. 验收标准
+## 7. Acceptance criteria
+
+- [ ] 单文件打包后每档码率仅产出 1 个 `stream.m4s` 与 1 个 `.m3u8`；不存在明文 `init.mp4` 或逐片 `.m4s` / `.json`。
+- [ ] Single-file packaging emits only 1 `stream.m4s` and 1 `.m3u8` per rendition, with no plaintext `init.mp4`, per-segment `.m4s`, or `.json` files.
+
+- [ ] `.m3u8` 中 `EXT-X-MAP` 与全部 `EXT-X-BYTERANGE` 区间严格连续、无重叠、无空洞，且末区间满足 `lastOffset + lastLength === fileSize`（含端点末字节为 `fileSize - 1`；例：总长 1,200、末段 `200@1000` 时 HTTP 请求 `bytes=1000-1199`）。
+- [ ] All `EXT-X-MAP` and `EXT-X-BYTERANGE` intervals in `.m3u8` are strictly contiguous with no gaps or overlaps, and the last slice satisfies `lastOffset + lastLength === fileSize` (inclusive last byte `fileSize - 1`; e.g., for a 1,200-byte file ending in `200@1000`, HTTP requests `bytes=1000-1199`).
+
+- [ ] 多文件 V2 与单文件 V2 均强制 `hevc` 为 `hvc1`、拒绝 `hev1` 及声明不匹配（不静默改写标签，不推断或默认 codec）。
+- [ ] Both multi-file V2 and single-file V2 enforce `hvc1` for `hevc` and reject `hev1` or mismatched declarations (no silent tag rewriting, no inference, no default codec).
+
+- [ ] 真实高码率 H.264/HEVC 转码产物已核实实际 `moof`/`mdat` 分布（非仅看 FFmpeg 参数），且默认 `16 MiB` / 最大 `32 MiB` 有界缓冲通过首帧、Seek、ABR、播放至结束与峰值内存验收；多档打包未发生 `stream.m4s` 二次合并复制（B12）；验收服务器按区间流式读取且未整文件 `readFile()`（B13）。
+- [ ] Real high-bitrate H.264/HEVC outputs have verified actual `moof`/`mdat` distributions (not just FFmpeg flags), and bounded buffering (`16 MiB` default / `32 MiB` max) passes first frame, seek, ABR, play-to-end, and peak-memory acceptance; multi-rendition packaging avoids merge copies of `stream.m4s` (B12); the acceptance server streams requested ranges without full-file `readFile()` (B13).
+
+- [ ] 每个区间（含 `init`）均可独立用 `V2CtrFragmentLoader` / Worker 校验 HMAC、验证 `FINAL` 并解密还原出与源字节逐字节一致的明文。
+- [ ] Every range (including `init`) can be independently authenticated (HMAC + `FINAL`) and decrypted by `V2CtrFragmentLoader` / Worker to match the source bytes identically.
+
+- [ ] 浏览器（H.264、ABR、Seek、弱网 Range 续传）与 RustFS 验收通过，且服务端返回错误 `200`/`416`/错 `ETag`/篡改字节时均 fail closed。
+- [ ] Browser acceptance (H.264, ABR, seeking, poor-network Range resumption) and RustFS acceptance pass, and the player fails closed on erroneous `200`/`416`, changed `ETag`, or tampered bytes.
+
+- [ ] 现有多文件 V2 单元测试与回归测试全部保持通过。
+- [ ] All existing multi-file V2 unit and regression tests continue to pass.
+
+## 8. 验证计划
+## 8. Verification plan
+
+- **PHP 单元测试**：新增 `MediaPlaylistPackager` 单文件与多档测试（偏移连续性、加密 `init`、`EXT-X-MEDIA-SEQUENCE` 起始 17 与 65534/65535 边界、`hvc1` 正例与 `hev1` 拒绝、重复复合键零写入、跨 2 GiB/4 GiB 偏移处理与 `ftell()` 失败处理）。
+- **PHP unit tests:** Add single-file and multi-rendition tests for `MediaPlaylistPackager` (offset contiguity, encrypted `init`, `EXT-X-MEDIA-SEQUENCE` start 17 and 65534/65535 boundaries, valid `hvc1` vs rejected `hev1`, zero writes on duplicate composite keys, 2 GiB/4 GiB offset handling and `ftell()` failures).
+
+- **500 ms 验收媒体生成入口（B15）**：独立于 Workflow 与 `package-fixtures.php`，在验收阶段补充可复现的 FFmpeg 生成脚本/命令，并记录 FFmpeg 版本、源样本与输出路径；核实实际 playlist 所引用的每档分片的 `moof`/`mdat` 数量、内部时长分布和最大媒体单元字节数（`500 ms` 仅为转码目标，打包器不因外部输入是 700 ms 或 1s 而拒绝打包）。
+- **500 ms acceptance media generator (B15):** Separate from Workflow and `package-fixtures.php`, add a reproducible FFmpeg command/script for acceptance media, recording FFmpeg version, source sample, and output paths. Inspect `moof`/`mdat` count, internal duration distribution, and max unit bytes across actual playlist references (`500 ms` is a transcoding target; the packager does not reject external inputs measuring 700 ms or 1 s).
+
+- **Player / JS 互操作与浏览器测试**：更新 `player/test/v2-loader-interop.mjs` 与 `player/test/v2-browser.mjs`（不再把 MAP 改写为明文 init，并改用预生成元数据 + 按 Range 流式读取，断开即停读，避免整文件 `readFile()` — B13），覆盖：同一 URI 的 init/首片/中间片/末片、旧多文件首请求无 Range、`0/1024` 发送 `bytes=0-1023`、首次闭合请求无 `If-Range`、非零起点连续两次续传、并发双 Loader 跨区间版本变化（B11）、`resolveMediaObjectId` 签名刷新/异常/非法返回值与不同 CDN 隔离（B16）、`maxIncompleteMediaUnitBytes` 默认/最大/超限 `RangeError`/双实例隔离（B14）、Seek 取消旧请求、ABR 切档重新加载 init、4/8/16 MB 单元及多单元对照（B10）、跨域 RustFS；分别报告真实浏览器、RustFS 直连、CDN 代理与生产 CDN 结果，未执行环境标明未验证。
+- **Player / JS interop and browser tests:** Update `player/test/v2-loader-interop.mjs` and `player/test/v2-browser.mjs` (removing plaintext init rewriting and switching to precomputed metadata + streaming range reads that abort on disconnect without full-file `readFile()` — B13) to cover: init/first/middle/last slices on one URI, legacy multi-file initial request without Range, `0/1024` sending `bytes=0-1023`, initial bounded request without `If-Range`, two successive resumptions from a nonzero slice start, concurrent two-loader cross-slice version changes (B11), `resolveMediaObjectId` signature refresh/throw/invalid return/CDN isolation (B16), `maxIncompleteMediaUnitBytes` default/max/overflow `RangeError`/multi-instance isolation (B14), seek cancellation, init reload on ABR switch, 4/8/16 MB single- vs multi-unit cases (B10), and cross-origin RustFS. Report real browsers, direct RustFS, CDN surrogate, and production CDN separately, marking untested environments as unverified.
+
+## 9. 风险与回滚
+## 9. Risks and rollback
+
+- **风险 1（CDN Range 回源）**：若上游 CDN 未开启分片缓存（Slice Caching），单次 Seek 可能触发大文件整包回源。缓解：文档明确要求生产 CDN 开启 Range 回源 / Slice Caching，并验证首播与 Seek 延迟。
+- **Risk 1 (CDN origin Range fetch):** If the CDN does not enable slice caching, a single seek may trigger a full-file origin fetch. Mitigation: document slice caching / Range origin fetch as a production prerequisite and measure startup and seek latency.
+
+- **风险 2（`init` 与分片序列碰撞）**：已通过 REQ-6（方案 A：`init` 固定 `65535`，媒体分片 `0..65534`）消除；打包器与测试须强制断言边界。
+- **Risk 2 (`init` and segment sequence collision):** Resolved by REQ-6 (Option A: `init` fixed at `65535`, media segments `0..65534`); packager and tests enforce the boundary.
+
+- **回滚**：在单文件模式成为默认前，保留多文件 V2 打包与加载路径；出现问题时只需切换回多文件输出重新打包即可，无需改动底层密钥或 V2 加密格式。
+- **Rollback:** Keep the multi-file V2 packaging and loading paths active until single-file mode becomes the default; if issues occur, switch back to multi-file output and repackage without changing keys or the V2 cipher format.
+
+## 10. 待决问题
+## 10. Open questions
+
+- [x] **`init` 段的 `segmentSequence` 分配方案（已拍板：方案 A）**：保持 `Encryptor` 现有 `0..65535` 范围和 V2 preamble 不变，`init` 固定占用 `segmentSequence = 65535`，媒体分片使用 `0..65534`。
+- [x] **`segmentSequence` allocation for the `init` segment (Decided: Option A):** Keep `Encryptor`'s existing `0..65535` range and V2 preamble unchanged; reserve `segmentSequence = 65535` for `init` and use `0..65534` for media segments.
+
+- [x] **在 `packageSingleFile()` 与 `packageSingleFileRenditions()` 对象路径中加入 `videoCodec` 维度（已拍板：选项 A）**：采用 `/media/{assetIdHex}/{keyId}/{versionId}/{videoCodec}/{shortEdgePixels}/stream.m4s`（`videoCodec` 仅接受小写 `h264`/`hevc`），同时明确 `hvc1` 三层责任边界。
+- [x] **Include `videoCodec` in `packageSingleFile()` and `packageSingleFileRenditions()` object paths (Decided: Option A):** Use `/media/{assetIdHex}/{keyId}/{versionId}/{videoCodec}/{shortEdgePixels}/stream.m4s` (`videoCodec` restricted to lowercase `h264`/`hevc`), with three-layer `hvc1` ownership.
+
+- [x] **单文件 API 命名（已拍板）**：基于 Codec SDD 基线，新增 `MediaPlaylistPackager::packageSingleFile()` 与 `packageSingleFileRenditions()`，保留多文件默认布局。
+- [x] **Single-file API naming (Decided):** On top of the codec SDD baseline, add `MediaPlaylistPackager::packageSingleFile()` and `packageSingleFileRenditions()`, keeping multi-file as the default layout.
+
+- [x] **hls.js `rangeStart` / `rangeEnd` 开闭语义（已核实）**：hls.js（`1.7.3`）定义 `rangeStart` 为含（inclusive）、`rangeEnd` 为不含（exclusive），发 HTTP `Range` 时结束字节为 `rangeEnd - 1`；实施测试时同步覆盖 `EXT-X-MAP` 的 `init` 标识字段。
+- [x] **hls.js `rangeStart` / `rangeEnd` inclusivity (Verified):** hls.js (`1.7.3`) defines `rangeStart` as inclusive and `rangeEnd` as exclusive, so the HTTP `Range` end byte is `rangeEnd - 1`; implementation tests will also verify the `EXT-X-MAP` `init` marker field.
+
+- [x] **高码率 MP4 单元与有界缓冲策略（已拍板：B10）**：转码层目标 `500 ms` 内部 `moof`/`mdat`（保持 HLS 分片时长、HTTP 粒度、V2 Record 不变）+ Loader 默认 `16 MiB` / 最大 `32 MiB` 有界缓冲（消除反复 `concat()`/`slice()` 复制）。**状态**：设计已确认；参数待真实高码率产物与浏览器验收后定稿。
+- [x] **High-bitrate MP4 unit and bounded buffer policy (Decided: B10):** Transcoder targets `500 ms` internal `moof`/`mdat` (keeping HLS segment duration, HTTP granularity, and V2 record format unchanged) plus a loader buffer cap of `16 MiB` default / `32 MiB` max (eliminating repeated `concat()`/`slice()` copies). **Status:** Design confirmed; parameters to be finalized after real high-bitrate and browser acceptance.
+
+- [x] **HEVC `hvc1` 策略（已拍板：C7）**：多文件 V2 与单文件 V2 统一强制 `hvc1`、拒绝 `hev1`，仅限 V2 打包契约，不扩大至通用 FFmpeg 及非 V2 输出。
+- [x] **HEVC `hvc1` policy (Decided: C7):** Both multi-file V2 and single-file V2 enforce `hvc1` and reject `hev1`, scoped strictly to V2 packaging contracts and not general FFmpeg or non-V2 outputs.
+
+- [x] **公开缓冲上限配置（已拍板：B14）**：`maxIncompleteMediaUnitBytes?: number`（字节，默认 `16 MiB`，最大 `32 MiB`，正安全整数，非法/超限构造抛 `RangeError`，按实例隔离）。
+- [x] **Public buffer cap option (Decided: B14):** `maxIncompleteMediaUnitBytes?: number` (bytes, default `16 MiB`, max `32 MiB`, positive safe integers only, invalid/out-of-range throws `RangeError` at construction, per-instance isolation).
+
+- [x] **跨 Loader 物理对象标识（已拍板：B16）**：默认 `origin + pathname`，并提供同步 `resolveMediaObjectId?: (url: string) => string` 回调（仅用于会话状态，不改请求 URL；回调异常或非法返回 fail closed）。
+- [x] **Physical object identity across loaders (Decided: B16):** Default `origin + pathname` with synchronous `resolveMediaObjectId?: (url: string) => string` callback (session state only, never modifies request URL; throws/invalid returns fail closed).
+
+## 11. 实施记录
+## 11. Implementation notes
+
+**当前状态（严格区分三态）：**
+**Current status (three distinct states):**
+- **设计已确认**：全部决策（含方案 A、`init=65535`、`packageSingleFile()` + `packageSingleFileRenditions()`、`B10`、`C7`、`B14`、`B16`、`C12`）均已写入正文并完成四轮复核收口。
+- **Design confirmed:** All decisions (Option A, `init=65535`, `packageSingleFile()` + `packageSingleFileRenditions()`, `B10`, `C7`, `B14`, `B16`, and `C12`) are incorporated into the body after four review rounds.
+- **代码已实现**：**否**（先实施 Codec 基线，再实施本单文件 SDD）。
+- **Implemented in code:** **No** (the codec baseline ships first, then this single-file SDD).
+- **测试已通过**：**否**（尚未执行本功能的 PHPUnit、浏览器或 RustFS 验收；第 12/13/14 节原样保留为历史评审记录）。
+- **Tests passed:** **No** (PHPUnit, browser, and RustFS acceptance for this feature have not been run; §12, §13, and §14 are preserved as historical review records).
+
+## 12. 联合复评意见（2026-12-20，待维护者处理）
+## 12. Joint review (2026-12-20, pending maintainer response)
+
+建议保留独立 V2 单元拼接、`packageSingleFile()` 和 init 序号 `65535`。以下是静态评审意见，供下一轮修订，不替代第 10 节决策或运行验收。
+Keep concatenated independent V2 units, `packageSingleFile()`, and init sequence `65535`. These static review comments are for the next revision and do not supersede §10 decisions or runtime acceptance.
+
+### 12.1 实施前阻塞项
+### 12.1 Implementation blockers
+
+- [x] **B1 · P0 · 兼容性基线与多档发布（GOAL-4、§5、§10）** — 已合入正文（以 Codec SDD 为基线，同步规划 `packageSingleFile()` 与 `packageSingleFileRenditions()`）。
+- [x] **B1 · P0 · Compatibility and multi-rendition publication (GOAL-4, §5, §10)** — Incorporated into body (codec SDD baseline, adding both `packageSingleFile()` and `packageSingleFileRenditions()`).
+
+- [x] **B2 · P0 · 区间识别（REQ-4、§5、§6）** — 已合入正文（`0/0` 或缺失走多文件，`0 <= start < end` 安全整数走单文件，畸形区间发请求前拒绝）。
+- [x] **B2 · P0 · Range detection (REQ-4, §5, §6)** — Incorporated into body (`0/0` or absent uses multi-file, safe integers with `0 <= start < end` use single-file, malformed bounds rejected pre-fetch).
+
+- [x] **B3 · P0 · init 回调（REQ-5、§6）** — 已合入正文（移除 `context.part`，以 `context.frag?.sn === 'initSegment'` 识别并通过 `onSuccess.data` 一次返回）。
+- [x] **B3 · P0 · Init callback (REQ-5, §6)** — Incorporated into body (removed `context.part`; use `context.frag?.sn === 'initSegment'` and return once in `onSuccess.data`).
+
+### 12.2 需补充的打包与播放契约
+### 12.2 Packaging and playback contracts to complete
+
+- [x] **B4 · P1 · 对象 URI 与 HEVC（REQ-1、REQ-1a、§6）** — 已合入正文（选项 A 路径顺序、根相对路径与 `hvc1` 三层责任）。
+- [x] **B4 · P1 · Object URI and HEVC (REQ-1, REQ-1a, §6)** — Incorporated into body (Option A path order, root-relative URIs, and three-layer `hvc1` ownership).
+
+- [x] **B5 · P1 · 源清单与序号（REQ-6、§6、§9）** — 已合入正文（保留 `EXT-X-MEDIA-SEQUENCE`、`0..65534`、拒绝已有 `BYTERANGE`、`EXT-X-VERSION >= 7`）。
+- [x] **B5 · P1 · Source playlists and numbering (REQ-6, §6, §9)** — Incorporated into body (preserve `EXT-X-MEDIA-SEQUENCE`, `0..65534`, reject source `BYTERANGE`, `EXT-X-VERSION >= 7`).
+
+- [x] **B6 · P1 · 长度、续传与版本（REQ-4、§6）** — 已合入正文（区分 `objectLength`/`sliceLength`、会话内强 `ETag` 校验与预算内续传）。
+- [x] **B6 · P1 · Lengths, resumption, and versioning (REQ-4, §6)** — Incorporated into body (separate `objectLength`/`sliceLength`, per-object strong `ETag`, resume within budget).
+
+- [x] **B7 · P1 · 大文件与部署（§5、§6、§9）** — 已合入正文（64 位 PHP、`ftell()` 失败处理、共享暂存根、CDN/CORS、首版排除 `WorkflowRunner`）。
+- [x] **B7 · P1 · Large files and deployment (§5, §6, §9)** — Incorporated into body (64-bit PHP, `ftell()` errors, shared staging root, CDN/CORS, `WorkflowRunner` excluded initially).
+
+### 12.3 验收与勘误
+### 12.3 Acceptance and corrections
+
+- [x] **B8 · P1 · 端到端验收（§7、§8）** — 已合入第 8 节验证计划。
+- [x] **B8 · P1 · End-to-end acceptance (§7, §8)** — Incorporated into §8 verification plan.
+
+- [x] **B9 · P2 · 计算口径（§6、§7）** — 已合入正文（`40 + 56 × recordCount`、`lastOffset + lastLength === fileSize`）。
+- [x] **B9 · P2 · Accounting (§6, §7)** — Incorporated into body (`40 + 56 × recordCount`, `lastOffset + lastLength === fileSize`).
+
+## 13. 第三轮复核：上一轮落实情况与源码差距（2026-12-20）
+## 13. Third review: follow-up status and implementation gaps (2026-12-20)
+
+复核基线：当前工作区的两份 `Review` 文档，源码 `a9b6745`。保留第 12 节原始勾选记录。“已落实”表示正文已明确要求，不表示代码或验收已完成。本轮证据为静态源码核对和一次 Node 解析器最小实验；未执行完整 PHPUnit、真实视频浏览器、RustFS 或生产 CDN 验收。
+Baseline: both working-tree SDDs in `Review`, with source at `a9b6745`. The original §12 checkmarks are preserved. “Incorporated” means the body specifies a requirement, not that implementation or acceptance is complete. Evidence consists of static source inspection and a minimal Node parser experiment. The full PHPUnit suite, real-video browser playback, RustFS, and production CDN acceptance were not run.
+
+**结论：** 建议保留第 10 节决策。B1、B2、B3、B5、B7 的设计已落实，B8 已纳入计划，B4、B6、B9 仍需统一正文。另有四个实施问题：单个 MP4 媒体单元的缓冲上限、跨 Loader 状态、多档写入成本和验收服务器整文件读取。优先处理 B10，再用真实转码产物验证目标码率。
+**Conclusion:** Retain the §10 decisions. B1, B2, B3, B5, and B7 are incorporated in the design; B8 is planned; B4, B6, and B9 still need textual reconciliation. Four implementation issues remain: buffering one MP4 media unit, state across loaders, multi-rendition write costs, and whole-file reads in the test server. Prioritize B10, then verify target bitrates with actual transcoder output.
+
+### 13.1 逐项核对 B1 至 B9
+### 13.1 Verification of B1 through B9
+
+**B1 · 设计已落实（GOAL-4、§5、§10）。** 以 [Codec SDD](SDD-20261031-codec-dimension-in-object-path.md) 迁移后的 API 为基线，多文件默认，新增 `packageSingleFile()` 与 `packageSingleFileRenditions()`，每档仅一个物理对象条目。当前 [MediaPlaylistPackager](../../src/FFMpeg/Format/Hls/Encryption/CtrHmacV2/MediaPlaylistPackager.php) 尚无这两个入口。多档返回值应按复合键叶子数而非 codec 分组数验收，参见 Codec §13.2 C8。
+**B1 · Design incorporated (GOAL-4, §5, §10).** Use the migrated [codec SDD](SDD-20261031-codec-dimension-in-object-path.md) API as the baseline, default to multi-file, and add `packageSingleFile()` and `packageSingleFileRenditions()` with one physical object entry per rendition. Neither entry exists in the current [MediaPlaylistPackager](../../src/FFMpeg/Format/Hls/Encryption/CtrHmacV2/MediaPlaylistPackager.php). Count composite-key leaves rather than codec groups in multi-rendition acceptance; see codec §13.2 C8.
+
+**B2 · 设计已落实（REQ-4、§5、§6）。** hls.js 1.7.3 的 `0/0` 与两端均缺失走多文件，安全整数 `0 <= start < end` 走单文件，非法组合发请求前拒绝。当前 [Loader](../../player/src/v2-fragment-loader.js) 只在续传时自行设置开放尾 Range。测试须观察最终发出的请求头，包括合并宿主 `requestOptions` 后的结果，并断言畸形参数触发零次 fetch。
+**B2 · Design incorporated (REQ-4, §5, §6).** Treat hls.js 1.7.3’s `0/0` and two absent bounds as multi-file, accept safe integers satisfying `0 <= start < end` for single-file, and reject malformed combinations before fetching. The current [loader](../../player/src/v2-fragment-loader.js) sets its own open-ended Range only on resumption. Inspect the final outgoing headers after merging host `requestOptions`, and assert zero fetches for malformed inputs.
+
+**B3 · 设计已落实（REQ-5、§6）。** `frag.sn === 'initSegment'` 是识别依据。当前媒体路径在 `onProgress` 输出完整单元，`onSuccess` 返回空缓冲区；单文件 init 必须另走整段验证并返回完整数据的路径。验收应断言 init 成功一次、进度输出零次、字节与源一致，失败时两种数据回调均不输出；同时保留多文件明文 init 的回归用例。
+**B3 · Design incorporated (REQ-5, §6).** Identify init by `frag.sn === 'initSegment'`. The current media path emits complete units via `onProgress` and returns an empty buffer via `onSuccess`. Single-file init requires separate whole-unit verification and a full payload. Assert one successful init callback, zero progress emissions, and source-identical bytes; on failure neither callback may emit data. Retain a legacy plaintext init regression case.
+
+**B4 · 基本落实，示例仍有歧义（REQ-1、REQ-1a、§6）。** 正文已采用版本优先路径和 `hvc1` 三层职责，打包步骤 3 仍写 `<relative>`。建议改为 `<rootRelative>`，示例使用 `/media/000000000000002a/7/release-1/h264/720/stream.m4s`。从嵌套 playlist 解析 MAP 和媒体行，经过发布层签名后应仍定位同一对象。HEVC 前置条件与多文件适用范围见 Codec §13.2 C7。
+**B4 · Mostly incorporated; the example is ambiguous (REQ-1, REQ-1a, §6).** The body adopts version-first paths and three-layer `hvc1` ownership, but packaging step 3 still says `<relative>`. Use `<rootRelative>` and illustrate it with `/media/000000000000002a/7/release-1/h264/720/stream.m4s`. Resolve MAP and media lines from a nested playlist and verify that publication-time signing still identifies the same object. See codec §13.2 C7 for HEVC prerequisites and multi-file scope.
+
+**B5 · 设计已落实（REQ-3、REQ-6、§9）。** 保留源 `EXT-X-MEDIA-SEQUENCE`、单文件 init 固定 `65535`、输出版本至少 7、拒绝已有区间或错误 MAP。现有 [PHP 边界测试](../../tests/FFMpeg/Unit/Format/Hls/Encryption/CtrHmacV2Test.php) 对多文件允许首片 `65535`；不要将新限制施加给旧布局。补测单文件起始 17 时 65,518 片通过、65,519 片失败，起始 65534 时仅 1 片通过，起始 65535 时 1 片也失败。
+**B5 · Design incorporated (REQ-3, REQ-6, §9).** Preserve source `EXT-X-MEDIA-SEQUENCE`, reserve `65535` for single-file init, emit version 7 or higher, and reject pre-existing ranges or invalid MAP placement. Existing [PHP boundary tests](../../tests/FFMpeg/Unit/Format/Hls/Encryption/CtrHmacV2Test.php) allow a multi-file first sequence of `65535`; do not apply the new limit to the legacy layout. For single-file, test 65,518 versus 65,519 segments starting at 17, only one segment allowed at 65534, and even one rejected at 65535.
+
+**B6 · 部分落实（REQ-4、§4 错误处理、§6）。** 已区分物理、逻辑和响应长度，但“返回的数据不足须报错中止”与预算内续传仍有冲突。建议区分三种结果：响应头合法但读取中断或提前 EOF 时，在满足续传条件且有预算时恢复；状态码、区间、对象版本或完整性错误立即终止；预算耗尽、无法恢复或收齐声明长度仍缺 `FINAL` 时最终失败。成功的数据不得重复输出。会话状态归属见 B11。
+**B6 · Partial (REQ-4, §4 errors, §6).** Physical, logical, and response lengths are distinct, but mandatory failure on insufficient data still conflicts with budgeted resumption. Separate three outcomes: resume an interrupted read or early EOF after valid headers when eligible and within budget; terminate immediately on status, range, object-version, or integrity errors; fail finally when the budget is exhausted, recovery is impossible, or the declared length arrives without `FINAL`. Never emit successful data twice. See B11 for session ownership.
+
+**B7 · 设计已落实（§4、§5）。** 已要求 64 位 PHP、检查 `ftell()`、共享暂存根、分片上传、CORS 和版本保留，并明确首版排除 Workflow。验收须分别覆盖大绝对偏移、单个媒体单元大小和进程峰值内存；仅验证文件超过 4 GiB，不能证明其中每个单元均可播放。
+**B7 · Design incorporated (§4, §5).** The text requires 64-bit PHP, `ftell()` checks, a shared staging root, multipart uploads, CORS, and version retention, and excludes Workflow initially. Test large absolute offsets, individual media unit sizes, and process peak memory separately. A file exceeding 4 GiB does not establish that every unit within it is playable.
+
+**B8 · 已纳入计划，尚无本功能的端到端通过证据（§8）。** [互操作测试](../../player/test/v2-loader-interop.mjs) 和[浏览器服务](../../player/test/v2-browser.mjs) 仍匹配开放尾 Range。服务还将 MAP 改写为独立 init。保留旧多文件场景，另建单文件场景；分别报告真实浏览器、RustFS 直连、CDN 代理与生产 CDN 的结果，未执行的环境标明未验证。
+**B8 · Planned; no end-to-end pass for this feature yet (§8).** The [interop test](../../player/test/v2-loader-interop.mjs) and [browser server](../../player/test/v2-browser.mjs) still match open-ended ranges. The server also rewrites MAP to a separate init. Preserve the legacy case and add a distinct single-file case. Report real browsers, direct RustFS, CDN surrogate, and production CDN separately, marking untested environments as unverified.
+
+**B9 · 部分落实（REQ-3、§6、§7）。** §6 的开销 `40 + 56 × recordCount` 已正确；REQ-3 也已使用排他终点，但 §7 中英文仍称最后一个字节偏移等于文件大小。例：总长 1,200，末段 `200@1000`，HTTP 请求是 `bytes=1000-1199`，最后字节为 1,199，排他终点才是 1,200。建议 §7 直接采用 `lastOffset + lastLength === fileSize`。
+**B9 · Partial (REQ-3, §6, §7).** The §6 overhead `40 + 56 × recordCount` and the exclusive end in REQ-3 are correct, but both languages in §7 still equate the last byte offset with file size. For a 1,200-byte file ending in `200@1000`, HTTP requests `bytes=1000-1199`; the last byte is 1,199 and only the exclusive end is 1,200. Use `lastOffset + lastLength === fileSize` directly in §7.
+
+### 13.2 B10 · P0 · 高码率播放前须验证 2 MiB 缓冲上限
+### 13.2 B10 · P0 · Verify the 2 MiB buffer limit before high-bitrate acceptance
+
+**源码事实。** [v2-fragment-loader.js](../../player/src/v2-fragment-loader.js) 的 `parseMediaFragments()` 等到完整 `moof` 和对应 `mdat` 后才返回媒体单元。每条记录处理完后，调用方先输出完整单元，再检查 `pendingClear.length > 2 * 1024 * 1024`，超限抛出 `Incomplete MP4 fragment exceeded the 2 MiB streaming limit`。上限针对解析后未完成的明文余量，不是物理文件、HTTP 响应、整条 HLS 分片或每个已完成单元的固定大小上限。
+**Source behavior.** In [v2-fragment-loader.js](../../player/src/v2-fragment-loader.js), `parseMediaFragments()` waits for a complete `moof` and matching `mdat`. After each record the caller emits complete units, then checks `pendingClear.length > 2 * 1024 * 1024` and throws `Incomplete MP4 fragment exceeded the 2 MiB streaming limit` on overflow. This bounds the incomplete plaintext remainder after parsing, not the physical file, HTTP response, whole HLS segment, or every completed unit by size alone.
+
+**为何影响两种布局。** 一个 HLS 区间可含多组 MP4 媒体单元，记录边界又可以穿过任意 box。按 8 Mbps、4 秒粗算，一个分片约为 4,000,000 字节；若只有一组很大的 `moof/mdat`，其未完成余量可能先超限。相同总字节数拆成多组较小单元则可能正常输出。码率只能估算总量，必须检查实际转码产物的 box 分布和峰值，不能仅凭分辨率或 codec 判定失败。
+**Why both layouts are affected.** One HLS slice can contain multiple MP4 media units, and record boundaries may cross any box. At 8 Mbps for four seconds, a segment is roughly 4,000,000 bytes. With a single large `moof/mdat` pair, the incomplete remainder may exceed the cap before completion. Several smaller pairs of the same total size can succeed. Bitrate only estimates the total; inspect actual box distributions and peaks rather than predicting failure from resolution or codec alone.
+
+**已执行的最小复现。** 在 Node 中提取当前 `parseMediaFragments()`，构造总长 4,000,000 字节的两组对照输入。每个单元由 8 字节空 `moof` 和填满剩余长度的 `mdat` 组成，使用大端 32 位 box 长度。每次追加 65,536 字节，末次取余数，拼接上次 remainder 后调用原解析函数，累计输出数量并按调用方的同一条件检查余量，首次超限即停。
+**Minimal reproduction executed.** Extract the current `parseMediaFragments()` in Node and construct two inputs of 4,000,000 bytes each. Each unit contains an empty eight-byte `moof` and an `mdat` filling the rest, with big-endian 32-bit box sizes. Append 65,536 bytes at a time, taking the remainder on the last iteration. Prepend the previous remainder, call the original parser, count emitted units, and apply the caller’s exact remainder check, stopping at the first overflow.
+
+- **实验 A：** 1 组 4,000,000 字节。第 33 次输入后输出 0 组，余量 2,162,688 字节，大于 2,097,152，满足 Loader 的报错条件。
+- **Case A:** One 4,000,000-byte pair. After input 33, zero pairs emitted and 2,162,688 bytes remained, exceeding 2,097,152 and satisfying the loader’s error condition.
+- **实验 B：** 2 组各 2,000,000 字节。累计输出 2 组，最终余量 0，未触发限制。
+- **Case B:** Two 2,000,000-byte pairs. Both emitted, final remainder zero, and the limit was never triggered.
+
+**证据边界。** 模拟 box 仅用于验证长度和缓冲行为，不是可解码视频。实验未经过网络、Worker、完整 Loader 或 MSE，因此证明的是源代码条件可触发，不是某条真实 HEVC 视频已经播放失败。
+**Evidence boundary.** Synthetic boxes exercise lengths and buffering only; they are not decodable video. The experiment did not run through the network, Worker, complete loader, or MSE. It demonstrates a reachable source condition, not a playback failure for a specific real HEVC video.
+
+- [ ] **B10 关闭条件：** 明确支持的最大媒体单元、未完成明文预算和超限行为。评估转码时细分 MP4 单元或调整有界缓冲策略，不直接移除上限。加入恰好 2 MiB、下一条记录仍未完成、跨界时刚好完成、4/8/16 MB 单元与等总长多单元用例。对两种布局的真实高码率 H.264/HEVC 记录最大 `moof/mdat`、峰值余量、进程峰值内存、首帧、Seek 和播放至结束结果。
+- [ ] **B10 closure:** Specify the supported media unit size, incomplete plaintext budget, and overflow behavior. Evaluate smaller MP4 units at transcode time or a revised bounded buffer policy rather than simply removing the cap. Test exactly 2 MiB, an incomplete next record boundary, completion on the crossing record, 4/8/16 MB units, and multiple units of equal total size. For real high-bitrate H.264/HEVC in both layouts, record maximum `moof/mdat` size, peak remainder, process peak memory, first frame, seek, and playback to completion.
+
+### 13.3 B11 至 B13：实施与验收差距
+### 13.3 B11 through B13: implementation and acceptance gaps
+
+**B11 · P1 · 对象版本状态不能只放在一次加载中。** [播放器入口](../../player/src/index.js) 的 `fLoader` 从当前会话构造 Loader；[加载器](../../player/src/v2-fragment-loader.js) 的 `etag`、`totalLength` 和 `verifiedOffset` 是一次加载内的局部变量。一个实例的续传校验无法覆盖另一个实例加载的 init、媒体或 Seek 区间。建议会话持有按不可变物理对象区分的强 ETag 和 `objectLength`，区间起止、续传偏移、解析余量和取消信号仍归单次请求链所有。
+**B11 · P1 · Object versions must outlive a single load.** The `fLoader` in the [player entry](../../player/src/index.js) constructs loaders from the active session; `etag`, `totalLength`, and `verifiedOffset` in the [loader](../../player/src/v2-fragment-loader.js) are local to one load. Resumption checks in one instance cannot cover init, media, or seek slices in another. Keep strong ETag and `objectLength` per immutable physical object in the session; keep slice bounds, resume offset, parser remainder, and cancellation signal local to one request chain.
+
+- [ ] **B11 关闭条件：** 定义对象标识来源和签名更新时的比较规则，不要求播放器解析 codec 路径。用两个 Loader 并发读取同一对象，响应顺序互换时仍须发现 ETag 或总长变化；不同档位允许不同值。Seek 后旧请求不得再输出或覆盖新状态；切回同一对象仍检查原版本；新 `load()` 与 `destroy()` 释放旧会话状态。
+- [ ] **B11 closure:** Define the source of object identity and comparison rules across signature refreshes without requiring codec path parsing. With two loaders reading the same object concurrently, detect a changed ETag or total length in either response order; allow different values for different renditions. A cancelled pre-seek request must not emit or overwrite new state. Check the original version on switching back. Release old session state on a new `load()` or `destroy()`.
+
+**B12 · P1 · 多档打包避免二次复制。** 现有 `MediaPlaylistPackager::packageRenditions()` 逐档调用 `package()`，再由 `mergeDirectory()` 使用 `stream_copy_to_stream()` 将临时产物复制进发布根。流式复制限制了内存，却仍要完整读写一次大对象。建议共享源清单解析、复合键预检、对象路径和发布清理，单文件逐档直接写入同一个 staging 根下各自的最终相对路径，整批成功后仅发布一次。
+**B12 · P1 · Avoid a second copy when packaging renditions.** The existing `MediaPlaylistPackager::packageRenditions()` calls `package()` per rendition, then `mergeDirectory()` uses `stream_copy_to_stream()` to copy staged artifacts into the release root. Streaming bounds memory but still reads and writes the entire large object again. Share playlist parsing, composite-key preflight, path construction, publication, and cleanup. Write each single-file rendition directly to its final relative path in one staging root and publish once after the entire batch succeeds.
+
+- [ ] **B12 关闭条件：** 验证尾部重复键在写入前失败、第二档中途失败不发布第一档、既有发布目录不被覆盖、成功返回的路径均指向最终目录。记录大文件批次的临时空间峰值和实际复制字节，确认没有为合并再复制 `stream.m4s`。本地目录 `rename()` 与远端分片上传后的版本切换分别验收。
+- [ ] **B12 closure:** Verify that a trailing duplicate fails before writes, failure midway through rendition two does not publish rendition one, existing release directories remain intact, and returned paths point to the final directory. Record peak temporary space and copied bytes for a large batch to verify no merge copy of `stream.m4s`. Test local directory `rename()` separately from remote release switching after multipart upload.
+
+**B13 · P1 · 验收服务器不能每次整文件读取。** `player/test/v2-browser.mjs` 的 `/media/` 分支先 `readFile()` 读取整个对象并计算摘要，再解析 Range，且当前仅接受开放尾续传。对数 GiB 文件，即使请求几 KiB，也会先承担整文件读取和内存成本，无法用于评估随机 Seek。建议预先准备稳定的对象元数据，按请求区间流式读取，断开后停止读取；不要每次重新计算整文件摘要。
+**B13 · P1 · Avoid whole-file reads per acceptance request.** The `/media/` handler in `player/test/v2-browser.mjs` uses `readFile()` and hashes the entire object before parsing Range, currently accepting only open-ended resumption. Even a few KiB requested from a multi-GiB file incurs full-file reads and memory cost, distorting random seek measurements. Prepare stable object metadata in advance, stream only the requested interval, stop reading on disconnect, and avoid recomputing a full-file digest per request.
+
+- [ ] **B13 关闭条件：** 对超过 4 GiB 的对象请求首段、中间段和末段，验证首次闭合请求无 `If-Range`、两次续传起点准确、尾端不变。并发读取不同区间并取消其中一个，确认另一请求正常完成。分别记录客户端接收字节、服务端实际读取字节、CDN 回源字节与峰值内存；浏览器收到 `206` 不能单独证明源站没有整包读取。
+- [ ] **B13 closure:** Request first, middle, and final slices of an object larger than 4 GiB. Verify the initial bounded request omits `If-Range`, two resumptions start at the correct offsets, and the end stays fixed. Read distinct ranges concurrently and cancel one without affecting the other. Record client bytes received, actual server bytes read, CDN origin bytes, and peak memory separately. A browser `206` alone does not establish bounded origin reads.
+
+## 14. 第四轮复核：源码入口与实施条件（2026-12-20）
+## 14. Fourth review: source entry points and implementation criteria (2026-12-20)
+
+复核基线为当前 `Review` 正文和源码 `a9b6745`。B1 至 B13 的主要要求已进入正文或验证计划。保留 B10 协同方案和 C7 双布局 HEVC 决策；`500 ms`、`16 MiB`、`32 MiB` 仍是待实测的初始参数。以下为静态源码核对及实施建议，不代表已经改动代码或通过浏览器、RustFS、CDN 验收。共用 init 测试数据和 AVC 支持范围见 [Codec SDD](SDD-20261031-codec-dimension-in-object-path.md) §14。
+This review compares the current `Review` text with source at `a9b6745`. The main B1 through B13 requirements are in the body or verification plan. Retain B10’s combined approach and C7’s HEVC policy for both layouts; `500 ms`, `16 MiB`, and `32 MiB` remain initial values pending measurement. The following static findings and implementation proposals do not indicate code changes or passing browser, RustFS, or CDN acceptance. See §14 of the [codec SDD](SDD-20261031-codec-dimension-in-object-path.md) for shared init fixtures and AVC support.
+
+### 14.1 B14 · P1 · 有界缓冲缺少公开配置契约
+### 14.1 B14 · P1 · Bounded buffering lacks a public configuration contract
+
+**源码与影响。** [HlsCtrPlayer](../../player/src/index.js) 构造时已校验 `keyRequestTimeoutMilliseconds`，并在 `fLoader` 构造器中向每个加载实例传参。[HlsCtrPlayerOptions](../../player/src/index.d.ts) 是独立的公开类型声明。[V2CtrFragmentLoader](../../player/src/v2-fragment-loader.js) 当前直接比较 `pendingClear.length > 2 * 1024 * 1024`。仅修改比较常量不会提供 §4 所说的可配置上限；只改运行时代码也会使 TypeScript 调用方缺少类型支持。
+**Source and impact.** [HlsCtrPlayer](../../player/src/index.js) already validates `keyRequestTimeoutMilliseconds` during construction and passes options to each loader through the `fLoader` constructor. [HlsCtrPlayerOptions](../../player/src/index.d.ts) is a separate public declaration. [V2CtrFragmentLoader](../../player/src/v2-fragment-loader.js) currently compares `pendingClear.length > 2 * 1024 * 1024` directly. Changing only the constant would not expose the configurable cap in §4, and changing only runtime code would omit TypeScript support.
+
+**建议补入 §5。** 暂拟播放器实例选项 `maxIncompleteMediaUnitBytes?: number`，单位为字节，省略时为 `16,777,216`，最大 `33,554,432`，仅接受正安全整数。构造时拒绝零、负数、小数、非有限数、字符串和超上限值，不静默截断。两种 V2 布局共用此设置，实例间互不影响。该名称与输入校验细节待维护者确认。
+**Proposed addition to §5.** Consider a per-player option `maxIncompleteMediaUnitBytes?: number` in bytes, defaulting to `16,777,216` when omitted, with a maximum of `33,554,432`. Accept only positive safe integers. Reject zero, negatives, fractions, nonfinite numbers, strings, and values over the maximum at construction without silently clamping. Apply it to both V2 layouts and isolate player instances. The name and validation details await maintainer confirmation.
+
+- [ ] **B14 关闭条件：** 公开声明、运行时校验、Loader 传参与使用说明一致。测试默认值、最大值、上限加一、两个不同配置的实例以及切档后新建 Loader。按 §13.2 验证“解析后未完成余量恰好达限”“超过上限仍未完成”“本次跨界但已形成完整单元”三种情况。单独记录进程峰值内存；该配置不等于 Worker、网络响应、完整 init 和 MSE 的合计预算。
+- [ ] **B14 closure:** Align the public declaration, runtime validation, loader wiring, and usage documentation. Test defaults, maximum, maximum plus one, two differently configured players, and new loaders after switching renditions. Following §13.2, test incomplete remainder exactly at the limit, still incomplete above it, and a unit completed by the input that crosses the threshold. Measure process peak memory separately; this setting is not a combined budget for the Worker, network responses, complete init, and MSE.
+
+### 14.2 B15 · P1 · 指定生成 500 ms 验收媒体的入口
+### 14.2 B15 · P1 · Assign ownership for generating 500 ms acceptance media
+
+**源码与影响。** [package-fixtures.php](../../experiments/hls-ctr-v2-acceptance/package-fixtures.php) 从 `hls-ctr-progressive-demo/output` 读取已有的 `abrt-*.m3u8` 和 `hevc-crf-32.m3u8`。脚本调用打包器，不负责转码。[演示服务](../../experiments/hls-ctr-progressive-demo/server.mjs) 第 184 至 189 行虽使用 `-frag_duration 500000`，该命令输出的是独立的 `fragmented.mp4`。这条命令不能证明上述 HLS 清单引用的 H.264 和 HEVC 分片也按 500 ms 细分。首版又明确排除 Workflow，因此要指定实际生成这些清单及分片的入口。
+**Source and impact.** [package-fixtures.php](../../experiments/hls-ctr-v2-acceptance/package-fixtures.php) consumes existing `abrt-*.m3u8` and `hevc-crf-32.m3u8` files from `hls-ctr-progressive-demo/output`. It packages rather than transcodes. Although lines 184 through 189 of the [demo server](../../experiments/hls-ctr-progressive-demo/server.mjs) use `-frag_duration 500000`, that command writes a separate `fragmented.mp4`. It cannot establish 500 ms fragmentation in H.264 and HEVC segments referenced by those HLS playlists. Since Workflow is initially excluded, identify the actual producer of these playlists and segments.
+
+- [ ] **B15 关闭条件：** 在 §8 写明可复现的媒体生成命令或脚本、FFmpeg 版本、源样本和输出路径。沿实际 playlist 引用检查每档的 HLS 时长、每片 `moof/mdat` 数量、内部时长分布和最大媒体单元字节数。验证关键帧与跨档 HLS 边界仍对齐，内部细分没有增加每片的常规 HTTP 请求数。`500 ms` 是转码目标，不应仅因外部输入实测为 700 ms 或 1 秒就拒绝打包；按封装规则与实际缓冲预算验收。
+- [ ] **B15 closure:** Document the reproducible media-generation command or script, FFmpeg version, source sample, and output paths in §8. Follow the actual playlist references per rendition and inspect HLS duration, `moof/mdat` count per segment, internal duration distribution, and maximum unit bytes. Verify aligned keyframes and HLS boundaries across renditions and unchanged normal HTTP request counts per segment. `500 ms` is a transcoding target; do not reject external input solely because it measures 700 ms or one second. Evaluate container rules and actual buffering requirements.
+
+### 14.3 B16 · P1 · 明确跨 Loader 的物理对象标识
+### 14.3 B16 · P1 · Specify physical object identity across loaders
+
+**源码与影响。** §6 已明确版本信息由会话持有，但未指定对象标识来源。[播放器入口](../../player/src/index.js) 的 `onKeyReady` 建立会话，`fLoader` 从会话构造加载器；当前 `etag` 和 `totalLength` 只在单次加载中保存。仅按文件名 `stream.m4s` 建索引会合并不同档位；按完整签名 URL 建索引则可能在同一对象刷新签名后丢失版本关联。不能假定所有查询参数都只用于签名，也不能要求播放器拆解 codec 目录。
+**Source and impact.** §6 assigns version state to the session but does not define the source of object identity. In the [player entry](../../player/src/index.js), `onKeyReady` creates the session and `fLoader` constructs loaders from it; `etag` and `totalLength` currently live within a single load. Indexing by `stream.m4s` alone merges distinct renditions; indexing by the complete signed URL may lose continuity after signature refresh. Do not assume every query parameter is a signature or require the player to parse codec directories.
+
+- [ ] **B16 关闭条件：** 在 §5 明确默认标识、宿主提供稳定标识的入口，以及签名刷新或 CDN 域名切换时何时视为同一对象。将对象标识与实际请求 URL 分开，保留请求的查询参数。测试同一对象刷新签名、不同档位同名文件、不同发布、同一实例重新加载及并发响应顺序互换。切回旧档仍应核对原版本，已取消请求不能污染新会话；无法确认两个地址等价时不得仅凭同名合并状态。
+- [ ] **B16 closure:** Define the default identity, how the host supplies a stable identity, and equivalence rules for refreshed signatures and CDN host changes in §5. Keep identity separate from the actual request URL and preserve its query parameters. Test signature refresh, identical filenames across renditions, distinct releases, player reuse, and reversed concurrent response order. Returning to a rendition must retain version checks, cancelled requests must not affect a new session, and unconfirmed aliases must not share state based on filename alone.
+
+### 14.4 B17 · P1 · 对齐打包步骤与原子发布范围
+### 14.4 B17 · P1 · Align packaging order and atomic publication scope
+
+**源码与影响。** [MediaPlaylistPackager::packageRenditions()](../../src/FFMpeg/Format/Hls/Encryption/CtrHmacV2/MediaPlaylistPackager.php) 现有流程先建立暂存目录，再在循环内检查短边并逐档调用 `package()`。§6 的步骤 1 至 4 已读取媒体并写入目标，步骤 5 才描述多档预检，而且最终大小校验及发布只写在多档步骤中。照此顺序实现可能破坏 Codec §7 的零写入要求，也会遗漏单档发布条件。
+**Source and impact.** The existing [MediaPlaylistPackager::packageRenditions()](../../src/FFMpeg/Format/Hls/Encryption/CtrHmacV2/MediaPlaylistPackager.php) creates staging directories before checking short edges in a loop and calling `package()` per rendition. Steps 1 through 4 in §6 already read media and write output before step 5 describes batch preflight. Final size validation and publication appear only in that batch step. Implementing this order risks violating the zero-write rule in codec §7 and omitting single-rendition publication requirements.
+
+- [ ] **B17 关闭条件：** 建议顺序为：先对全部输入做参数及复合键预检，再读取清单并验证源文件，然后创建共享暂存根、逐档写入、逐档核对 `ftell()`、文件实际大小与末区间排他终点，写完所有清单才执行一次本地原子发布。单档同样要校验和发布。覆盖首项缺失且尾项重复、第二档写入失败、单档大小不符、既有目标目录与发布失败清理；不得覆盖旧发布或留下部分可见产物。
+- [ ] **B17 closure:** Validate all arguments and composite keys before reading playlists and checking source files. Then create a shared staging root, write renditions, and compare `ftell()`, physical size, and the final exclusive endpoint per rendition. Publish locally in one atomic operation only after writing all playlists. Apply the same validation and publication to single renditions. Cover a missing first source plus a trailing duplicate, second-rendition write failure, single-rendition size mismatch, existing target directories, and cleanup after publication failure. Preserve prior releases and expose no partial output.
+
+- [ ] **B18 · P2 · 双语排版。** §5 目前先列出中文打包器说明及两条方法签名，再统一列英文。下次编辑正文时，请将说明、`packageSingleFile()` 和 `packageSingleFileRenditions()` 各自的英文紧跟相应中文，并保持返回结构与发布语义逐行一致。
+- [ ] **B18 · P2 · Bilingual formatting.** §5 currently groups the Chinese packager introduction and both method signatures before their English equivalents. On the next body edit, pair the introduction, `packageSingleFile()`, and `packageSingleFileRenditions()` individually with their English lines, keeping return structures and publication semantics aligned.
