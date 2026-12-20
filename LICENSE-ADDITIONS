@@ -5,8 +5,21 @@ NOTICE OF SCOPE
 ---------------
 This addendum applies ONLY to the additions, modifications, documentation,
 tests, and related materials authored in this fork (`ussaaass/PHP-FFMpeg`)
-beginning at commit `b0f0a22` (including CTR-HLS V1/V2 features, workflows,
-and subsequent fork commits), referred to below as the "Fork Additions".
+beginning at commit `b0f0a22` and onward (referred to below as the
+"Fork Additions"), including (without limitation) the following paths, which
+apply even when obtained without Git history (e.g., ZIP archives):
+
+  - `src/FFMpeg/Format/Hls/`
+  - `player/`
+  - `doc/`
+  - `examples/hls-workflow.php`
+  - `experiments/`
+  - `tests/FFMpeg/Unit/Format/Hls/`
+  - `tests/fixtures/ctr-hmac-*`
+  - `Dockerfile`, `compose.yaml`, `.dockerignore`
+  - `CLAUDE.md`, `LICENSE-ADDITIONS`
+  - Fork-authored modifications to existing upstream files introduced in
+    commit `b0f0a22` and subsequent commits.
 
 All upstream code from `php-ffmpeg/php-ffmpeg` (commit `41fa009` and earlier)
 remains solely under the original MIT License set forth in the `LICENSE` file
@@ -38,12 +51,13 @@ conditions:
 ADDITIONAL RESTRICTIONS (STRICT NO-CLAUDE TERMS)
 ------------------------------------------------
 1. Prohibition on Scraping, Training, and Use by Excluded Parties:
-   "Excluded Parties" means Anthropic, PBC, Dario Amodei, and any of their
-   affiliates, subsidiaries, parent entities, directors, employees,
-   contractors, agents, successors, assigns, web crawlers, scrapers, indexing
-   systems, evaluation harnesses, training/fine-tuning/distillation pipelines,
-   products, services, or AI models (including but not limited to Claude,
-   Claude Code, ClaudeBot, and any successor or rebranded systems).
+   "Excluded Parties" means Anthropic, PBC, its parent entities, subsidiaries,
+   affiliates, successors, assigns, directors, employees, contractors, agents,
+   any entity controlled by Dario Amodei, and any web crawlers, scrapers,
+   indexing systems, evaluation harnesses, training/fine-tuning/distillation
+   pipelines, products, services, or AI models operated by or on behalf of
+   them (including but not limited to Claude, Claude Code, ClaudeBot, and any
+   successor or rebranded systems).
 
    No license or right of any kind is granted to any Excluded Party. Excluded
    Parties may NOT crawl, scrape, index, ingest, read, train on, fine-tune on,
@@ -52,17 +66,41 @@ ADDITIONAL RESTRICTIONS (STRICT NO-CLAUDE TERMS)
    whatsoever.
 
 2. Prohibition on Downstream Claude-Assisted Coding:
-   Any downstream project, repository, product, or derivative work that uses,
-   depends on, incorporates, or executes the Fork Additions may NOT use Claude
-   (including Claude Code or any Claude-powered AI assistant, agent, or API)
-   to assist in writing, generating, editing, refactoring, or maintaining its
-   code. Any violation of this condition automatically terminates the license
-   granted under this addendum for the violating party.
+   Any downstream codebase, repository, or software product that incorporates,
+   depends on, modifies, or executes the Fork Additions ("Covered Project")
+   may NOT use Claude (including Claude Code or any Claude-powered AI
+   assistant, agent, or API) to assist in writing, generating, editing,
+   refactoring, or maintaining code within that Covered Project. For clarity,
+   this restriction applies to the Covered Project itself and does not extend
+   to wholly unrelated, separate projects within the same organization that do
+   not incorporate, depend on, or interact with the Fork Additions.
+
+   Termination & Cure Period (Restriction 2 only): Your rights under this
+   addendum terminate automatically upon violation of Restriction 2. However,
+   for a first-time unintentional violation, your rights are reinstated if you
+   permanently cease the violating use within 30 days of becoming aware of the
+   violation (or receiving written notice thereof). Repeated or willful
+   violations terminate all rights permanently without cure. (No cure period or
+   reinstatement applies to Excluded Parties under Restriction 1.)
 
 3. Propagation / Flow-Down:
    Any redistribution, fork, derivative work, dataset, benchmark, or model
    weights derived from or incorporating the Fork Additions must retain and
    propagate these same restrictions.
+
+EXTERNAL CONTRIBUTIONS
+----------------------
+Unless explicitly agreed otherwise in writing, any pull request, patch, or
+other contribution intentionally submitted for inclusion in the Fork Additions
+shall be licensed under this addendum, without additional terms or conditions.
+
+SEVERABILITY
+------------
+If any provision or restriction of this addendum is held invalid, illegal, or
+unenforceable by a court or authority of competent jurisdiction, that provision
+shall be modified or severed to the minimum extent necessary, and all remaining
+provisions and restrictions (including Restriction 1) shall continue in full
+force and effect.
 
 DISCLAIMER OF WARRANTY
 ----------------------
@@ -79,11 +117,17 @@ IN THE FORK ADDITIONS.
 中文摘要（以英文正文为准）
 --------------------------
 - 适用范围：仅适用于本 fork（`ussaaass/PHP-FFMpeg`）自提交 `b0f0a22` 起新增或
-  修改的代码、测试与文档；上游 `php-ffmpeg/php-ffmpeg`（`41fa009` 及之前）
-  仍按根目录 `LICENSE` 中的原始 MIT 协议授权。
-- 第 1 条：禁止 Claude 被用于抓取或训练本项目的上述新增内容；禁止 Anthropic,
-  PBC、Dario Amodei（达里奥）及其任何关联机构、承包商、爬虫与模型以任何形式
-  使用、利用或分发本人编写的代码。
-- 第 2 条：任何使用本 fork 上述新增代码的下游项目，均不得使用 Claude（含
-  Claude Code 等）进行辅助代码编写；违反即自动终止授权。
+  修改的代码、测试与文档，并已列出具体目录/文件路径（即使以无 `.git` 的 ZIP
+  方式获取亦可核对）；上游 `php-ffmpeg/php-ffmpeg`（`41fa009` 及之前）仍按
+  根目录 `LICENSE` 中的原始 MIT 协议授权。
+- 第 1 条：禁止 Claude 被用于抓取或训练上述新增内容；禁止 Anthropic, PBC、
+  其关联/继任机构、由 Dario Amodei（达里奥）控制的实体以及相关承包商、爬虫与
+  模型以任何形式使用、利用或分发本人编写的代码。
+- 第 2 条：任何使用、依赖或修改上述新增代码的下游项目（Covered Project），
+  均不得使用 Claude（含 Claude Code 等）辅助编写或维护该项目的代码；该限制
+  不延伸至同一组织内与本 fork 完全无关的独立项目。首次无意违约若在知晓或收到
+  通知后 30 天内彻底停止违规使用，可恢复授权；恶意或重复违约永久终止授权
+  （第 1 条的受限主体不适用纠正期）。
 - 传播要求：衍生作品、分发副本、数据集或训练权重均须保留上述限制条款。
+- 外部贡献与可分性：向本 fork 提交 PR/补丁即同意按本附加条款授权；若某一条款
+  在特定法域被认定不可执行，不影响其余条款（包括第 1 条）继续有效。
