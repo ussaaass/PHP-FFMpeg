@@ -392,3 +392,42 @@ This review compares the current `Review` text with source at `a9b6745`. The mai
 
 - [ ] **C13 关闭条件：** REQ-CODEC-6 建议沿用 G3 的限定：“仅路径变化不要求播放器运行时代码或 Worker 解析路径”。§9 应说明旧 `packageRenditions()` 已按短边拒绝重复项，旧 API 尚无必填 codec；“静默丢失”是绕过去重后继续使用一维映射的假设后果，并非当前正常调用的结果。迁移说明应分别说明旧签名调用失败、缺少数组键及重复复合键的行为。
 - [ ] **C13 closure:** Qualify REQ-CODEC-6 as G3 does: “The path change alone does not require player runtime code or the Worker to parse paths.” In §9, state that the old `packageRenditions()` already rejects duplicate short edges and the old API has no required codec. Silent loss is a hypothetical consequence of bypassing deduplication while retaining the flat map, not a normal result today. Distinguish calls using the old signature, missing array keys, and duplicate composite keys in the migration notes.
+
+## 15. 三次提交联合代码评审（2026-12-20）
+## 15. Joint code review of three commits (2026-12-20)
+
+基线 `a9b6745..ee4283c`：`726d5a6` 引入 codec 路径和校验器，`d7e236b` 将同一校验器用于单文件，`ee4283c` 实现区间加载。以下行号均指 `ee4283c`。复合键预检、版本优先路径与嵌套返回值已实现；阶段 1 发现的缺失 MAP、空 sample entry 和测试样本问题在阶段 3 末仍存在。单文件另有输入与播放契约差异，见[单文件 SDD](SDD-20261220-hls-ctr-hmac-v2-byterange-single-file.md) §15。
+Baseline `a9b6745..ee4283c`: `726d5a6` added codec paths and validation, `d7e236b` reused the validator for single-file packaging, and `ee4283c` added range loading. All line references are at `ee4283c`. Composite-key preflight, version-first paths, and nested results are implemented. The missing MAP, empty sample entries, and fixture issues found in phase 1 persist through phase 3. See §15 of the [single-file SDD](SDD-20261220-hls-ctr-hmac-v2-byterange-single-file.md) for additional input and playback discrepancies.
+
+### 15.1 C14 · P1 · 多文件发布未要求首片具有有效 MAP（已复现）
+### 15.1 C14 · P1 · Multi-file publication does not require a valid MAP for the first segment (reproduced)
+
+在 [MediaPlaylistPackager](../../src/FFMpeg/Format/Hls/Encryption/CtrHmacV2/MediaPlaylistPackager.php) 的 `package()` 第 57 至 67 行，只有遇到 MAP 才调用 `assertMatchesCodec()`。媒体 URI 分支不检查此前是否成功解析过 MAP，第 100 行最终检查也只看 ENDLIST、未配对的 EXTINF 与对象数。`packageRenditions()` 第 152 行调用同一入口。相比之下，单文件分支第 366 至 398 行已经拒绝缺失或迟到的 MAP。
+In [MediaPlaylistPackager](../../src/FFMpeg/Format/Hls/Encryption/CtrHmacV2/MediaPlaylistPackager.php), `package()` lines 57 to 67 call `assertMatchesCodec()` only on a MAP. The media URI branch does not require a prior validated MAP, and the final check at line 100 only covers ENDLIST, dangling EXTINF, and object count. `packageRenditions()` calls this same entry at line 152. In contrast, lines 366 to 398 already reject missing or late MAPs in single-file mode.
+
+复现：准备可读的 `seg.m4s`，清单依次只有 `#EXTM3U`、`#EXTINF:5,`、`seg.m4s`、`#EXT-X-ENDLIST`。分别用单档 `hevc/720` 和批次内唯一一档 `h264/720` 打包，两个输出目录均成功发布。没有任何视频轨可供比对，声明的 codec 却已进入发布路径。仅在清单末尾检查 MAP 存在也不能保证首片受该 MAP 覆盖。
+Reproduction: provide a readable `seg.m4s` and a playlist containing only `#EXTM3U`, `#EXTINF:5,`, `seg.m4s`, and `#EXT-X-ENDLIST` in order. Both a standalone `hevc/720` and a batch containing only `h264/720` were published. The declared codec entered the release path without any video track to compare. A final MAP presence check alone would still allow the first segment to precede its MAP.
+
+- [ ] **C14 关闭条件：** 多文件首个媒体 URI 前必须已验证适用的 init。明确后续 MAP 切换是否支持；若支持，逐个验证新 MAP。测试缺失、迟到、声明错配、第二档无 MAP 和合规明文 init 原样复制。失败不得发布部分批次，且不应把单文件专用序号限制带入多文件。
+- [ ] **C14 closure:** Require a validated applicable init before the first multi-file media URI. Specify whether later MAP changes are supported and validate every replacement if allowed. Test absent, late, and mismatched MAPs, a missing MAP in rendition two, and byte-preserving clear init copies. Never publish a partial batch or apply the single-file sequence limit to multi-file mode.
+
+### 15.2 C15 · P1 · 两种布局都能接受不完整的视频描述（已复现）
+### 15.2 C15 · P1 · Both layouts accept incomplete video descriptions (reproduced)
+
+[InitVideoCodecValidator](../../src/FFMpeg/Format/Hls/Encryption/CtrHmacV2/InitVideoCodecValidator.php) 第 44 至 53 行只要求一个 `moov`；第 197 至 207 行核对 `stsd.entry_count` 后仅返回 FourCC。保持外层 box 长度和 `vide` 层级正确，将唯一条目设为长度 8 的 `avc1` 或 `hvc1`（仅 box 头，零载荷），两个匹配声明均通过。此时连视频描述固定字段都不存在。另见第 57 至 66 行：`mdia` 或 `hdlr` 数量异常时跳过整轨，无法可靠地区分损坏轨与已识别的独立音频轨。
+[InitVideoCodecValidator](../../src/FFMpeg/Format/Hls/Encryption/CtrHmacV2/InitVideoCodecValidator.php) lines 44 to 53 require only one `moov` at the top level. Lines 197 to 207 check `stsd.entry_count` and return only the FourCC. With consistent enclosing sizes and `vide` hierarchy, a sole eight-byte `avc1` or `hvc1` entry (header only, no payload) passes its matching declaration. Even the fixed video description fields are absent. Separately, lines 57 to 66 skip tracks with unexpected `mdia` or `hdlr` counts, which does not reliably distinguish malformed tracks from recognized independent audio.
+
+跨端对照：同一合成 `moov` 带 `ftyp` 时，PHP 打包后 Node Loader 返回 128 字节 init；只移除 `ftyp`，PHP 仍发布，但 [Loader](../../player/src/v2-fragment-loader.js) 第 188 至 210、514 行拒绝该 init。属于发布前即可识别的输入错误，当前却要等到客户端起播才暴露。此对照只验证解析与回调，不证明样本可解码。
+Cross-component control: with `ftyp` present, PHP packaged the synthetic `moov` and the Node loader returned 128 init bytes. Removing just `ftyp` still allowed publication, but [loader](../../player/src/v2-fragment-loader.js) lines 188 to 210 and 514 rejected that init. An input error detectable before publication only surfaces at startup. This comparison tests parsing and callbacks, not decodability.
+
+- [ ] **C15 关闭条件：** 对齐 PHP 与 Loader 的 `ftyp`、`moov` 要求；拒绝不完整的 VisualSampleEntry，检查固定字段后的 `avcC` 或 `hvcC` 配置是否存在、边界是否有效。区分结构损坏和明确的非视频轨。分别测试空条目、固定字段截断、缺失或截断配置、缺 `ftyp`、额外损坏轨及正常音视频双轨。应在发布前报错，无需让打包器承担完整解码。
+- [ ] **C15 closure:** Align the PHP and loader requirements for `ftyp` and `moov`. Reject incomplete VisualSampleEntry structures and check for a properly bounded `avcC` or `hvcC` after the fixed fields. Distinguish malformed tracks from known non-video tracks. Test empty entries, truncated fields, missing or truncated configuration, missing `ftyp`, an extra malformed track, and valid video plus audio. Fail before publication without requiring full decoding by the packager.
+
+### 15.3 C16、C17 · 集成验收缺口
+### 15.3 C16 and C17 · Integration coverage gaps
+
+- [ ] **C16 · P1 · 正向样本尚不能验证真实封装。** [PHP 测试](../../tests/FFMpeg/Unit/Format/Hls/Encryption/CtrHmacV2Test.php) 第 427 行的 `buildTrackBox()` 给每种条目填 8 个零字节，截断测试使用 `not-an-mp4`。这能测类型分类，却不能证明条目完整。保留合成负例，增加由 FFmpeg 产生的小型 `avc1`、`hvc1` 正例及生成说明。以真实正例逐项删减字段并同步外层长度，断言错误来自目标字段。两个布局都要核对恢复的 init 与源字节相等。
+- [ ] **C16 · P1 · Positive fixtures do not establish real container compatibility.** `buildTrackBox()` at line 427 of the [PHP tests](../../tests/FFMpeg/Unit/Format/Hls/Encryption/CtrHmacV2Test.php) fills each entry with eight zero bytes; the truncation test uses `not-an-mp4`. This tests type classification, not entry completeness. Retain synthetic negatives and add small FFmpeg-produced `avc1` and `hvc1` positives with generation instructions. Remove individual fields from valid samples, updating enclosing sizes, and assert the intended field fails. Compare recovered init bytes with the source in both layouts.
+
+- [ ] **C17 · P1 · 新产物与旧浏览器路由不一致（静态核对）。** [打包脚本](../../experiments/hls-ctr-v2-acceptance/package-fixtures.php) 仍按资产 42、43 分开发档。新 H.264 批次的 720 清单位于 `h264/renditions/h264/720/`，而 [浏览器服务](../../player/test/v2-browser.mjs) 第 105、119 行从 `h264/renditions/720/` 读取清单和 init。使用全新输出目录验证，避免残留文件掩盖路径错误。建议消费打包返回映射，核对每个变体的清单、MAP 与媒体实际可读；另按 C9 验收同资产、同版本五档混合 master 和 H.264 回退。此项针对提交快照，后续验收脚本改动须另行复核。
+- [ ] **C17 · P1 · New artifacts and old browser routes disagree (static inspection).** The [fixture script](../../experiments/hls-ctr-v2-acceptance/package-fixtures.php) still publishes assets 42 and 43 separately. The new 720 H.264 batch playlist lives under `h264/renditions/h264/720/`, but [browser server](../../player/test/v2-browser.mjs) lines 105 and 119 read the playlist and init under `h264/renditions/720/`. Use a fresh output directory so stale files cannot mask the mismatch. Consume the packager’s returned map and check that each variant’s playlist, MAP, and media are readable. Separately verify C9’s five-variant mixed master for one asset and version, including H.264 fallback. This finding concerns the commit snapshot; later acceptance script changes need separate review.

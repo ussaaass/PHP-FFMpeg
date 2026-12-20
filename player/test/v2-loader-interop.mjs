@@ -20,12 +20,14 @@ function box(type, payload) {
   return Buffer.concat([header, payload]);
 }
 
-function makeObject(clear) {
+function makeObject(clear, segmentSequence = 0) {
   const contentId = Buffer.from('000102030405060708090a0b0c0d0e0f', 'hex');
   const baseCounter = Buffer.alloc(16);
+  const seqHi = (segmentSequence >> 8) & 0xff;
+  const seqLo = segmentSequence & 0xff;
   const preamble = Buffer.concat([
     Buffer.from('PFFHLS2\n'), Buffer.from('000000000000002a', 'hex'),
-    Buffer.from([0, 7, 2, 208, 0, 0, 0, 0]), contentId,
+    Buffer.from([0, 7, 2, 208, seqHi, seqLo, 0, 0]), contentId,
   ]);
   const context = preamble.subarray(8, 22);
   const aesKey = Buffer.from(hkdfSync('sha256', masterKey, contentId, Buffer.concat([Buffer.from('phpffmpeg-ctr-hmac-v2\0aes-128-ctr\0'), context]), 16));
@@ -238,7 +240,7 @@ const initClear = Buffer.concat([
   box('ftyp', Buffer.concat([Buffer.from('isom', 'ascii'), Buffer.from([0, 0, 2, 0]), Buffer.from('isomiso6', 'ascii')])),
   box('moov', box('trak', box('mdia', Buffer.alloc(8)))),
 ]);
-const encInit = makeObject(initClear);
+const encInit = makeObject(initClear, 65535);
 const encSeg = encrypted;
 const singleStream = Buffer.concat([encInit.object, encSeg.object]);
 const initStart = 0;
@@ -337,4 +339,131 @@ await assert.rejects(
   /PLAYER_SEGMENT_VERSION_MISMATCH/,
 );
 
-console.log('CTR/HMAC V2 single-file BYTERANGE, initSegment, B10/B14, and B11/B16 checks passed.');
+// 3e. B21: wrong preamble sequence for requested frag.sn (request 1 with seq 0 slice) fails closed
+await assert.rejects(
+  runBoundedSlice({ url: singleFileUrl1, start: segStart, end: segEnd, sn: 1 }),
+  /PLAYER_RECORD_AUTH_FAILED/,
+);
+
+// 3f. B24: bare/unquoted strong ETag rejected
+await assert.rejects(
+  runBoundedSlice({ url: singleFileUrl1, start: initStart, end: initEnd, sn: 'initSegment', etag: 'bad', objectVersions: new Map() }),
+  /PLAYER_SEGMENT_RANGE_INVALID/,
+);
+
+// 3g. B22: early EOF after 4 bytes (< magic length) resumes cleanly from logical offset 0
+{
+  const reqs = [];
+  globalThis.fetch = async (reqUrl, init) => {
+    const h = new Headers(init.headers);
+    reqs.push(h);
+    const m = /^bytes=(\d+)-(\d+)$/.exec(h.get('range') || '');
+    const rStart = Number(m[1]);
+    const rEnd = Number(m[2]);
+    let body = singleStream.subarray(rStart, rEnd + 1);
+    const fullLen = body.length;
+    if (reqs.length === 1) body = body.subarray(0, 4);
+    return new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array(body)); c.close(); } }), {
+      status: 206,
+      headers: {
+        'content-range': `bytes ${rStart}-${rEnd}/${singleStream.length}`,
+        'content-length': String(fullLen),
+        etag: '"b22-etag"',
+        'content-encoding': 'identity',
+      },
+    });
+  };
+  const b22Loader = new V2CtrFragmentLoader({ playbackInfo: info, masterKey: new Uint8Array(masterKey), objectVersions: new Map() });
+  try {
+    const payload = await new Promise((resolve, reject) => b22Loader.load(
+      { url: singleFileUrl1, rangeStart: initStart, rangeEnd: initEnd, frag: { level: 0, sn: 'initSegment' } },
+      {},
+      { onProgress: () => {}, onSuccess: resolve, onError: e => reject(new Error(e.text)), onAbort: () => reject(new Error('abort')) },
+    ));
+    assert.equal(reqs.length, 2, 'early EOF at 4 bytes must resume once from offset 0');
+    assert.equal(reqs[1].get('range'), `bytes=0-${initEnd - 1}`);
+    assert.deepEqual(Buffer.from(payload.data), initClear);
+  } finally {
+    b22Loader.destroy();
+    globalThis.fetch = originalFetch;
+  }
+}
+
+// 3h. B23: rejected 200 response actively cancels unlocked response body
+{
+  let cancelled = 0;
+  globalThis.fetch = async () => new Response(new ReadableStream({
+    start() {},
+    cancel() { cancelled += 1; },
+  }), { status: 200, headers: { 'content-length': String(singleStream.length), etag: '"b23-etag"' } });
+  const b23Loader = new V2CtrFragmentLoader({ playbackInfo: info, masterKey: new Uint8Array(masterKey), objectVersions: new Map() });
+  try {
+    await assert.rejects(
+      new Promise((resolve, reject) => b23Loader.load(
+        { url: singleFileUrl1, rangeStart: initStart, rangeEnd: initEnd, frag: { level: 0, sn: 'initSegment' } },
+        {},
+        { onProgress: () => {}, onSuccess: resolve, onError: e => reject(new Error(e.text)), onAbort: () => reject(new Error('abort')) },
+      )),
+      /PLAYER_SEGMENT_RANGE_INVALID/,
+    );
+    assert.equal(cancelled, 1, 'rejected response body must be cancelled');
+  } finally {
+    b23Loader.destroy();
+    globalThis.fetch = originalFetch;
+  }
+}
+
+// 3i. B25 + B26: tiny maxIncompleteMediaUnitBytes (64 B) must NOT reject valid init; media overflow reports PLAYER_MEDIA_UNIT_CAPACITY_EXCEEDED
+{
+  globalThis.fetch = async (_u, init) => {
+    const m = /^bytes=(\d+)-(\d+)$/.exec(new Headers(init.headers).get('range') || '');
+    const rStart = Number(m[1]);
+    const rEnd = Number(m[2]);
+    const body = singleStream.subarray(rStart, rEnd + 1);
+    return new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array(body)); c.close(); } }), {
+      status: 206,
+      headers: { 'content-range': `bytes ${rStart}-${rEnd}/${singleStream.length}`, 'content-length': String(body.length), etag: '"b25-etag"', 'content-encoding': 'identity' },
+    });
+  };
+  const sharedB25 = new Map();
+  const initB25 = new V2CtrFragmentLoader({ playbackInfo: info, masterKey: new Uint8Array(masterKey), objectVersions: sharedB25, maxIncompleteMediaUnitBytes: 64 });
+  try {
+    const res = await new Promise((resolve, reject) => initB25.load(
+      { url: singleFileUrl1, rangeStart: initStart, rangeEnd: initEnd, frag: { level: 0, sn: 'initSegment' } },
+      {},
+      { onProgress: () => {}, onSuccess: resolve, onError: e => reject(new Error(e.text)), onAbort: () => reject(new Error('abort')) },
+    ));
+    assert.deepEqual(Buffer.from(res.data), initClear, 'small maxIncompleteMediaUnitBytes must not reject valid init');
+  } finally {
+    initB25.destroy();
+  }
+  // Use an incomplete moof+mdat that spans past record 0 (> 64 B incomplete remainder).
+  const splitMediaClear = Buffer.concat([box('moof', Buffer.alloc(0)), box('mdat', Buffer.alloc(70000, 0x42))]);
+  const splitMediaObj = makeObject(splitMediaClear, 0);
+  globalThis.fetch = async (_u, init) => {
+    const m = /^bytes=(\d+)-(\d+)$/.exec(new Headers(init.headers).get('range') || '');
+    const rStart = Number(m[1]);
+    const rEnd = Number(m[2]);
+    const body = splitMediaObj.object.subarray(rStart, rEnd + 1);
+    return new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array(body)); c.close(); } }), {
+      status: 206,
+      headers: { 'content-range': `bytes ${rStart}-${rEnd}/${splitMediaObj.object.length}`, 'content-length': String(body.length), etag: '"b25-media-etag"', 'content-encoding': 'identity' },
+    });
+  };
+  const mediaB25 = new V2CtrFragmentLoader({ playbackInfo: info, masterKey: new Uint8Array(masterKey), objectVersions: new Map(), maxIncompleteMediaUnitBytes: 64 });
+  try {
+    await assert.rejects(
+      new Promise((resolve, reject) => mediaB25.load(
+        { url: singleFileUrl1, rangeStart: 0, rangeEnd: splitMediaObj.object.length, frag: { level: 0, sn: 0 } },
+        {},
+        { onProgress: () => {}, onSuccess: resolve, onError: e => reject(new Error(e.text)), onAbort: () => reject(new Error('abort')) },
+      )),
+      /PLAYER_MEDIA_UNIT_CAPACITY_EXCEEDED/,
+    );
+  } finally {
+    mediaB25.destroy();
+    globalThis.fetch = originalFetch;
+  }
+}
+
+console.log('CTR/HMAC V2 single-file BYTERANGE, initSegment, B10/B14, B11/B16, and B21-B26 checks passed.');

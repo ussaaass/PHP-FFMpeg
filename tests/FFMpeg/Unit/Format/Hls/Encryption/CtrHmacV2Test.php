@@ -159,6 +159,12 @@ class CtrHmacV2Test extends TestCase
             'no video track rejected' => [$this->buildInitSegment(['soun' => ['mp4a']]), 'h264'],
             'multiple sample descriptions rejected' => [$this->buildInitSegment(['vide' => ['avc1', 'avc1']]), 'h264'],
             'multiple video tracks rejected' => [$this->buildInitSegmentMultiVideo(['avc1', 'avc1']), 'h264'],
+            'missing ftyp rejected' => [$this->box('moov', $this->buildTrackBox('vide', ['avc1'])), 'h264'],
+            'empty avc1 entry rejected' => [$this->buildInitSegmentWithRawEntry('avc1', ''), 'h264'],
+            'truncated hvc1 fixed fields rejected' => [$this->buildInitSegmentWithRawEntry('hvc1', str_repeat("\0", 40)), 'hevc'],
+            'avc1 missing avcC rejected' => [$this->buildInitSegmentWithRawEntry('avc1', str_repeat("\0", 78)), 'h264'],
+            'hvc1 missing hvcC rejected' => [$this->buildInitSegmentWithRawEntry('hvc1', str_repeat("\0", 78)), 'hevc'],
+            'malformed track missing mdia rejected' => [$this->box('ftyp', 'isom' . pack('N', 512) . 'isomiso6') . $this->box('moov', $this->box('trak', '')), 'h264'],
             'truncated init rejected' => ['not-an-mp4', 'h264'],
         ];
 
@@ -369,6 +375,52 @@ class CtrHmacV2Test extends TestCase
                 self::assertStringContainsString('65534', $expected->getMessage());
             }
 
+            // Multi-file mode must also reject missing EXT-X-MAP before first segment (C14).
+            $noMapRoot = $root . '/no-map-multi';
+            mkdir($noMapRoot, 0700, true);
+            file_put_contents($source . '/no-map-multi.m3u8', "#EXTM3U\n#EXTINF:5.0,\nseg.m4s\n#EXT-X-ENDLIST\n");
+            try {
+                $packager->package($source . '/no-map-multi.m3u8', $noMapRoot . '/out', 'release-no-map', 'h264', 720, $material);
+                self::fail('Multi-file missing MAP must be rejected.');
+            } catch (\UnexpectedValueException $expected) {
+                self::assertStringContainsString('EXT-X-MAP', $expected->getMessage());
+            }
+            self::assertFileDoesNotExist($noMapRoot . '/out');
+
+            // Reject invalid, duplicate, and late EXT-X-MEDIA-SEQUENCE tags (B19).
+            $badSeqPlaylists = [
+                'negative' => ["#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXT-X-MEDIA-SEQUENCE:-1\n#EXTINF:4.0,\nseg.m4s\n#EXT-X-ENDLIST\n", \InvalidArgumentException::class],
+                'empty' => ["#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXT-X-MEDIA-SEQUENCE:\n#EXTINF:4.0,\nseg.m4s\n#EXT-X-ENDLIST\n", \InvalidArgumentException::class],
+                'non-decimal' => ["#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXT-X-MEDIA-SEQUENCE:abc\n#EXTINF:4.0,\nseg.m4s\n#EXT-X-ENDLIST\n", \InvalidArgumentException::class],
+                'duplicate' => ["#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXT-X-MEDIA-SEQUENCE:17\n#EXT-X-MEDIA-SEQUENCE:19\n#EXTINF:4.0,\nseg.m4s\n#EXT-X-ENDLIST\n", \UnexpectedValueException::class],
+                'late' => ["#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4.0,\nseg.m4s\n#EXT-X-MEDIA-SEQUENCE:17\n#EXT-X-ENDLIST\n", \UnexpectedValueException::class],
+            ];
+            foreach ($badSeqPlaylists as $label => [$content, $exceptionClass]) {
+                $path = $source . '/badseq-' . md5($label) . '.m3u8';
+                file_put_contents($path, $content);
+                try {
+                    $packager->packageSingleFile($path, $root . '/badseq-' . md5($label), 'release-badseq', 'h264', 720, $material);
+                    self::fail('Expected sequence rejection: ' . $label);
+                } catch (\Throwable $error) {
+                    self::assertInstanceOf($exceptionClass, $error, $label);
+                }
+            }
+
+            // B20: invalid last rendition performs zero writes (no staging directory created).
+            $zeroWriteDir = $root . '/b20-zero-write';
+            mkdir($zeroWriteDir, 0700, true);
+            file_put_contents($source . '/valid-b20.m3u8', "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4.0,\nseg.m4s\n#EXT-X-ENDLIST\n");
+            try {
+                $packager->packageSingleFileRenditions([
+                    ['playlist' => $source . '/valid-b20.m3u8', 'videoCodec' => 'h264', 'shortEdgePixels' => 720],
+                    ['playlist' => $zeroWriteDir . '/missing-last.m3u8', 'videoCodec' => 'hevc', 'shortEdgePixels' => 720],
+                ], $zeroWriteDir . '/out', 'release-b20', $material);
+                self::fail('Missing last rendition must fail.');
+            } catch (\InvalidArgumentException $expected) {
+                self::assertStringContainsString('existing local file', $expected->getMessage());
+            }
+            self::assertSame([], array_values(array_diff(scandir($zeroWriteDir) ?: [], ['.', '..'])));
+
             // Reject source BYTERANGE, MAP BYTERANGE, missing MAP, and late MAP.
             $badPlaylists = [
                 'source media BYTERANGE' => ["#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4.0,\n#EXT-X-BYTERANGE:12@0\nseg.m4s\n#EXT-X-ENDLIST\n", \InvalidArgumentException::class],
@@ -422,13 +474,24 @@ class CtrHmacV2Test extends TestCase
     }
 
     /**
+     * Build a track box whose video sample entry carries the 78-byte VisualSampleEntry
+     * header and a matching avcC/hvcC child box (C15, C16).
+     *
      * @param array<int,string> $sampleEntries
      */
     private function buildTrackBox(string $handlerType, array $sampleEntries): string
     {
         $entriesBytes = '';
         foreach ($sampleEntries as $fourCc) {
-            $entriesBytes .= $this->box($fourCc, str_repeat("\0", 8));
+            if ($handlerType === 'vide' && $fourCc === 'avc1') {
+                $entriesBytes .= $this->box($fourCc, str_repeat("\0", 78) . $this->box('avcC', "\x01\x64\x00\x1f\xff"));
+            } elseif ($handlerType === 'vide' && $fourCc === 'hvc1') {
+                $entriesBytes .= $this->box($fourCc, str_repeat("\0", 78) . $this->box('hvcC', "\x01\x01\x60\x00\x00"));
+            } elseif ($handlerType === 'vide') {
+                $entriesBytes .= $this->box($fourCc, str_repeat("\0", 78));
+            } else {
+                $entriesBytes .= $this->box($fourCc, str_repeat("\0", 8));
+            }
         }
         $hdlr = $this->box('hdlr', "\0\0\0\0" . "\0\0\0\0" . $handlerType . str_repeat("\0", 12));
         $stsd = $this->box('stsd', "\0\0\0\0" . pack('N', count($sampleEntries)) . $entriesBytes);
@@ -437,6 +500,16 @@ class CtrHmacV2Test extends TestCase
         $mdia = $this->box('mdia', $hdlr . $minf);
 
         return $this->box('trak', $mdia);
+    }
+
+    private function buildInitSegmentWithRawEntry(string $fourCc, string $entryPayload): string
+    {
+        $hdlr = $this->box('hdlr', "\0\0\0\0" . "\0\0\0\0" . 'vide' . str_repeat("\0", 12));
+        $stsd = $this->box('stsd', "\0\0\0\0" . pack('N', 1) . $this->box($fourCc, $entryPayload));
+        $trak = $this->box('trak', $this->box('mdia', $hdlr . $this->box('minf', $this->box('stbl', $stsd))));
+
+        return $this->box('ftyp', 'isom' . pack('N', 512) . 'isomiso6')
+            . $this->box('moov', $trak);
     }
 
     private function box(string $type, string $payload): string

@@ -42,6 +42,10 @@ final class InitVideoCodecValidator
         }
 
         $topBoxes = self::parseBoxes($initBytes, 0, strlen($initBytes));
+        $ftypBoxes = self::findBoxes($topBoxes, 'ftyp');
+        if (count($ftypBoxes) < 1) {
+            throw new \UnexpectedValueException('The initialization segment must contain an ftyp box.');
+        }
         $moovBoxes = self::findBoxes($topBoxes, 'moov');
         if (count($moovBoxes) !== 1) {
             throw new \UnexpectedValueException(
@@ -56,18 +60,18 @@ final class InitVideoCodecValidator
         foreach ($tracks as $track) {
             $mdiaBoxes = self::findBoxes(self::parseBoxes($initBytes, $track['payloadStart'], $track['end']), 'mdia');
             if (count($mdiaBoxes) !== 1) {
-                continue;
+                throw new \UnexpectedValueException(sprintf('Track box must contain exactly one mdia box (found %d).', count($mdiaBoxes)));
             }
             $mdia = $mdiaBoxes[0];
             $mdiaChildren = self::parseBoxes($initBytes, $mdia['payloadStart'], $mdia['end']);
             $hdlrBoxes = self::findBoxes($mdiaChildren, 'hdlr');
             if (count($hdlrBoxes) !== 1) {
-                continue;
+                throw new \UnexpectedValueException(sprintf('Track mdia box must contain exactly one hdlr box (found %d).', count($hdlrBoxes)));
             }
 
             $handlerType = self::readHandlerType($initBytes, $hdlrBoxes[0]);
             if ($handlerType !== 'vide') {
-                // Ignore independent non-video tracks (e.g., audio `soun`, subtitles `subt`).
+                // Ignore independent recognized non-video tracks (e.g., audio `soun`, subtitles `subt`).
                 continue;
             }
 
@@ -87,7 +91,8 @@ final class InitVideoCodecValidator
             );
         }
 
-        $actualEntry = $entries[0];
+        $entry = $entries[0];
+        $actualEntry = $entry['type'];
         if ($actualEntry !== $expectedEntry) {
             throw new \UnexpectedValueException(
                 sprintf(
@@ -97,6 +102,27 @@ final class InitVideoCodecValidator
                     $expectedEntry
                 )
             );
+        }
+
+        // ISO/IEC 14496-12 VisualSampleEntry fixed fields after the 8-byte box header = 78 bytes.
+        $payloadLength = $entry['end'] - $entry['payloadStart'];
+        if ($payloadLength < 78) {
+            throw new \UnexpectedValueException(
+                sprintf('Video sample entry "%s" is truncated (expected at least 78 fixed payload bytes, got %d).', $actualEntry, $payloadLength)
+            );
+        }
+
+        $requiredConfigBox = $videoCodec === 'h264' ? 'avcC' : 'hvcC';
+        $childBoxes = self::parseBoxes($initBytes, $entry['payloadStart'] + 78, $entry['end']);
+        $configBoxes = self::findBoxes($childBoxes, $requiredConfigBox);
+        if (count($configBoxes) !== 1) {
+            throw new \UnexpectedValueException(
+                sprintf('Video sample entry "%s" must contain exactly one bounded "%s" box (found %d).', $actualEntry, $requiredConfigBox, count($configBoxes))
+            );
+        }
+        $configBox = $configBoxes[0];
+        if ($configBox['end'] <= $configBox['payloadStart']) {
+            throw new \UnexpectedValueException(sprintf('Video codec configuration box "%s" is empty.', $requiredConfigBox));
         }
     }
 
@@ -171,7 +197,7 @@ final class InitVideoCodecValidator
 
     /**
      * @param array<int,array{type:string,payloadStart:int,end:int}> $mdiaChildren
-     * @return array<int,string>
+     * @return array<int,array{type:string,payloadStart:int,end:int}>
      */
     private static function readVideoSampleEntries(string $bytes, array $mdiaChildren): array
     {
@@ -202,9 +228,7 @@ final class InitVideoCodecValidator
             );
         }
 
-        return array_map(static function (array $entry): string {
-            return $entry['type'];
-        }, $entries);
+        return $entries;
     }
 
     private static function readUint32(string $bytes, int $offset): int

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { createHash, createHmac } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { access, readFile, stat, writeFile } from 'node:fs/promises';
+import { createHmac } from 'node:crypto';
+import { access, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
 import { chromium } from 'playwright-core';
+import { serveStreamingMedia } from './streaming-range-server.mjs';
 
 const root = resolve(process.env.V2_ACCEPTANCE_ROOT || '../experiments/hls-ctr-v2-acceptance/output');
 const playerRoot = resolve(new URL('..', import.meta.url).pathname);
@@ -12,6 +12,7 @@ const keyHex = '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff
 const signingSecret = 'local-v2-acceptance-signing-secret';
 const requests = [];
 const truncated = new Set();
+const objectMetadataCache = new Map();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html', '.m3u8': 'application/vnd.apple.mpegurl', '.mp4': 'video/mp4', '.m4s': 'video/iso.segment' };
 let browser;
 
@@ -132,24 +133,25 @@ const server = createServer(async (request, response) => {
     const packageRoot = resolve(root, asset);
     const path = resolve(packageRoot, 'media', encoded);
     if (!path.startsWith(packageRoot + sep)) return send(response, 403, {}, 'forbidden');
-    let file;
-    try { file = await readFile(path); } catch { return send(response, 404, {}, 'not found'); }
-    const etag = `"${file.length}-${createHash('sha256').update(file).digest('hex').slice(0, 16)}"`;
-    const rangeMatch = /^bytes=(\d+)-$/.exec(request.headers.range || '');
-    if (rangeMatch) {
-      const offset = Number(rangeMatch[1]);
-      if (request.headers['if-range'] !== etag) return send(response, 416, { etag, 'content-range': `bytes */${file.length}` }, 'If-Range mismatch');
-      if (offset >= file.length) return send(response, 416, { etag, 'content-range': `bytes */${file.length}` }, 'Range unsatisfiable');
-      return send(response, 206, { 'content-type': mime['.m4s'], 'content-length': String(file.length - offset), 'content-range': `bytes ${offset}-${file.length - 1}/${file.length}`, etag, 'accept-ranges': 'bytes' }, file.subarray(offset));
-    }
-    const rangeOffset = 40 + 24 + (file.readUInt32BE(60) & 0x7fffffff) + 32;
-    if (!truncated.has(path) && path.includes('/360/') && path.endsWith('-00000.m4s') && rangeOffset < file.length) {
-      truncated.add(path);
-      response.writeHead(200, { 'content-type': mime['.m4s'], 'content-length': String(file.length), etag, 'accept-ranges': 'bytes', 'cache-control': 'no-store' });
-      response.end(file.subarray(0, Math.min(file.length, rangeOffset + 13)));
+    try {
+      const shouldTruncate = !truncated.has(path) && !request.headers.range && path.includes('/360/') && path.endsWith('-00000.m4s');
+      if (shouldTruncate) truncated.add(path);
+      await serveStreamingMedia(request, response, path, {
+        contentType: mime['.m4s'],
+        cache: objectMetadataCache,
+        maxBytes: shouldTruncate ? 120 : null,
+        extraHeaders: { 'cache-control': 'no-store' },
+        onBytesRead: info => {
+          const entry = requests[requests.length - 1];
+          if (entry) entry.bytesRead = info.bytesRead;
+        },
+      });
+      return;
+    } catch (error) {
+      if (error?.code === 'ENOENT') return send(response, 404, {}, 'not found');
+      if (!response.headersSent) return send(response, 500, {}, 'stream error');
       return;
     }
-    return send(response, 200, { 'content-type': mime['.m4s'], 'content-length': String(file.length), etag, 'accept-ranges': 'bytes', 'cache-control': 'no-store' }, file);
   }
   return send(response, 404, {}, 'not found');
 });

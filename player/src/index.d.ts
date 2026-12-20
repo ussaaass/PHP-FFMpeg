@@ -22,6 +22,7 @@ export const KeyRequestTimeout: Readonly<{
 export const MediaUnitBuffer: Readonly<{
   DEFAULT_MAX_INCOMPLETE_BYTES: 16777216;
   MAXIMUM_INCOMPLETE_BYTES: 33554432;
+  DEFAULT_MAX_INIT_BYTES: 16777216;
 }>;
 
 export const PlayerErrorCode: Readonly<{
@@ -38,6 +39,7 @@ export const PlayerErrorCode: Readonly<{
   SEGMENT_NETWORK_FAILED: 'PLAYER_SEGMENT_NETWORK_FAILED';
   RECORD_AUTH_FAILED: 'PLAYER_RECORD_AUTH_FAILED';
   MP4_INVALID: 'PLAYER_MP4_INVALID';
+  MEDIA_UNIT_CAPACITY_EXCEEDED: 'PLAYER_MEDIA_UNIT_CAPACITY_EXCEEDED';
 }>;
 
 export type PlaybackProfileValue = typeof PlaybackProfile[keyof typeof PlaybackProfile];

@@ -5,11 +5,15 @@ const PREAMBLE_LENGTH = 40;
 const HEADER_LENGTH = 24;
 const TAG_LENGTH = 32;
 const MAX_RECORD_LENGTH = 65_536;
+const INIT_SEGMENT_SEQUENCE = 65535;
 const MAGIC = new TextEncoder().encode('PFFHLS2\n');
 const MAX_RANGE_RESUMPTIONS = 3;
 
 function strongEtag(value) {
-  return typeof value === 'string' && value.length > 0 && !/^W\//i.test(value) ? value : null;
+  // B24: require a single quoted strong HTTP entity-tag (reject bare, weak W/, and comma lists).
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(trimmed) ? trimmed : null;
 }
 
 function parseContentRange(value) {
@@ -190,24 +194,24 @@ function validateInitSegmentBoxes(bytes) {
   let sawFtyp = false;
   let sawMoov = false;
   while (offset < bytes.byteLength) {
-    if (offset + 8 > bytes.byteLength) throw new Error('Truncated MP4 box header in init segment');
+    if (offset + 8 > bytes.byteLength) throw Object.assign(new Error('Truncated MP4 box header in init segment'), { code: 'PLAYER_MP4_INVALID' });
     const view = new DataView(bytes.buffer, bytes.byteOffset + offset, Math.min(16, bytes.byteLength - offset));
     let size = view.getUint32(0, false);
     const type = String.fromCharCode(bytes[offset + 4], bytes[offset + 5], bytes[offset + 6], bytes[offset + 7]);
     let headerSize = 8;
     if (size === 1) {
-      if (offset + 16 > bytes.byteLength) throw new Error('Truncated 64-bit MP4 box header in init segment');
+      if (offset + 16 > bytes.byteLength) throw Object.assign(new Error('Truncated 64-bit MP4 box header in init segment'), { code: 'PLAYER_MP4_INVALID' });
       const largeSize = view.getBigUint64(8, false);
-      if (largeSize > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('MP4 box is too large in init segment');
+      if (largeSize > BigInt(Number.MAX_SAFE_INTEGER)) throw Object.assign(new Error('MP4 box is too large in init segment'), { code: 'PLAYER_MP4_INVALID' });
       size = Number(largeSize);
       headerSize = 16;
     }
-    if (size < headerSize || offset + size > bytes.byteLength) throw new Error(`Invalid or truncated ${type} box in init segment`);
+    if (size < headerSize || offset + size > bytes.byteLength) throw Object.assign(new Error(`Invalid or truncated ${type} box in init segment`), { code: 'PLAYER_MP4_INVALID' });
     if (type === 'ftyp') sawFtyp = true;
     else if (type === 'moov') sawMoov = true;
     offset += size;
   }
-  if (!sawFtyp || !sawMoov) throw new Error('Decrypted init segment must contain both ftyp and moov boxes');
+  if (!sawFtyp || !sawMoov) throw Object.assign(new Error('Decrypted init segment must contain both ftyp and moov boxes'), { code: 'PLAYER_MP4_INVALID' });
 }
 
 function defaultObjectId(url) {
@@ -337,8 +341,15 @@ export class V2CtrFragmentLoader {
         }
         throw Object.assign(new Error('Media request failed before a complete object response'), { code: 'PLAYER_SEGMENT_NETWORK_FAILED', cause: error });
       }
-      if (response.status === 401 || response.status === 403) throw Object.assign(new Error(`Media authorization failed with HTTP ${response.status}`), { status: response.status, code: 'PLAYER_SEGMENT_AUTHORIZATION_FAILED' });
-      if (response.status === 416) throw Object.assign(new Error('Range request was rejected with HTTP 416'), { status: 416, code: 'PLAYER_SEGMENT_RANGE_INVALID' });
+      const cancelBody = () => response?.body?.cancel?.().catch(() => {});
+      if (response.status === 401 || response.status === 403) {
+        await cancelBody();
+        throw Object.assign(new Error(`Media authorization failed with HTTP ${response.status}`), { status: response.status, code: 'PLAYER_SEGMENT_AUTHORIZATION_FAILED' });
+      }
+      if (response.status === 416) {
+        await cancelBody();
+        throw Object.assign(new Error('Range request was rejected with HTTP 416'), { status: 416, code: 'PLAYER_SEGMENT_RANGE_INVALID' });
+      }
 
       const contentEncoding = (response.headers.get('content-encoding') || 'identity').toLowerCase();
 
@@ -350,6 +361,7 @@ export class V2CtrFragmentLoader {
         const expectedStart = rangeBounds.start + verifiedOffset;
         const expectedLen = rangeBounds.length - verifiedOffset;
         if (response.status !== 206 || !range || range.start !== expectedStart || range.end !== rangeBounds.inclusiveEnd || responseLength !== expectedLen || !responseEtag || contentEncoding !== 'identity') {
+          await cancelBody();
           throw Object.assign(new Error('Bounded Range response did not match requested slice, strong ETag, encoding, or Content-Length'), {
             code: resumeCount > 0 ? 'PLAYER_SEGMENT_VERSION_MISMATCH' : 'PLAYER_SEGMENT_RANGE_INVALID',
             status: response.status,
@@ -358,12 +370,14 @@ export class V2CtrFragmentLoader {
         const recorded = this.objectVersions.get(objectId);
         if (recorded) {
           if (recorded.etag !== responseEtag || recorded.objectLength !== range.total) {
+            await cancelBody();
             throw Object.assign(new Error('Immutable physical object version changed across byte-range requests'), { code: 'PLAYER_SEGMENT_VERSION_MISMATCH', status: response.status });
           }
         } else {
           this.objectVersions.set(objectId, { etag: responseEtag, objectLength: range.total });
         }
         if (resumeCount > 0 && (responseEtag !== etag || range.total !== objectLength)) {
+          await cancelBody();
           throw Object.assign(new Error('Range resume response did not match the original object, ETag, or total length'), { code: 'PLAYER_SEGMENT_VERSION_MISMATCH', status: response.status });
         }
         etag = responseEtag;
@@ -371,7 +385,10 @@ export class V2CtrFragmentLoader {
         totalLength = rangeBounds.length;
         this.stats.total = rangeBounds.length;
       } else if (resumeCount === 0) {
-        if (response.status !== 200 && response.status !== 206) throw Object.assign(new Error(`Media request failed with HTTP ${response.status}`), { status: response.status });
+        if (response.status !== 200 && response.status !== 206) {
+          await cancelBody();
+          throw Object.assign(new Error(`Media request failed with HTTP ${response.status}`), { status: response.status });
+        }
         etag = strongEtag(response.headers.get('etag'));
         const rawLength = response.headers.get('content-length');
         const parsedLength = rawLength !== null && /^\d+$/.test(rawLength) ? Number(rawLength) : NaN;
@@ -379,17 +396,22 @@ export class V2CtrFragmentLoader {
         if (response.status === 206) {
           const range = parseContentRange(response.headers.get('content-range'));
           if (!range || range.start !== 0 || (totalLength !== null && totalLength !== range.total) || parsedLength !== range.end + 1) {
+            await cancelBody();
             throw Object.assign(new Error('Initial partial response has an invalid Content-Range'), { code: 'PLAYER_SEGMENT_RANGE_INVALID' });
           }
           totalLength = range.total;
         }
-        if (contentEncoding !== 'identity') throw Object.assign(new Error('Encoded media responses cannot be parsed or resumed by byte offset'), { code: 'PLAYER_SEGMENT_RANGE_INVALID' });
+        if (contentEncoding !== 'identity') {
+          await cancelBody();
+          throw Object.assign(new Error('Encoded media responses cannot be parsed or resumed by byte offset'), { code: 'PLAYER_SEGMENT_RANGE_INVALID' });
+        }
         this.stats.total = totalLength || 0;
       } else {
         const range = parseContentRange(response.headers.get('content-range'));
         const rangeLength = Number(response.headers.get('content-length'));
         const responseEtag = strongEtag(response.headers.get('etag'));
         if (response.status !== 206 || !range || range.start !== verifiedOffset || range.end !== totalLength - 1 || range.total !== totalLength || rangeLength !== range.end - range.start + 1 || responseEtag !== etag || contentEncoding !== 'identity') {
+          await cancelBody();
           throw Object.assign(new Error('Range resume response did not match the original object, ETag, encoding, or Content-Range'), { code: 'PLAYER_SEGMENT_VERSION_MISMATCH', status: response.status });
         }
       }
@@ -404,6 +426,7 @@ export class V2CtrFragmentLoader {
       let responseBytes = 0;
       const responseStart = resumeCount === 0 ? 0 : verifiedOffset;
       let transportInterrupted = false;
+      let readerError = false;
       try {
         while (true) {
           let chunk;
@@ -439,7 +462,7 @@ export class V2CtrFragmentLoader {
 
           if (!preamble && pending.length >= PREAMBLE_LENGTH) {
             preamble = pending.slice(0, PREAMBLE_LENGTH);
-            this.validatePreamble(preamble);
+            this.validatePreamble(preamble, isBounded, isInitSegment, context);
             verifiedOffset = PREAMBLE_LENGTH;
             pending = pending.slice(PREAMBLE_LENGTH);
             this.stats.parsing.start = performance.now();
@@ -462,10 +485,12 @@ export class V2CtrFragmentLoader {
             if (sawFinal && pending.length > 0) throw new Error('Data follows the authenticated FINAL record');
             const clearChunk = new Uint8Array(result.clear);
             if (isInitSegment) {
-              // Init segments must never emit via onProgress; return full verified plaintext via onSuccess.data (B3).
+              // B3/B25: init has its own bounded budget and returns once via onSuccess.data.
               initClearParts.push(clearChunk);
               initClearLength += clearChunk.byteLength;
-              if (initClearLength > this.maxIncompleteMediaUnitBytes) throw new Error('Encrypted init segment exceeded the configured streaming limit');
+              if (initClearLength > MediaUnitBuffer.DEFAULT_MAX_INIT_BYTES) {
+                throw Object.assign(new Error(`Encrypted init segment exceeded the ${MediaUnitBuffer.DEFAULT_MAX_INIT_BYTES} byte limit`), { code: 'PLAYER_MEDIA_UNIT_CAPACITY_EXCEEDED' });
+              }
             } else {
               mediaQueue.push(clearChunk);
               const fragments = mediaQueue.drainCompleteMediaFragments();
@@ -475,14 +500,17 @@ export class V2CtrFragmentLoader {
                 callbacks.onProgress?.(this.stats, context, fragment.buffer, response);
               }
               if (mediaQueue.length > this.maxIncompleteMediaUnitBytes) {
-                throw new Error(`Incomplete MP4 fragment exceeded the ${this.maxIncompleteMediaUnitBytes} byte streaming limit`);
+                throw Object.assign(new Error(`Incomplete MP4 fragment exceeded the ${this.maxIncompleteMediaUnitBytes} byte streaming limit`), { code: 'PLAYER_MEDIA_UNIT_CAPACITY_EXCEEDED' });
               }
             }
             this.stats.parsing.end = performance.now();
           }
         }
+      } catch (error) {
+        readerError = true;
+        throw error;
       } finally {
-        if (transportInterrupted) await reader.cancel().catch(() => {});
+        if (transportInterrupted || readerError) await reader.cancel().catch(() => {});
       }
 
       if (mode === 'clear') {
@@ -492,16 +520,20 @@ export class V2CtrFragmentLoader {
         this.finishClearResponse(response, clear, context, callbacks);
         return;
       }
-      if (mode !== 'v2') throw new Error('Truncated or unsupported media object preamble');
       const expectedResponseLength = resumeCount === 0 ? totalLength : totalLength - responseStart;
       const shortResponse = expectedResponseLength !== null && responseBytes < expectedResponseLength;
-      if ((transportInterrupted || shortResponse) && !sawFinal) {
+      // B22: handle early EOF / short read even before 8 magic bytes when headers were valid.
+      if ((mode === null || mode === 'v2') && (transportInterrupted || shortResponse) && !sawFinal) {
         if (resumeCount >= MAX_RANGE_RESUMPTIONS) throw Object.assign(new Error('Media Range resumption limit exceeded'), { code: 'PLAYER_SEGMENT_NETWORK_FAILED' });
         if (!etag || !totalLength || verifiedOffset >= totalLength) throw Object.assign(new Error('Cannot resume media without a strong ETag and known object length'), { code: 'PLAYER_SEGMENT_NETWORK_FAILED' });
         resumeCount += 1;
         pending = new Uint8Array(0);
+        if (mode === null) {
+          sniff = new Uint8Array(0);
+        }
         continue;
       }
+      if (mode !== 'v2') throw new Error('Truncated or unsupported media object preamble');
       if (transportInterrupted) throw Object.assign(new Error('Media response was interrupted after its final record'), { code: 'PLAYER_SEGMENT_NETWORK_FAILED' });
       if (pending.length !== 0) throw new Error('Media object ended with a truncated encrypted record');
       if (totalLength !== null && verifiedOffset !== totalLength) throw Object.assign(new Error('Verified object length does not match Content-Length'), { code: 'PLAYER_SEGMENT_VERSION_MISMATCH' });
@@ -547,12 +579,23 @@ export class V2CtrFragmentLoader {
     callbacks.onSuccess({ url: response.url, data, code: response.status, text: response.statusText }, this.stats, context, null);
   }
 
-  validatePreamble(preamble) {
+  validatePreamble(preamble, isBounded = false, isInitSegment = false, context = null) {
     if (!isMagic(preamble)) throw new Error('Invalid CTR/HMAC V2 preamble');
     const view = new DataView(preamble.buffer, preamble.byteOffset, preamble.byteLength);
     if (view.getUint16(22, false) !== 0 || view.getUint16(16, false) > 1023 || view.getUint16(18, false) === 0) throw new Error('Invalid CTR/HMAC V2 preamble fields');
     if (preamble.subarray(8, 16).some((byte, index) => byte !== assetIdToBytes(this.playbackInfo.assetId)[index]) || view.getUint16(16, false) !== this.playbackInfo.keyId) {
       throw new Error('V2 preamble asset/key identity does not match PlaybackInfo');
+    }
+    // B21: in bounded single-file VOD mode, bind preamble segmentSequence to init (65535) or frag.sn.
+    if (isBounded) {
+      const preambleSeq = view.getUint16(20, false);
+      if (isInitSegment) {
+        if (preambleSeq !== INIT_SEGMENT_SEQUENCE) {
+          throw Object.assign(new Error(`Init preamble segmentSequence ${preambleSeq} does not match expected ${INIT_SEGMENT_SEQUENCE}`), { code: 'PLAYER_RECORD_AUTH_FAILED' });
+        }
+      } else if (Number.isInteger(context?.frag?.sn) && preambleSeq !== context.frag.sn) {
+        throw Object.assign(new Error(`Media preamble segmentSequence ${preambleSeq} does not match requested frag.sn ${context.frag.sn}`), { code: 'PLAYER_RECORD_AUTH_FAILED' });
+      }
     }
   }
 

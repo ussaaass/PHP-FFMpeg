@@ -39,6 +39,7 @@ final class MediaPlaylistPackager
         $mediaSequence = 0;
         $hasEndList = false;
         $hasExtInf = false;
+        $hasValidatedMap = false;
         $segmentSequence = null;
         $rewritten = [];
         $objects = [];
@@ -60,11 +61,13 @@ final class MediaPlaylistPackager
                 $mapBytes = file_get_contents($mapSource);
                 if ($mapBytes === false) throw new \RuntimeException('Unable to read the initialization segment.');
                 InitVideoCodecValidator::assertMatchesCodec($mapBytes, $videoCodec);
+                $hasValidatedMap = true;
                 $mapRelative = self::relativeUri($sourceRoot, $mapSource);
                 $mapTarget = $outputRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $mapRelative);
                 self::writeExclusive($mapTarget, $mapBytes);
                 $line = preg_replace('/URI="[^"]*"/', 'URI="' . addcslashes($mapRelative, "\\\"") . '"', $line, 1);
             } elseif ($trimmed !== '' && $trimmed[0] !== '#') {
+                if (!$hasValidatedMap) throw new \UnexpectedValueException('Multi-file V2 playlists must declare a valid EXT-X-MAP before the first media segment.');
                 if ($segmentSequence === null) $segmentSequence = 0;
                 if (!$hasExtInf) throw new \UnexpectedValueException('Each media object URI must follow an EXTINF line.');
                 if ($segmentSequence > 65535) throw new \OutOfRangeException('The rendition has more than 65536 media segments.');
@@ -195,13 +198,16 @@ final class MediaPlaylistPackager
         if ($parent === false || !is_dir($parent)) {
             throw new \InvalidArgumentException('The output parent directory must already exist.');
         }
+        // Validate playlist, sources, and init segment BEFORE creating staging (B20).
+        $plan = self::prepareSingleFilePlan($sourcePlaylist, $videoCodec);
+
         $finalOutputRoot = $parent . DIRECTORY_SEPARATOR . basename($outputRoot);
         $stage = $finalOutputRoot . '.staging-' . bin2hex(random_bytes(8));
         if (!mkdir($stage, 0700)) {
             throw new \RuntimeException('Unable to create a single-file staging package directory.');
         }
         try {
-            $result = $this->packageSingleFileIntoStage($sourcePlaylist, $stage, null, $versionId, $videoCodec, $shortEdgePixels, $keyMaterial);
+            $result = $this->writeSingleFilePlanIntoStage($plan, $stage, null, $versionId, $videoCodec, $shortEdgePixels, $keyMaterial);
             if (file_exists($finalOutputRoot) || !rename($stage, $finalOutputRoot)) {
                 throw new \RuntimeException('Unable to publish the immutable single-file package output.');
             }
@@ -241,9 +247,16 @@ final class MediaPlaylistPackager
             throw new \InvalidArgumentException('The output parent directory must already exist.');
         }
 
-        // Preflight all arguments and composite keys before creating any staging
-        // directory or reading any playlist/media file (zero-write guarantee).
+        // 1. Preflight all arguments and composite keys before any file reads (zero-write).
         $validatedRenditions = self::preflightRenditions($renditions);
+        // 2. Parse & validate every source playlist and init BEFORE creating staging (B20).
+        $plans = [];
+        foreach ($validatedRenditions as $rendition) {
+            $plans[] = [
+                'rendition' => $rendition,
+                'plan' => self::prepareSingleFilePlan($rendition['playlist'], $rendition['videoCodec']),
+            ];
+        }
 
         $finalOutputRoot = $parent . DIRECTORY_SEPARATOR . basename($outputRoot);
         $stage = $finalOutputRoot . '.staging-' . bin2hex(random_bytes(8));
@@ -253,11 +266,11 @@ final class MediaPlaylistPackager
         $playlistPaths = [];
         $objectPaths = [];
         try {
-            foreach ($validatedRenditions as $rendition) {
-                $codec = $rendition['videoCodec'];
-                $edge = $rendition['shortEdgePixels'];
+            foreach ($plans as $entry) {
+                $codec = $entry['rendition']['videoCodec'];
+                $edge = $entry['rendition']['shortEdgePixels'];
                 $playlistRelativeDir = 'renditions' . DIRECTORY_SEPARATOR . $codec . DIRECTORY_SEPARATOR . (string) $edge;
-                $result = $this->packageSingleFileIntoStage($rendition['playlist'], $stage, $playlistRelativeDir, $versionId, $codec, $edge, $keyMaterial);
+                $result = $this->writeSingleFilePlanIntoStage($entry['plan'], $stage, $playlistRelativeDir, $versionId, $codec, $edge, $keyMaterial);
                 $playlistPaths[$codec][$edge] = str_replace($stage, $finalOutputRoot, $result['playlist']);
                 $objectPaths[] = str_replace($stage, $finalOutputRoot, $result['object']);
             }
@@ -306,19 +319,13 @@ final class MediaPlaylistPackager
     }
 
     /**
-     * Stream-encrypt one VOD rendition directly into `$stageRoot` as a single `stream.m4s`.
+     * Parse and validate a source VOD playlist, its EXT-X-MEDIA-SEQUENCE tag (B19),
+     * all referenced local segment paths, and its init segment BEFORE staging (B20).
      *
-     * @return array{playlist:string,object:string}
+     * @return array{resolvedPlaylist:string,sourceRoot:string,mediaSequence:int,hasVersion:bool,segments:array<int,string>,parsedLines:array<int,array<string,mixed>>,mapBytes:string}
      */
-    private function packageSingleFileIntoStage(
-        string $sourcePlaylist,
-        string $stageRoot,
-        ?string $playlistRelativeDir,
-        string $versionId,
-        string $videoCodec,
-        int $shortEdgePixels,
-        KeyMaterial $keyMaterial
-    ): array {
+    private static function prepareSingleFilePlan(string $sourcePlaylist, string $videoCodec): array
+    {
         $resolvedPlaylist = realpath($sourcePlaylist) ?: '';
         if ($resolvedPlaylist === '' || !is_file($resolvedPlaylist)) {
             throw new \InvalidArgumentException('The source media playlist must be an existing local file.');
@@ -329,7 +336,7 @@ final class MediaPlaylistPackager
             throw new \UnexpectedValueException('Invalid HLS media playlist.');
         }
 
-        $mediaSequence = 0;
+        $mediaSequence = null;
         $hasEndList = false;
         $hasExtInf = false;
         $hasVersion = false;
@@ -348,8 +355,19 @@ final class MediaPlaylistPackager
                 $parsedLines[] = ['kind' => 'line', 'value' => '#EXT-X-VERSION:' . $version];
                 continue;
             }
-            if (preg_match('/^#EXT-X-MEDIA-SEQUENCE:(\d+)$/', $trimmed, $matches)) {
-                $mediaSequence = (int) $matches[1];
+            if (strpos($trimmed, '#EXT-X-MEDIA-SEQUENCE:') === 0) {
+                // B19: distinguish absent from invalid, duplicate, or late EXT-X-MEDIA-SEQUENCE.
+                if ($segments !== []) {
+                    throw new \UnexpectedValueException('EXT-X-MEDIA-SEQUENCE must appear before the first media segment.');
+                }
+                if ($mediaSequence !== null) {
+                    throw new \UnexpectedValueException('Duplicate EXT-X-MEDIA-SEQUENCE tag in source playlist.');
+                }
+                $rawSeq = substr($trimmed, strlen('#EXT-X-MEDIA-SEQUENCE:'));
+                if ($rawSeq === '' || !preg_match('/^\d+$/', $rawSeq)) {
+                    throw new \InvalidArgumentException(sprintf('Invalid EXT-X-MEDIA-SEQUENCE value "%s"; expected non-negative decimal integer.', $rawSeq));
+                }
+                $mediaSequence = (int) $rawSeq;
                 $parsedLines[] = ['kind' => 'line', 'value' => $line];
                 continue;
             }
@@ -396,11 +414,13 @@ final class MediaPlaylistPackager
         if ($mapSource === null) {
             throw new \UnexpectedValueException('Single-file mode requires an EXT-X-MAP initialization segment.');
         }
-        $lastSequence = $mediaSequence + count($segments) - 1;
-        if ($mediaSequence < 0 || $lastSequence > self::SINGLE_FILE_MAX_MEDIA_SEQUENCE) {
+
+        $effectiveStart = $mediaSequence ?? 0;
+        $lastSequence = $effectiveStart + count($segments) - 1;
+        if ($effectiveStart < 0 || $lastSequence > self::SINGLE_FILE_MAX_MEDIA_SEQUENCE) {
             throw new \OutOfRangeException(sprintf(
                 'Single-file media sequence range %d..%d exceeds the reserved init limit (%d).',
-                $mediaSequence,
+                $effectiveStart,
                 $lastSequence,
                 self::SINGLE_FILE_MAX_MEDIA_SEQUENCE
             ));
@@ -411,6 +431,40 @@ final class MediaPlaylistPackager
             throw new \RuntimeException('Unable to read the initialization segment.');
         }
         InitVideoCodecValidator::assertMatchesCodec($mapBytes, $videoCodec);
+
+        return [
+            'resolvedPlaylist' => $resolvedPlaylist,
+            'sourceRoot' => $sourceRoot,
+            'mediaSequence' => $effectiveStart,
+            'hasVersion' => $hasVersion,
+            'segments' => $segments,
+            'parsedLines' => $parsedLines,
+            'mapBytes' => $mapBytes,
+        ];
+    }
+
+    /**
+     * Stream-encrypt a pre-validated VOD plan directly into `$stageRoot` as a single `stream.m4s`.
+     *
+     * @param array{resolvedPlaylist:string,sourceRoot:string,mediaSequence:int,hasVersion:bool,segments:array<int,string>,parsedLines:array<int,array<string,mixed>>,mapBytes:string} $plan
+     * @return array{playlist:string,object:string}
+     */
+    private function writeSingleFilePlanIntoStage(
+        array $plan,
+        string $stageRoot,
+        ?string $playlistRelativeDir,
+        string $versionId,
+        string $videoCodec,
+        int $shortEdgePixels,
+        KeyMaterial $keyMaterial
+    ): array {
+        $resolvedPlaylist = $plan['resolvedPlaylist'];
+        $sourceRoot = $plan['sourceRoot'];
+        $mediaSequence = $plan['mediaSequence'];
+        $hasVersion = $plan['hasVersion'];
+        $segments = $plan['segments'];
+        $parsedLines = $plan['parsedLines'];
+        $mapBytes = $plan['mapBytes'];
 
         $assetHex = self::assetIdHex($keyMaterial->getAssetId());
         $relativeStream = 'media/' . $assetHex . '/' . $keyMaterial->getKeyId() . '/' . $versionId . '/' . $videoCodec . '/' . $shortEdgePixels . '/stream.m4s';

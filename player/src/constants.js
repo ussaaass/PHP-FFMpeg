@@ -22,6 +22,7 @@ export const KeyRequestTimeout = Object.freeze({
 export const MediaUnitBuffer = Object.freeze({
   DEFAULT_MAX_INCOMPLETE_BYTES: 16 * 1024 * 1024,
   MAXIMUM_INCOMPLETE_BYTES: 32 * 1024 * 1024,
+  DEFAULT_MAX_INIT_BYTES: 16 * 1024 * 1024,
 });
 
 export const PlayerErrorCode = Object.freeze({
@@ -38,4 +39,5 @@ export const PlayerErrorCode = Object.freeze({
   SEGMENT_NETWORK_FAILED: 'PLAYER_SEGMENT_NETWORK_FAILED',
   RECORD_AUTH_FAILED: 'PLAYER_RECORD_AUTH_FAILED',
   MP4_INVALID: 'PLAYER_MP4_INVALID',
+  MEDIA_UNIT_CAPACITY_EXCEEDED: 'PLAYER_MEDIA_UNIT_CAPACITY_EXCEEDED',
 });
