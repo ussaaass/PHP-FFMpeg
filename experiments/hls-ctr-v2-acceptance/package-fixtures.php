@@ -13,6 +13,7 @@ declare(strict_types=1);
  *
  * Usage:
  *   php package-fixtures.php <source-media-dir> <output-dir> [layout=single|multi]
+ *   V2_LARGE=1 php package-fixtures.php <source-media-dir> <output-dir> large-cut
  */
 
 $autoload = dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -38,7 +39,7 @@ $source = $argv[1] ?? dirname(__DIR__) . '/hls-ctr-progressive-demo/output';
 $output = $argv[2] ?? __DIR__ . '/output';
 $layout = $argv[3] ?? 'single';
 
-if (!in_array($layout, ['single', 'multi'], true)) {
+if (!in_array($layout, ['single', 'multi'], true) && !($layout === 'large-cut' && getenv('V2_LARGE') === '1')) {
     throw new InvalidArgumentException("Unsupported layout '{$layout}'; expected 'single' or 'multi'.");
 }
 if (file_exists($output)) {
@@ -322,6 +323,38 @@ $keyId = 7;
 $versionId = 'release-1';
 $key = hex2bin('00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff');
 $keyMaterial = new KeyMaterial($assetId, $keyId, $key);
+
+if ($layout === 'large-cut') {
+    // Repeat the generated playlist only. The browser exposes the final pass with its original DTS.
+    $dir = $source . '/h264-1080';
+    $text = file_get_contents($dir . '/index.m3u8');
+    if (!$text || !preg_match('/\A(.+?)(#EXTINF:.+)#EXT-X-ENDLIST\s*\z/s', $text, $parts)) {
+        throw new InvalidArgumentException('Expected a generated AVC 1080p VOD playlist');
+    }
+    preg_match_all('/^seg-\d+\.m4s$/m', $parts[2], $names);
+    $segments = $names[0];
+    if (!$segments || count($segments) !== substr_count($parts[2], '#EXTINF:')) {
+        throw new InvalidArgumentException('Expected generated segment filenames');
+    }
+    $bytes = array_sum(array_map(static fn ($name) => filesize($dir . '/' . $name), $segments));
+    $loops = 2 + intdiv(4 * 1024 ** 3, max(1, $bytes));
+    if (!$bytes || $loops * count($segments) > 65535) throw new InvalidArgumentException('Unsupported fixture size');
+    $temp = sys_get_temp_dir() . '/v2-loop-' . bin2hex(random_bytes(8));
+    if (!mkdir($temp, 0700)) throw new RuntimeException('Unable to create temporary source');
+    try {
+        foreach (array_merge(['init.mp4'], $segments) as $name) {
+            if (!copy($dir . '/' . $name, $temp . '/' . $name)) throw new RuntimeException('Fixture copy failed');
+        }
+        $loop = $parts[1] . str_repeat($parts[2], $loops) . "#EXT-X-ENDLIST\n";
+        if (file_put_contents($temp . '/loop.m3u8', $loop) !== strlen($loop)) throw new RuntimeException('Playlist write failed');
+        $result = (new MediaPlaylistPackager())->packageSingleFile($temp . '/loop.m3u8', $output, $versionId, 'h264', 1080, $keyMaterial);
+        echo json_encode(['object' => $result['objects'][0], 'bytes' => filesize($result['objects'][0]), 'loops' => $loops], JSON_THROW_ON_ERROR), PHP_EOL;
+    } finally {
+        foreach (glob($temp . '/*') as $path) unlink($path);
+        rmdir($temp);
+    }
+    return;
+}
 
 $specs = [
     ['videoCodec' => 'h264', 'shortEdgePixels' => 360],

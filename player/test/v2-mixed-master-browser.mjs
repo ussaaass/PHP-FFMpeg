@@ -45,7 +45,22 @@ assert.equal(declaredVariants, 5, `Expected 5 declared variants in master.m3u8, 
 assert.equal(manifest.variants.length, 5, `Expected 5 variants in manifest.json, got ${manifest.variants.length}`);
 
 const isSingleFile = manifest.layout === 'single';
+// Only expose the last complete repetition, whose timestamps start at zero.
+let largeRoot, largePlaylist;
+if (process.env.V2_RUNTIME === 'large-cut') {
+  assert.ok(isSingleFile && process.env.V2_LARGE_ROOT, 'large-cut requires a single release and V2_LARGE_ROOT');
+  largeRoot = resolve(process.env.V2_LARGE_ROOT);
+  const original = manifest.variants.find(v => v.videoCodec === 'h264' && v.shortEdgePixels === 1080);
+  const source = await readFile(resolve(releaseRoot, original.playlist), 'utf8');
+  const loop = await readFile(resolve(largeRoot, 'loop.m3u8'), 'utf8');
+  const count = source.match(/^#EXTINF:/gm).length;
+  const [head, ...segments] = loop.split(/(?=^#EXTINF:)/m);
+  const skip = segments.length - count;
+  assert.ok(skip > 0 && skip % count === 0 && head.includes('#EXT-X-MEDIA-SEQUENCE:0'));
+  largePlaylist = head.replace('#EXT-X-MEDIA-SEQUENCE:0', `#EXT-X-MEDIA-SEQUENCE:${skip}`) + segments.slice(skip).join('');
+}
 const requests = [];
+const faults = { cuts: 0 };
 const objectMetadataCache = new Map();
 const variantPlaylistMap = new Map(manifest.variants.map(v => [`/${v.playlist}`, v]));
 
@@ -82,6 +97,7 @@ const server = createServer(async (request, response) => {
     bytesRead: null,
   };
   requests.push(record);
+  response.once('close', () => { record.cancelled = !response.writableFinished; });
 
   if (request.method !== 'GET') return send(response, 405, {}, 'method not allowed');
   if (url.pathname === '/favicon.ico') {
@@ -106,10 +122,10 @@ const server = createServer(async (request, response) => {
       const forceEdge = Number(params.get('edge') || 0);
       const player = window.__player = new HlsCtrPlayer(video, {
         allowInsecureHttp: true,
+        initialVariant: forceCodec && !window.__noopLevel ? { codec: forceCodec, height: forceEdge, manual: params.get('auto') !== '1' } : undefined,
         hlsConfig: {
           abrEwmaDefaultEstimate: 1200000,
-          capLevelToPlayerSize: false,
-          maxBufferLength: 6,
+          ...window.__testConfig,
         },
         requestOptions({ purpose }) {
           if (!Object.values(RequestPurpose).includes(purpose)) throw new Error('Unexpected purpose');
@@ -126,7 +142,7 @@ const server = createServer(async (request, response) => {
       };
       window.__readyDone = false;
       window.__readyResult = false;
-      window.__ready = player.load({
+      window.__ready = player.load(window.__info = {
         profile: PlaybackProfile.CTR_HMAC_V2,
         assetId: ${JSON.stringify(manifest.assetId)},
         keyId: ${JSON.stringify(manifest.keyId)},
@@ -134,7 +150,7 @@ const server = createServer(async (request, response) => {
         keyUri: origin + '/key',
         masterPlaylistUri: origin + '/master.m3u8',
       }).then(async () => {
-        if (forceCodec && forceEdge) {
+        if (forceCodec && forceEdge && params.get('auto') !== '1') {
           const waitLevels = (timeoutMs) => new Promise((res, rej) => {
             const deadline = Date.now() + timeoutMs;
             const tick = () => {
@@ -149,7 +165,6 @@ const server = createServer(async (request, response) => {
           const idx = levels.findIndex(l => l.height === forceEdge && (forceCodec === 'hevc' ? String(l.videoCodec).startsWith('hvc1') : String(l.videoCodec).startsWith('avc1')));
           if (idx < 0) throw new Error(\`Requested target level \${forceCodec}/\${forceEdge} not found in playable levels\`);
           window.__targetLevelIndex = idx;
-          if (!window.__noopLevel) player.setLevel(idx);
         }
         await player.play();
         window.__readyResult = true;
@@ -198,7 +213,8 @@ const server = createServer(async (request, response) => {
       return send(response, 403, {}, 'invalid playlist signature');
     }
     const playlistAbs = resolve(releaseRoot, variant.playlist);
-    let body = await readFile(playlistAbs, 'utf8');
+    let body = largePlaylist && variant.videoCodec === 'h264' && variant.shortEdgePixels === 1080
+      ? largePlaylist : await readFile(playlistAbs, 'utf8');
     if (isSingleFile) {
       body = body.replace(/#EXT-X-MAP:URI="([^"]+)",BYTERANGE="([^"]+)"/, (_m, uri, br) => `#EXT-X-MAP:URI="${signedUrl(uri)}",BYTERANGE="${br}"`);
     } else {
@@ -234,10 +250,21 @@ const server = createServer(async (request, response) => {
       return send(response, 403, {}, 'invalid media signature');
     }
     const rel = decodeURIComponent(url.pathname.slice(1));
-    const filePath = resolve(releaseRoot, rel);
-    if (!filePath.startsWith(releaseRoot + sep)) return send(response, 403, {}, 'forbidden');
+    const root = largeRoot && rel.endsWith('/h264/1080/stream.m4s') ? largeRoot : releaseRoot;
+    const filePath = resolve(root, rel);
+    if (!filePath.startsWith(root + sep)) return send(response, 403, {}, 'forbidden');
     try {
+      const truncate = faults.cuts > 0 && !record.range?.startsWith('bytes=0-') &&
+        (faults.cuts === 2 || (record.ifRange && record.pathname === faults.path));
+      if (truncate) {
+        faults.path = record.pathname;
+        faults.cuts--;
+        record.truncated = true;
+        response.setHeader('Connection', 'close');
+      }
       const res = await serveStreamingMedia(request, response, filePath, {
+        maxBytes: truncate ? 150000 : null,
+        beforeTruncate: truncate ? faults.beforeTruncate : null,
         contentType: mime['.m4s'],
         cache: objectMetadataCache,
         extraHeaders: { 'cache-control': 'no-store' },
@@ -292,9 +319,13 @@ try {
     { name: 'mixed-h264-720-seek-and-end', query: '?codec=h264&edge=720', expectedCodec: 'h264', expectedEdge: 720, expectedPlayableLevels: 5, simulateNoHevc: false },
     { name: 'mixed-hevc-720-seek-and-end', query: '?codec=hevc&edge=720', expectedCodec: 'hevc', expectedEdge: 720, expectedPlayableLevels: 5, simulateNoHevc: false },
     { name: 'hevc-unsupported-h264-fallback', query: '', expectedCodec: 'h264', expectedEdge: null, expectedPlayableLevels: 3, simulateNoHevc: true },
+    { name: 'managed-only-h264-fallback', query: '', expectedCodec: 'h264', expectedEdge: null, expectedPlayableLevels: 3, simulateNoHevc: true, managedOnly: true },
   ];
 
-  for (const scenario of scenarios) {
+  if (process.env.V2_RUNTIME) {
+    const { runRuntime } = await import('./v2-runtime.mjs');
+    await runRuntime({ browser, baseUrl, requests, isSingleFile, scenarioResults, faults });
+  } else for (const scenario of scenarios) {
     requests.length = 0;
     const context = await browser.newContext();
     const page = await context.newPage();
@@ -302,16 +333,23 @@ try {
       await page.addInitScript(() => { window.__noopLevel = true; });
     }
     if (scenario.simulateNoHevc) {
-      await page.addInitScript(() => {
+      await page.addInitScript((managedOnly) => {
         const orig = MediaSource.isTypeSupported.bind(MediaSource);
         MediaSource.isTypeSupported = (type) => {
           if (/hvc1|hev1|hevc/i.test(String(type))) return false;
           return orig(type);
         };
-      });
+        if (managedOnly) {
+          window.ManagedMediaSource = window.MediaSource;
+          delete window.MediaSource;
+        }
+      }, Boolean(scenario.managedOnly));
     }
 
     await page.goto(`${baseUrl}/${scenario.query}`);
+    if (scenario.managedOnly) {
+      assert.ok(await page.evaluate(() => !window.MediaSource && !!window.ManagedMediaSource));
+    }
     await page.waitForFunction(() => window.__readyDone === true, undefined, { timeout: 10000 });
     const ready = await page.evaluate(() => window.__readyResult);
     assert.equal(ready, true, `${scenario.name}: player.load() or target level selection failed`);
@@ -369,6 +407,7 @@ try {
       events: window.__events,
     }));
     assert.equal(finalState.ended, true, `${scenario.name}: video did not reach ended`);
+    assert.ok(!finalState.events.some(e => e.details === 'internalException'), `${scenario.name}: hls.js internal exception`);
 
     const fatalErrors = finalState.events.filter(e => e.eventKind === 'player-error' && e.fatal);
     assert.equal(fatalErrors.length, 0, `${scenario.name}: unexpected fatal errors: ${JSON.stringify(fatalErrors)}`);
@@ -385,6 +424,7 @@ try {
       assert.equal(requests.filter(r => r.pathname.includes('/hevc/')).length, 0, `${scenario.name}: HEVC-unsupported fallback must issue zero HEVC requests`);
       assert.ok(mediaReqs.some(r => r.pathname.includes('/h264/')), `${scenario.name}: expected H.264 media requests on fallback`);
     } else {
+      assert.ok(mediaReqs.every(r => r.pathname.includes(`/${scenario.expectedCodec}/${scenario.expectedEdge}/`)), 'unexpected cross-level prefetch');
       assert.ok(
         mediaReqs.some(r => r.pathname.includes(`/${scenario.expectedCodec}/${scenario.expectedEdge}/`)),
         `${scenario.name}: expected media requests for /${scenario.expectedCodec}/${scenario.expectedEdge}/`
@@ -408,9 +448,11 @@ try {
     await context.close();
   }
 
-  const summary = { layout: manifest.layout, declaredVariants, scenarios: scenarioResults };
+  const summary = { layout: manifest.layout, declaredVariants, node: process.version, scenarios: scenarioResults };
   if (reportPath) await writeFile(reportPath, JSON.stringify(summary, null, 2) + '\n');
-  console.log(JSON.stringify(summary, null, 2));
+  const failed = scenarioResults.filter(r => r.failed).map(r => r.mode);
+  assert.deepEqual(failed, [], `Runtime scenarios failed: ${failed.join(', ')}`);
+  console.log(JSON.stringify(process.env.V2_RUNTIME ? { layout: manifest.layout, passed: scenarioResults.map(r => r.mode) } : summary, null, 2));
 } finally {
   await browser?.close();
   server.close();

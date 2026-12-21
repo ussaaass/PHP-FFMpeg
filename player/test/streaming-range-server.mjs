@@ -62,6 +62,7 @@ export async function serveStreamingMedia(request, response, filePath, options =
     contentType = 'video/iso.segment',
     cache = null,
     maxBytes = null,
+    beforeTruncate = null,
     forceStatus = null,
     extraHeaders = {},
     onBytesRead = null,
@@ -131,14 +132,14 @@ export async function serveStreamingMedia(request, response, filePath, options =
       if (!response.writableEnded) response.destroy(err);
       rejectDone(err);
     });
-    stream.on('end', () => {
-      response.off('close', stopStream);
-      resolveDone();
-    });
-    response.once('close', () => resolveDone());
-    stream.pipe(response);
+    stream.once('close', resolveDone);
+    stream.pipe(response, { end: !beforeTruncate });
   });
-
-  onBytesRead?.({ filePath, status, start, end, size, bytesRead });
+  response.off('close', stopStream);
+  if (beforeTruncate && !response.destroyed) {
+    await beforeTruncate();
+    response.end();
+  }
+  onBytesRead?.({ filePath, status, start, end, size, bytesRead, closed: stream.closed });
   return { status, bytesRead, start, end, size };
 }

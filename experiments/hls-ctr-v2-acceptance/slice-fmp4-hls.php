@@ -485,15 +485,18 @@ fclose($fp);
 
 $playlistLines[2] = '#EXT-X-TARGETDURATION:' . max(1, (int) ceil($maxDur));
 $playlistLines[] = '#EXT-X-ENDLIST';
-if (file_put_contents($outputDir . '/index.m3u8', implode("\n", $playlistLines) . "\n") === false) {
+$playlistBytes = implode("\n", $playlistLines) . "\n";
+$reportBytes = json_encode($report, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . "\n";
+if (file_put_contents($outputDir . '/index.m3u8', $playlistBytes) !== strlen($playlistBytes)) {
     throw new RuntimeException('Failed writing index.m3u8.');
 }
-if (file_put_contents($outputDir . '/fragment-report.json', json_encode($report, JSON_PRETTY_PRINT) . "\n") === false) {
+if (file_put_contents($outputDir . '/fragment-report.json', $reportBytes) !== strlen($reportBytes)) {
     throw new RuntimeException('Failed writing fragment-report.json.');
 }
 
 echo json_encode([
     'segments' => count($segments),
+    'peakMemoryBytes' => memory_get_peak_usage(true),
     'initBytes' => $initSize,
     'videoTrackId' => $videoTrackId,
     'videoTimescale' => $videoTimescale,
