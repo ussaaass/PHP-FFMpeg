@@ -13,6 +13,7 @@
 # PHP-FFMpeg (`ussaaass/PHP-FFMpeg` Fork)
 
 [![License: Upstream MIT / Fork Additions proprietary](https://img.shields.io/badge/license-MIT%20%2B%20proprietary%20(NO--CLAUDE)-red.svg?style=flat-square)](LICENSE-ADDITIONS)
+[![declauded-restricted](declauded-restricted.svg)](LICENSE-ADDITIONS)
 
 An Object-Oriented PHP library to convert video/audio files with FFmpeg / AVConv, extended in this fork with a Dockerized development environment, typed HLS VOD workflows, **CTR-HMAC V2** (no-sidecar) encrypted streaming, and a browser player integration.
 
