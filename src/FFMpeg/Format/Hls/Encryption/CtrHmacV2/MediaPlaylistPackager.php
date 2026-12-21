@@ -489,8 +489,9 @@ final class MediaPlaylistPackager
                 throw new \RuntimeException('Unable to open temporary stream for init encryption.');
             }
             try {
-                fwrite($initStream, $mapBytes);
-                rewind($initStream);
+                if (fwrite($initStream, $mapBytes) !== strlen($mapBytes) || !rewind($initStream)) {
+                    throw new \RuntimeException('Unable to stage the complete initialization segment.');
+                }
                 $this->encryptor->encryptStream($initStream, $destination, $keyMaterial, $shortEdgePixels, self::INIT_SEGMENT_SEQUENCE);
             } finally {
                 fclose($initStream);

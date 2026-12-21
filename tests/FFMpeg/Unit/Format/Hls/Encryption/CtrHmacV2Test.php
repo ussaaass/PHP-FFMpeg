@@ -324,6 +324,29 @@ class CtrHmacV2Test extends TestCase
             self::assertFileDoesNotExist($failedOutput);
             self::assertSame([], glob($failedOutput . '.staging-*') ?: []);
 
+            // An empty second segment passes path preflight but fails during encryption.
+            file_put_contents($source . '/h264-720/seg.m4s', '');
+            $batch = [
+                ['playlist' => $source . '/h264-360/index.m3u8', 'videoCodec' => 'h264', 'shortEdgePixels' => 360],
+                ['playlist' => $source . '/h264-720/index.m3u8', 'videoCodec' => 'h264', 'shortEdgePixels' => 720],
+            ];
+            try {
+                $packager->packageSingleFileRenditions($batch, $failedOutput, 'release-empty', $material);
+                self::fail('Empty second segment must abort publication.');
+            } catch (\InvalidArgumentException $expected) {
+                self::assertStringContainsString('empty media object', $expected->getMessage());
+            }
+            self::assertDirectoryDoesNotExist($failedOutput);
+            self::assertSame([], glob($failedOutput . '.staging-*') ?: []);
+            $published = array_map('sha1_file', $multi['objects']);
+            try {
+                $packager->packageSingleFileRenditions($batch, $root . '/multi-sf', 'release-sfr-1', $material);
+                self::fail('Published output must not be overwritten.');
+            } catch (\InvalidArgumentException $expected) {
+                self::assertStringContainsString('already exist', $expected->getMessage());
+            }
+            self::assertSame($published, array_map('sha1_file', $multi['objects']));
+
             // Trailing duplicate composite key fails before reading missing first source (zero writes).
             $dupRoot = $root . '/dup-check';
             mkdir($dupRoot, 0700, true);
