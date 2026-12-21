@@ -28,6 +28,12 @@ export const MediaUnitBuffer: Readonly<{
 }>;
 
 export const PlayerErrorCode: Readonly<{
+  RUNTIME_UNSUPPORTED: 'PLAYER_RUNTIME_UNSUPPORTED';
+  CODEC_UNSUPPORTED: 'PLAYER_CODEC_UNSUPPORTED';
+  MEDIA_ABORTED: 'PLAYER_MEDIA_ABORTED';
+  MEDIA_NETWORK: 'PLAYER_MEDIA_NETWORK';
+  MEDIA_DECODE: 'PLAYER_MEDIA_DECODE';
+  MEDIA_SOURCE_UNSUPPORTED: 'PLAYER_MEDIA_SOURCE_UNSUPPORTED';
   KEY_FETCH_FAILED: 'PLAYER_KEY_FETCH_FAILED';
   KEY_TIMEOUT: 'PLAYER_KEY_TIMEOUT';
   KEY_FORMAT_INVALID: 'PLAYER_KEY_FORMAT_INVALID';
@@ -82,11 +88,31 @@ export interface PlaybackMetrics {
   rebufferMilliseconds: number;
   bufferedSegments: number;
   fatalErrors: number;
+  nativeErrors: number;
+  recoveryAttempts: number;
+  recoveries: number;
   completed: boolean;
   elapsedMilliseconds: number;
 }
 
+export interface PlayerErrorDetail {
+  source: string;
+  code?: string;
+  type?: string;
+  details?: string;
+  codec?: string;
+  error?: string;
+  fatal?: boolean;
+  mediaCode?: number;
+  level?: number;
+  position?: number;
+  manual?: boolean;
+  outcome?: 'exhausted' | 'reset-failed' | 'play-rejected';
+}
+
 export interface HlsCtrPlayerOptions {
+  /** Prefer a playable variant before the first request. Manual selection persists until setLevel(-1) or fallback. */
+  initialVariant?: { codec: 'hevc' | 'h264'; height?: number; manual?: boolean };
   requestOptions?: (context: PlayerRequestContext) => RequestInit | undefined;
   hlsConfig?: Record<string, unknown>;
   allowInsecureHttp?: boolean;
@@ -101,7 +127,7 @@ export interface HlsCtrPlayerOptions {
   maxBufferedSegmentBytes?: number;
   /** Synchronous callback returning a stable session-scoped object identity without altering request URLs. */
   resolveMediaObjectId?: (url: string) => string;
-  onError?: (error: { source: string; code?: string; type?: string; details?: string; codec?: string; error?: string; fatal?: boolean }) => void;
+  onError?: (error: PlayerErrorDetail) => void;
   onEvent?: (event: Record<string, unknown>) => void;
 }
 

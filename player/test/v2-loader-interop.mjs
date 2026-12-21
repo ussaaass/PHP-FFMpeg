@@ -479,10 +479,10 @@ await assert.rejects(
   const tinyUnit = Buffer.concat([box('moof', Buffer.alloc(10, 1)), box('mdat', Buffer.alloc(174, 2))]);
   assert.equal(tinyUnit.length, 200);
   const multiUnitClear = Buffer.concat(Array.from({ length: 10 }, () => tinyUnit));
-  const multiUnitObj = makeObject(multiUnitClear, 0);
+  let multiUnitObj = makeObject(multiUnitClear, 0);
   const originalFetch = globalThis.fetch;
 
-  async function runWholeSegment(isSingle, { maxBufferedSegmentBytes, maxIncompleteMediaUnitBytes = 4096, truncateAt = null, abortAfterFirstChunk = false }) {
+  async function runWholeSegment(isSingle, { maxBufferedSegmentBytes, maxIncompleteMediaUnitBytes, truncateAt = null, abortAfterFirstChunk = false }) {
     let requestIndex = 0;
     const seenIfRange = [];
     globalThis.fetch = async (_u, init) => {
@@ -510,7 +510,9 @@ await assert.rejects(
       }
       return new Response(new ReadableStream({
         start(c) {
-          c.enqueue(new Uint8Array(fullSlice.subarray(0, emitEnd)));
+          for (let pos = 0; pos < emitEnd; pos += 65536) {
+            c.enqueue(fullSlice.subarray(pos, Math.min(emitEnd, pos + 65536)));
+          }
           if (abortAfterFirstChunk) {
             init.signal?.addEventListener('abort', () => {
               try { c.error(new DOMException('Aborted', 'AbortError')); } catch {}
@@ -574,6 +576,43 @@ await assert.rejects(
       // Cancellation aborts cleanly without invoking onSuccess.
       const aborted = await runWholeSegment(isSingle, { maxBufferedSegmentBytes: multiUnitClear.length, abortAfterFirstChunk: true });
       assert.equal(aborted.kind, 'abort');
+    }
+    for (const type of ['free', 'mdat', 'moof']) {
+      multiUnitObj = makeObject(box(type, Buffer.alloc(0)));
+      for (const single of [true, false]) await assert.rejects(runWholeSegment(single, {}), /PLAYER_MP4_INVALID/);
+    }
+    // The incomplete limit applies after draining each authenticated record.
+    const limit = 2 * 1024 ** 2;
+    const unit = bytes => Buffer.concat([box('moof', Buffer.alloc(0)), box('mdat', Buffer.alloc(bytes - 16))]);
+    for (const length of [limit, limit + 65536, limit + 65537]) {
+      const clear = unit(length);
+      multiUnitObj = makeObject(clear);
+      for (const single of [true, false]) {
+        const load = runWholeSegment(single, { maxIncompleteMediaUnitBytes: limit, maxBufferedSegmentBytes: length });
+        if (length > limit + 65536) await assert.rejects(load, /PLAYER_MEDIA_UNIT_CAPACITY_EXCEEDED/);
+        else assert.deepEqual((await load).data, clear);
+      }
+    }
+    for (const mib of [4, 8, 16]) {
+      for (const split of [false, true]) {
+        const clear = split ? Buffer.concat(Array(mib).fill(unit(1024 ** 2))) : unit(mib * 1024 ** 2);
+        multiUnitObj = makeObject(clear);
+        for (const single of [true, false]) {
+          assert.deepEqual((await runWholeSegment(single, {})).data, clear);
+          const tight = runWholeSegment(single, { maxIncompleteMediaUnitBytes: limit });
+          if (split) assert.deepEqual((await tight).data, clear);
+          else await assert.rejects(tight, /PLAYER_MEDIA_UNIT_CAPACITY_EXCEEDED/);
+        }
+      }
+    }
+    if (process.env.V2_LARGE === '1') {
+      const clear = Buffer.concat(Array(64).fill(unit(1024 ** 2)));
+      multiUnitObj = makeObject(clear);
+      for (const single of [true, false]) {
+        const result = await runWholeSegment(single, { maxIncompleteMediaUnitBytes: limit });
+        assert.deepEqual(result.data, clear);
+        await assert.rejects(runWholeSegment(single, { maxIncompleteMediaUnitBytes: limit, maxBufferedSegmentBytes: clear.length - 1 }), /PLAYER_MEDIA_UNIT_CAPACITY_EXCEEDED/);
+      }
     }
   } finally {
     globalThis.fetch = originalFetch;

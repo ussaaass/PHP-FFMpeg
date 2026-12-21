@@ -34,6 +34,10 @@ function createStats() {
   };
 }
 
+function invalidMp4(message) {
+  return Object.assign(new Error(message), { code: 'PLAYER_MP4_INVALID' });
+}
+
 function concat(left, right) {
   const output = new Uint8Array(left.length + right.length);
   output.set(left);
@@ -134,18 +138,18 @@ class ByteChunkQueue {
       if (size === 1) {
         if (scanOffset + 16 > this.length) break;
         const largeSize = this.peekBigUint64BE(scanOffset + 8);
-        if (largeSize > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('MP4 box is too large');
+        if (largeSize > BigInt(Number.MAX_SAFE_INTEGER)) throw invalidMp4('MP4 box is too large');
         size = Number(largeSize);
         headerSize = 16;
       }
-      if (size < headerSize) throw new Error(`Invalid ${type} MP4 box length`);
+      if (size < headerSize) throw invalidMp4(`Invalid ${type} MP4 box length`);
       if (scanOffset + size > this.length) break;
       if (type === 'moof') {
-        if (fragmentStart !== -1) throw new Error('A new moof arrived before the prior mdat');
+        if (fragmentStart !== -1) throw invalidMp4('A new moof arrived before the prior mdat');
         fragmentStart = prefixStart === -1 ? scanOffset : prefixStart;
         prefixStart = -1;
       } else if (type === 'mdat') {
-        if (fragmentStart === -1) throw new Error('An mdat arrived without its moof');
+        if (fragmentStart === -1) throw invalidMp4('An mdat arrived without its moof');
         const unitEnd = scanOffset + size;
         // Shift out any leading prefix (already included in fragmentStart) and emit the complete unit.
         if (fragmentStart > 0) {
@@ -163,7 +167,7 @@ class ByteChunkQueue {
       } else if ((type === 'styp' || type === 'sidx') && fragmentStart === -1) {
         if (prefixStart === -1) prefixStart = scanOffset;
       } else {
-        throw new Error(`Unexpected ${type} box in V2 fMP4 media`);
+        throw invalidMp4(`Unexpected ${type} box in V2 fMP4 media`);
       }
       scanOffset += size;
     }
@@ -211,7 +215,7 @@ function validateInitSegmentBoxes(bytes) {
     else if (type === 'moov') sawMoov = true;
     offset += size;
   }
-  if (!sawFtyp || !sawMoov) throw Object.assign(new Error('Decrypted init segment must contain both ftyp and moov boxes'), { code: 'PLAYER_MP4_INVALID' });
+  if (!sawFtyp || !sawMoov) throw invalidMp4('Init segment must contain both ftyp and moov boxes');
 }
 
 function defaultObjectId(url) {
@@ -269,30 +273,34 @@ export class V2CtrFragmentLoader {
     this.completed = false;
   }
 
-  load(context, _config, callbacks) {
+  load(context, config, callbacks) {
+    if (this.abortController) throw new Error('Use a new loader for each fragment');
     this.context = context;
     this.callbacks = callbacks;
     this.abortController = new AbortController();
     this.completed = false;
     Object.assign(this.stats, createStats());
+    // Both deadlines start here. Range resumptions must not reset the total budget.
+    const deadline = ms => Number.isFinite(ms) && ms > 0 && ms <= 0x7fffffff
+      ? setTimeout(() => {
+        // hls.js reads this field synchronously when constructing its timeout error.
+        config.timeout = ms;
+        this.cancel(true);
+      }, ms) : null;
+    this.firstTimer = deadline(config?.loadPolicy?.maxTimeToFirstByteMs);
+    this.loadTimer = deadline(config?.loadPolicy?.maxLoadTimeMs ?? config?.timeout);
     this.run(context, callbacks).catch(error => {
-      this.cleanupWorker();
-      if (this.abortController?.signal.aborted) {
-        this.stats.aborted = true;
-        callbacks.onAbort?.(this.stats, context, null);
-      } else {
-        this.completed = true;
-        const errorCode = error.code || (
-          /authentication failed/i.test(error.message || '') ? 'PLAYER_RECORD_AUTH_FAILED'
-            : /MP4 box|moof|mdat|media unit/i.test(error.message || '') ? 'PLAYER_MP4_INVALID'
-              : 'PLAYER_SEGMENT_NETWORK_FAILED'
-        );
-        callbacks.onError?.({ code: Number.isInteger(error.status) ? error.status : 0, text: `${errorCode}: ${error.message || 'V2 media load failed'}` }, context, null, this.stats);
-      }
+      if (!this.finish()) return;
+      const errorCode = error.code || (
+        /authentication failed/i.test(error.message || '') ? 'PLAYER_RECORD_AUTH_FAILED'
+          : 'PLAYER_SEGMENT_NETWORK_FAILED'
+      );
+      callbacks.onError?.({ code: Number.isInteger(error.status) ? error.status : 0, text: `${errorCode}: ${error.message || 'V2 media load failed'}` }, context, null, this.stats);
     });
   }
 
   async run(context, callbacks) {
+    const { signal } = this.abortController;
     // Reject malformed range bounds before issuing any network request (B2).
     const rangeBounds = resolveRangeBounds(context);
     const isBounded = rangeBounds !== null;
@@ -315,7 +323,7 @@ export class V2CtrFragmentLoader {
     let resumeCount = 0;
     let sniff = new Uint8Array(0);
     let mode = null;
-    let clearParts = [];
+    const clearParts = [];
     let pending = new Uint8Array(0);
     const mediaQueue = new ByteChunkQueue();
     const initClearParts = [];
@@ -332,6 +340,7 @@ export class V2CtrFragmentLoader {
       const headers = new Headers();
       const requestUrl = context.url;
       const requestOptions = await this.getRequestOptions(requestUrl, RequestPurpose.SEGMENT, context);
+      if (signal.aborted) return;
       const suppliedHeaders = new Headers(requestOptions.headers || {});
       for (const [name, value] of suppliedHeaders) headers.set(name, value);
       if (isBounded) {
@@ -354,6 +363,10 @@ export class V2CtrFragmentLoader {
         throw Object.assign(new Error('Media request failed before a complete object response'), { code: 'PLAYER_SEGMENT_NETWORK_FAILED', cause: error });
       }
       const cancelBody = () => response?.body?.cancel?.().catch(() => {});
+      if (signal.aborted) {
+        await cancelBody();
+        return;
+      }
       if (response.status === 401 || response.status === 403) {
         await cancelBody();
         throw Object.assign(new Error(`Media authorization failed with HTTP ${response.status}`), { status: response.status, code: 'PLAYER_SEGMENT_AUTHORIZATION_FAILED' });
@@ -429,12 +442,8 @@ export class V2CtrFragmentLoader {
       }
 
       const reader = response.body?.getReader?.();
-      if (!reader) {
-        const data = new Uint8Array(await response.arrayBuffer());
-        if (isBounded || resumeCount > 0 || isMagic(data)) throw new Error('CTR/HMAC V2 requires a streaming response body');
-        this.finishClearResponse(response, data, context, callbacks);
-        return;
-      }
+      if (!reader) throw new Error('CTR/HMAC V2 requires a streaming response body');
+      this.reader = reader;
       let responseBytes = 0;
       const responseStart = resumeCount === 0 ? 0 : verifiedOffset;
       let transportInterrupted = false;
@@ -443,12 +452,16 @@ export class V2CtrFragmentLoader {
         while (true) {
           let chunk;
           try { chunk = await reader.read(); } catch (error) { transportInterrupted = true; break; }
+          if (signal.aborted) return;
           if (chunk.done) break;
           const value = chunk.value;
           if (!value?.byteLength) continue;
           responseBytes += value.byteLength;
           this.stats.loaded = verifiedOffset + (mode === 'v2' ? pending.length : responseBytes);
-          if (!this.stats.loading.first) this.stats.loading.first = performance.now();
+          if (!this.stats.loading.first) {
+            clearTimeout(this.firstTimer);
+            this.stats.loading.first = performance.now();
+          }
           if (mode === null) {
             sniff = concat(sniff, value);
             if (sniff.length < MAGIC.length) continue;
@@ -457,20 +470,22 @@ export class V2CtrFragmentLoader {
               pending = sniff;
               sniff = new Uint8Array(0);
             } else {
-              if (isBounded) throw Object.assign(new Error('Single-file byte-range responses must use CTR/HMAC V2 format'), { code: 'PLAYER_RECORD_AUTH_FAILED' });
+              if (isBounded || !isInitSegment) throw Object.assign(new Error('Expected CTR/HMAC V2 format'), { code: 'PLAYER_RECORD_AUTH_FAILED' });
               mode = 'clear';
-              clearParts.push(sniff);
-              sniff = new Uint8Array(0);
-              continue;
             }
-          } else if (mode === 'clear') {
-            clearParts.push(value.slice());
-            continue;
-          } else {
+          } else if (mode === 'v2') {
             if (sawFinal) throw new Error('Data received after the authenticated FINAL record');
             pending = concat(pending, value);
           }
-          if (mode === 'v2') this.stats.loaded = verifiedOffset + pending.length;
+          if (mode === 'clear') {
+            if (Math.max(totalLength ?? 0, responseBytes) > MediaUnitBuffer.DEFAULT_MAX_INIT_BYTES) {
+              throw Object.assign(new Error('Clear init exceeded its byte limit'), { code: 'PLAYER_MEDIA_UNIT_CAPACITY_EXCEEDED' });
+            }
+            clearParts.push(sniff.length ? sniff : value.slice());
+            sniff = new Uint8Array(0);
+            continue;
+          }
+          this.stats.loaded = verifiedOffset + pending.length;
 
           if (!preamble && pending.length >= PREAMBLE_LENGTH) {
             preamble = pending.slice(0, PREAMBLE_LENGTH);
@@ -479,6 +494,7 @@ export class V2CtrFragmentLoader {
             pending = pending.slice(PREAMBLE_LENGTH);
             this.stats.parsing.start = performance.now();
             await this.initializeWorker(preamble);
+            if (signal.aborted) return;
           }
           while (preamble && pending.length >= HEADER_LENGTH) {
             const view = new DataView(pending.buffer, pending.byteOffset, pending.byteLength);
@@ -490,6 +506,7 @@ export class V2CtrFragmentLoader {
             if (pending.length < recordLength) break;
             const record = pending.slice(0, recordLength);
             const result = await this.workerRequest({ type: 'decrypt', record: record.buffer }, [record.buffer]);
+            if (signal.aborted) return;
             pending = pending.slice(recordLength);
             verifiedOffset += recordLength;
             recordCount += 1;
@@ -518,6 +535,7 @@ export class V2CtrFragmentLoader {
                   completedMediaLength += fragment.byteLength;
                 } else {
                   callbacks.onProgress(this.stats, context, fragment.buffer, response);
+                  if (signal.aborted) return;
                 }
               }
               if (mediaQueue.length > this.maxIncompleteMediaUnitBytes) {
@@ -531,13 +549,19 @@ export class V2CtrFragmentLoader {
         readerError = true;
         throw error;
       } finally {
+        this.reader = null;
         if (transportInterrupted || readerError) await reader.cancel().catch(() => {});
       }
 
+      if (signal.aborted) return;
       if (mode === 'clear') {
+        if (transportInterrupted || (totalLength !== null && responseBytes !== totalLength)) {
+          throw Object.assign(new Error('Incomplete clear init response'), { code: 'PLAYER_SEGMENT_NETWORK_FAILED' });
+        }
         const clear = new Uint8Array(clearParts.reduce((size, part) => size + part.length, 0));
         let offset = 0;
         for (const part of clearParts) { clear.set(part, offset); offset += part.length; }
+        validateInitSegmentBoxes(clear);
         this.finishClearResponse(response, clear, context, callbacks);
         return;
       }
@@ -559,6 +583,7 @@ export class V2CtrFragmentLoader {
       if (pending.length !== 0) throw new Error('Media object ended with a truncated encrypted record');
       if (totalLength !== null && verifiedOffset !== totalLength) throw Object.assign(new Error('Verified object length does not match Content-Length'), { code: 'PLAYER_SEGMENT_VERSION_MISMATCH' });
       const completion = await this.workerRequest({ type: 'finish' });
+      if (signal.aborted) return;
       let successPayload = new ArrayBuffer(0);
       if (isInitSegment) {
         const initBytes = new Uint8Array(initClearLength);
@@ -568,7 +593,7 @@ export class V2CtrFragmentLoader {
         successPayload = initBytes.buffer;
         mediaFragmentCount = 1;
       } else if (mediaQueue.length !== 0) {
-        throw new Error('Media object ended with an incomplete MP4 moof/mdat unit');
+        throw invalidMp4('Media object ended with an incomplete MP4 moof/mdat unit');
       } else if (completedMediaParts) {
         const mediaBytes = new Uint8Array(completedMediaLength);
         let pos = 0;
@@ -596,9 +621,8 @@ export class V2CtrFragmentLoader {
       this.stats.loaded = verifiedOffset;
       this.stats.total = totalLength || verifiedOffset;
       this.stats.parsing.end = this.stats.loading.end;
-      this.completed = true;
+      if (!this.finish()) return;
       callbacks.onSuccess({ url: response.url, data: successPayload, code: response.status, text: 'CTR/HMAC V2 verified and media units emitted' }, this.stats, context, response);
-      this.cleanupWorker();
     }
   }
 
@@ -607,7 +631,7 @@ export class V2CtrFragmentLoader {
     this.stats.loaded = bytes.byteLength;
     this.stats.total = bytes.byteLength;
     this.stats.loading.end = performance.now();
-    this.completed = true;
+    if (!this.finish()) return;
     callbacks.onSuccess({ url: response.url, data, code: response.status, text: response.statusText }, this.stats, context, null);
   }
 
@@ -632,7 +656,11 @@ export class V2CtrFragmentLoader {
   }
 
   async initializeWorker(preamble) {
-    this.worker = new Worker(new URL('./v2-record-worker.js', import.meta.url), { type: 'module' });
+    try {
+      this.worker = new Worker(new URL('./v2-record-worker.js', import.meta.url), { type: 'module' });
+    } catch {
+      throw Object.assign(new Error('Cannot create V2 module worker'), { code: 'PLAYER_RUNTIME_UNSUPPORTED' });
+    }
     this.worker.addEventListener('message', event => {
       const pending = this.pendingWorkerMessages.get(event.data.id);
       if (!pending) return;
@@ -640,8 +668,10 @@ export class V2CtrFragmentLoader {
       if (event.data.error) pending.reject(new Error(event.data.error));
       else pending.resolve(event.data.result);
     });
-    this.worker.addEventListener('error', event => {
-      for (const pending of this.pendingWorkerMessages.values()) pending.reject(new Error(event.message));
+    this.worker.addEventListener('error', () => {
+      // Module downloads can fail transiently, e.g. when connectivity drops mid-fragment.
+      const failure = Object.assign(new Error('V2 module worker load failed'), { code: 'PLAYER_SEGMENT_NETWORK_FAILED' });
+      for (const pending of this.pendingWorkerMessages.values()) pending.reject(failure);
       this.pendingWorkerMessages.clear();
     });
     const keyCopy = this.masterKey.slice();
@@ -667,13 +697,25 @@ export class V2CtrFragmentLoader {
     return options && typeof options === 'object' ? options : {};
   }
 
-  abort() {
-    if (!this.completed) {
-      this.abortController?.abort();
-      this.stats.aborted = true;
-    }
+  finish() {
+    if (this.completed) return false;
+    this.completed = true;
+    clearTimeout(this.firstTimer);
+    clearTimeout(this.loadTimer);
     this.cleanupWorker();
+    return true;
   }
+
+  cancel(timeout) {
+    if (!this.abortController || !this.finish()) return;
+    this.stats.aborted = !timeout;
+    this.abortController.abort();
+    this.reader?.cancel().catch(() => {});
+    const callback = timeout ? this.callbacks.onTimeout : this.callbacks.onAbort;
+    callback?.(this.stats, this.context, null);
+  }
+
+  abort() { this.cancel(false); }
 
   destroy() { this.abort(); }
 
