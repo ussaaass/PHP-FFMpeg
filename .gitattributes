@@ -3,5 +3,7 @@
 .github export-ignore
 docs export-ignore
 tests export-ignore
+experiments/php-ffmpeg/reports export-ignore
+experiments/**/*-report.json export-ignore
 phpunit.xml.dist export-ignore
 .travis.yml export-ignore

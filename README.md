@@ -65,12 +65,14 @@ To install **this fork** via Composer, add it as a VCS repository in your projec
         }
     ],
     "require": {
-        "php-ffmpeg/php-ffmpeg": "dev-master"
+        "php-ffmpeg/php-ffmpeg": "2.0.0-rc.1"
     }
 }
 ```
 
-Or use a local `path` repository when developing alongside the checked-out fork.
+This exact constraint opts into the fork's first **release candidate** without lowering project-wide stability. Run `composer install` in a new project or `composer update php-ffmpeg/php-ffmpeg --with-dependencies` with an existing lockfile. Verify that `composer show php-ffmpeg/php-ffmpeg` lists `ussaaass/PHP-FFMpeg` as the source and commit the application lockfile. Use `dev-master` only for development, or a local `path` repository for a nearby checkout.
+
+See the [changelog](CHANGELOG.md), [acceptance boundaries](doc/compliance/compatibility-matrix.md) and [release and rollback checklist](doc/specs/SDD-20261221-fork-releases.md).
 
 ## Docker development environment
 
