@@ -24,7 +24,7 @@ An Object-Oriented PHP library to convert video/audio files with FFmpeg / AVConv
 This fork diverges substantially from upstream commit `41fa009` (`php-ffmpeg/php-ffmpeg`). Core upstream APIs (`FFMpeg::create()`, media transcoding, filters, probing) remain available, while the fork adds:
 
 - **Typed HLS VOD Workflow** (`FFMpeg\Format\Hls\Workflow`): normalizes non-faststart MP4/MOV inputs into a task-local intermediate, verifies generated fMP4 playlists, and publishes multi-rendition output.
-- **CTR-HMAC V2 (Current / Maintained)**: sidecar-free encrypted HLS playback and streaming loader, Range resume, H.264/HEVC/ABR validation, and RustFS CDN-surrogate acceptance. See [SDD-20261020-hls-ctr-hmac-v2-no-sidecar.md](doc/specs/SDD-20261020-hls-ctr-hmac-v2-no-sidecar.md) and [SDD-20261031-codec-dimension-in-object-path.md](doc/specs/SDD-20261031-codec-dimension-in-object-path.md) (adds `videoCodec` to object paths so same-resolution H.264 and HEVC renditions can coexist).
+- **CTR-HMAC V2 (Current / Maintained)**: [package encrypted VOD](#package-encrypted-vod) as individual segments or one immutable object per rendition with HLS byte ranges. The [browser player](player/README.md) supports mixed H.264/HEVC ladders, authenticated Range resumption, startup selection and bounded decode recovery. See the [V2 profile](doc/specs/SDD-20261020-hls-ctr-hmac-v2-no-sidecar.md), [codec paths](doc/specs/SDD-20261031-codec-dimension-in-object-path.md) and [BYTERANGE design and acceptance results](doc/specs/SDD-20261220-hls-ctr-hmac-v2-byterange-single-file.md).
 - **CTR-HMAC V1 (Superseded / Not Maintained)**: historical per-segment JSON sidecar design kept for reference only; replaced by V2. See [SDD-20261006-hls-ctr-encryption-and-player.md](doc/specs/SDD-20261006-hls-ctr-encryption-and-player.md) and [SDD-20261020-retire-ctr-hmac-v1-workflow.md](doc/specs/SDD-20261020-retire-ctr-hmac-v1-workflow.md).
 - **Browser Player & Integration Demo**: Worker/MSE playback integration documented in [player/README.md](player/README.md).
 - **Docker Development Environment**: reproducible PHP, Composer, FFmpeg, and FFprobe setup documented in [doc/DOCKER.md](doc/DOCKER.md).
@@ -74,7 +74,7 @@ Or use a local `path` repository when developing alongside the checked-out fork.
 
 This repository includes a Docker-based development environment with PHP, Composer, FFmpeg, and FFprobe. See the [Docker development guide](doc/DOCKER.md) for image build, dependency installation, and test commands.
 
-### HLS VOD workflow & CTR-HMAC V2
+## HLS VOD workflow & CTR-HMAC V2
 
 An initial typed HLS VOD workflow API is available under `FFMpeg\Format\Hls\Workflow`. It runs the configured FFmpeg/FFprobe binaries in the current container, normalizes non-faststart MP4/MOV inputs into a task-local intermediate, verifies the generated fMP4 playlists, and publishes multi-rendition output. It currently accepts one local video input and one output per execution; separate audio/subtitle inputs and live HLS are not part of this initial implementation.
 
@@ -87,7 +87,52 @@ docker compose --profile ffmpeg9 run --rm \
   php-ffmpeg9 php examples/hls-workflow.php /media/input.mp4 /output/movie-v1
 ```
 
-The example emits clear fMP4 HLS. For encrypted playback, use **CTR-HMAC V2** (no per-segment sidecar); it requires an application-owned `KeyProviderInterface` and `KeyUriResolverInterface` — the library does not provide a default key. **CTR-HMAC V1 is superseded** due to its per-segment JSON sidecar defect and is no longer maintained. See the [player integration guide](player/README.md) and the [HLS / SDD specifications](doc/README.md) for details, object-path conventions, and compatibility limits.
+The [example](examples/hls-workflow.php) produces **clear** 360p, 480p and 720p fMP4 HLS. Stop here for ordinary HLS. For encrypted VOD, run the separate PHP packager below after encoding completes. Neither `WorkflowRunner` nor FFmpeg performs V2 encryption.
+
+### Package encrypted VOD
+
+Choose a layout per release. Both use the same application-supplied key and browser API. V2 is a custom authenticated format, not standard HLS AES-128 or DRM. A native `<video src="master.m3u8">` cannot decrypt it.
+
+| PHP batch method | Published media | When to use it |
+| --- | --- | --- |
+| `packageRenditions()` | Clear init and one encrypted file per segment | Existing multi-file deployments and fallback |
+| `packageSingleFileRenditions()` | One encrypted `stream.m4s` per rendition, including init | 64-bit PHP and storage/CDN supporting exact byte ranges and strong ETags |
+
+Pass local **media playlists**, not the master. The example below uses two named outputs from the Docker run above. For your own encoder, supply complete, aligned fMP4 VOD playlists with local relative URIs, one `EXT-X-MAP` before the first segment, `EXTINF` for each segment and `EXT-X-ENDLIST`. Single-file packaging takes separate source files, not pre-existing byte ranges. The output parent must exist and the release directory must be new.
+
+```php
+use FFMpeg\Format\Hls\Encryption\CtrHmacV2\KeyMaterial;
+use FFMpeg\Format\Hls\Encryption\CtrHmacV2\MediaPlaylistPackager;
+
+// After Composer autoloading, in the container with /output mounted.
+// The application supplies 32 raw bytes from its key store, not a hex string.
+function packageMovie(string $masterKey, bool $singleFile = false): array
+{
+    $key = new KeyMaterial('42', 7, $masterKey);
+    $variants = [
+        ['playlist' => '/output/movie-v1/v360p/index.m3u8', 'videoCodec' => 'h264', 'shortEdgePixels' => 360],
+        ['playlist' => '/output/movie-v1/v720p/index.m3u8', 'videoCodec' => 'h264', 'shortEdgePixels' => 720],
+    ];
+    $packager = new MediaPlaylistPackager();
+    $root = '/output/release-1';
+    return $singleFile
+        ? $packager->packageSingleFileRenditions($variants, $root, 'release-1', $key)
+        : $packager->packageRenditions($variants, $root, 'release-1', $key);
+}
+
+$package = packageMovie($masterKey, true); // Explicitly select BYTERANGE.
+$playlist720 = $package['playlists']['h264'][720];
+$encryptedFiles = $package['objects'];
+```
+
+`assetId` is an unsigned 64-bit decimal **string**; `keyId` is an integer from 0 to 1023. Each `(videoCodec, shortEdgePixels)` pair must be unique. For a mixed ladder, add an aligned `hevc` rendition with an `hvc1` sample entry; it may share the same short edge as `h264`. The packager validates the init codec, it does not transcode. Single-file media sequence numbers must fit `0..65534`; `65535` is reserved for init.
+
+### Publish and play
+
+1. Publish the release tree. For the single-file example, `/output/release-1/renditions/h264/720/index.m3u8` references `/media/000000000000002a/7/release-1/h264/720/stream.m4s`. Map that root-relative URL to the matching file under `/output/release-1/media/`. Keep relative init files beside their playlists for multi-file output.
+2. Build a master playlist using the **published URLs** of the returned playlists. Use actual CODECS, resolution and bandwidth for each packaged variant. The packager returns local paths, not a master or signed URLs. Do not point the encrypted player at the clear workflow master. See [the fixture publisher](experiments/hls-ctr-v2-acceptance/package-fixtures.php) for an example of master generation.
+3. Authorize the viewer and provide a key endpoint for the same asset and key ID. Publish the master only after its referenced files are available. Use a new `versionId` and output directory for each release, retaining old objects while sessions reference them.
+4. [Build and load the browser player](player/README.md#browser-integration) with `assetId: '42'`, `keyId: 7` and `versionId: 'release-1'`. The Worker verifies and decrypts records; hls.js receives clear fMP4. See [HTTP delivery](player/README.md#http-delivery) for Range, signing and CORS requirements.
 
 ## Basic Usage
 

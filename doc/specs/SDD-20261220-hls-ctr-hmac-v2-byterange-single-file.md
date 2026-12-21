@@ -1,8 +1,8 @@
 # SDD：CTR-HMAC V2 单文件 EXT-X-BYTERANGE 打包与播放
 # SDD: CTR-HMAC V2 single-file EXT-X-BYTERANGE packaging and playback
 
-> 状态：Review  
-> Status: Review  
+> 状态：B47–B58 本地回归通过，真机与生产验收待完成
+> Status: B47–B58 Local Regression Passed / Physical Device and Production Acceptance Pending
 > 创建日期：2026-12-20  
 > Created: 2026-12-20  
 > 负责人：ussaaass  
@@ -595,3 +595,248 @@ Lines 52 and 74 fix `-g 96` without fixing the frame rate, giving a 3.2-second G
 
 **B34 实测与关闭条件。** 用 30 fps 单文件 H.264 1080 首片、模拟 206 和现有 Worker 桥，余量上限设为 512 KiB。无进度回调时 `onSuccess.data` 为 1,988,835 字节；提供回调时输出 16 次、成功数据 0 字节，两组均与源逐字节一致。该对照验证交付差异，未测浏览器内存峰值。明确兼容模式与渐进模式的默认契约，同步 REQ-5、公开配置与文档。整片模式需独立预算，在累积前检查并按容量错误中止，避免直接复用余量参数。两种布局补测等限、超限、多小单元、取消与续传；用限速实测首批交付、峰值内存和多 `moof` 播放连续性，再决定默认策略。
 **B34 evidence and closure.** With the first 30 fps single-file H.264 1080 segment, mocked 206 responses, the existing Worker bridge and a 512 KiB remainder limit, `onSuccess.data` contained 1,988,835 bytes without progress callbacks. With a callback there were 16 deliveries and zero success bytes. Both matched the source byte for byte. This measures delivery behavior, not browser peak memory. Specify the default contract for compatibility and progressive modes and align REQ-5, public options and documentation. Budget full segments separately, check before accumulation and stop with a capacity error rather than reusing the remainder limit. Test exact limits, overflow, many small units, cancellation and resumption for both layouts. Measure throttled first delivery, peak memory and multi-`moof` playback continuity before settling the default.
+
+## 20. B35 · V2 点播预加载与历史缓冲策略（2026-12-20）
+## 20. B35 · V2 VOD preloading and back-buffer policy (2026-12-20)
+
+- [ ] **B35 · 待实施与验收。** 为单文件和多文件共用的 [HlsCtrPlayer](../../player/src/index.js) 评估中等缓冲默认值，减少跳转后未播放的数据量和长期播放内存，同时保留弱网降档、恢复升档和短时断网的缓冲余量。基线 `f7b3902` 已实现 B34 的独立整片预算；本节记录本地实验和候选策略，尚未修改播放器默认值。
+- [ ] **B35 · Pending implementation and acceptance.** Evaluate moderate buffer defaults in [HlsCtrPlayer](../../player/src/index.js) for both layouts to reduce unplayed data after seeks and long-session memory while retaining room for ABR downshifts, recovery and short outages. Baseline `f7b3902` implements B34’s independent whole-segment budget. This section records local experiments and a candidate policy. Player defaults have not changed.
+
+### 20.1 候选配置与边界
+### 20.1 Candidate configuration and scope
+
+按 `maxBufferLength`（秒）、`maxMaxBufferLength`（秒）、`maxBufferSize`（字节）、`backBufferLength`（秒）的顺序，hls.js 1.7.3 基线为 `30 / 600 / 60_000_000 / Infinity`，候选中等组为 **`16 / 24 / 4_000_000 / 30`**，短缓冲对照为 `6 / 12 / 2_000_000 / 15`。在 `new Hls()` 的 `options.hlsConfig` 展开前设置候选值，允许宿主通过现有 [HlsCtrPlayerOptions.hlsConfig](../../player/src/index.d.ts) 逐项覆盖。保持 `progressive` 交付契约及 REQ-5 的未完成单元、完整分片、init 三项明文预算独立。
+In order of `maxBufferLength` (seconds), `maxMaxBufferLength` (seconds), `maxBufferSize` (bytes) and `backBufferLength` (seconds), the hls.js 1.7.3 baseline is `30 / 600 / 60_000_000 / Infinity`, the moderate candidate is **`16 / 24 / 4_000_000 / 30`**, and the short control is `6 / 12 / 2_000_000 / 15`. Set candidate values before spreading `options.hlsConfig` in `new Hls()` so hosts can override individual fields through [HlsCtrPlayerOptions.hlsConfig](../../player/src/index.d.ts). Keep the `progressive` delivery contract and REQ-5 plaintext limits for incomplete units, whole segments and init independent.
+
+已知档位码率时，hls.js 的 `getMaxBufferLength()` 目标为 `min(maxMaxBufferLength, max(maxBufferLength, 8 * maxBufferSize / levelBitrate))`。因此只改 `maxBufferLength` 无法限制低码率预读。分片粒度、追加与清理时机会影响实际范围；以上参数不是内存硬上限，也不保证片尾恰好保留 30 秒。
+With a known level bitrate, hls.js `getMaxBufferLength()` targets `min(maxMaxBufferLength, max(maxBufferLength, 8 * maxBufferSize / levelBitrate))`. Lowering `maxBufferLength` alone therefore does not bound low-bitrate preloading. Segment boundaries, append timing and eviction affect actual ranges. These settings neither cap process memory nor guarantee exactly 30 seconds retained at playback end.
+
+### 20.2 本地对照结果
+### 20.2 Local comparisons
+
+Chrome `159.0.8154.110`，本地 HTTP，原片 720p、25 fps、AAC，截取 30 分钟，五档 V2 加密媒体，每档 451 片，1080p 为上采样。基于[混合 master 浏览器测试](../../player/test/v2-mixed-master-browser.mjs)的临时探针采样；以下为单次观测，不作为跨设备固定阈值。
+Chrome `159.0.8154.110` over local HTTP, using a 30-minute excerpt of a 720p, 25 fps AAC source with five V2 encrypted renditions and 451 segments each. The 1080p variants were upscaled. Temporary probes extended the [mixed-master browser test](../../player/test/v2-mixed-master-browser.mjs). These are individual observations, not fixed cross-device thresholds.
+
+- **预加载。** 单文件 H.264 720p 播放 5 秒暂停，再依次跳到 900、60、1500 秒，每次稳定 3 秒。基线、仅改 `maxBufferLength: 6`、中等、短缓冲在暂停时分别向前缓冲约 199、199、19、7 秒。到最后一次跳转，[本地服务](../../player/test/streaming-range-server.mjs)累计读取 127.76、128.04、15.19、9.07 MiB。中等组比基线少约 88.1%，仅针对该跳转序列；服务端读取量不等同于 CDN 计费流量或完整观看节省量。
+- **Preloading.** Pause single-file H.264 720p after five seconds, then seek to 900, 60 and 1500 seconds, allowing three seconds to settle at each point. Baseline, `maxBufferLength: 6` alone, moderate and short buffered about 199, 199, 19 and 7 seconds ahead at pause. Cumulative [local server](../../player/test/streaming-range-server.mjs) reads after the final seek were 127.76, 128.04, 15.19 and 9.07 MiB. Moderate reduced reads by about 88.1% for this sequence only. Server reads do not measure CDN billing or full-view savings.
+
+- **弱网与断流。** 单文件自动选档，模拟延迟 60 ms，依次限速 12、1.1、12 Mbps，持续 10、35、30 秒。三组均从 1080p 降至 360p。恢复窗口结束时基线仍显示 360p（已请求 1080p），中等与短缓冲显示 720p；卡顿分别为 0、0、0.89 秒。观察到非致命 `bufferAppendNoProgress`，需复查。另在两种布局的 H.264 720p 播放第 3 秒断网 12 秒，中等组均无卡顿，短缓冲均卡顿约 3.1 秒后自动恢复。独立的连续两次截断响应实验使用短缓冲，两种布局均携带 `If-Range` 续传并恢复播放。
+- **Weak links and interruptions.** Single-file automatic selection with 60 ms simulated latency and 12, 1.1 and 12 Mbps for 10, 35 and 30 seconds respectively. All profiles dropped from 1080p to 360p. At the end of recovery the baseline still displayed 360p despite requesting 1080p; moderate and short displayed 720p. Stalls were 0, 0 and 0.89 seconds respectively. Nonfatal `bufferAppendNoProgress` needs follow-up. Separately, taking both layouts offline for 12 seconds at playback second three on H.264 720p caused no stalls with moderate buffering and about 3.1 seconds with short buffering before automatic recovery. A separate double-truncation test used short buffering; both layouts resumed with `If-Range` and continued playback.
+
+- **长期内存。** H.264 720p 以 1 倍速连续播放至结束，每 30 秒采样，共 61 点。单文件基线、多文件基线、单文件中等组的渲染进程 RSS 采样峰值分别为 876.77、884.48、651.52 MiB，片尾历史缓冲分别为 605.55、605.55、52.12 秒，掉帧分别为 1、0、1，均无卡顿或致命错误。单文件中等组采样峰值降低约 25.7%，两组完整播放读取量相同。RSS 包含页面以外的运行开销，采样不能排除瞬时峰值或证明不存在泄漏。多文件中等组尚未完成长期对照。
+- **Long-session memory.** H.264 720p played continuously to completion at 1x, sampled every 30 seconds for 61 observations. Single-file baseline, multi-file baseline and single-file moderate had sampled renderer RSS peaks of 876.77, 884.48 and 651.52 MiB, retained 605.55, 605.55 and 52.12 seconds at the end, and dropped 1, 0 and 1 frames respectively, with no stalls or fatal errors. Single-file moderate reduced sampled peak RSS by about 25.7% with identical full-playback read volume. RSS includes runtime overhead beyond the page. Sampling cannot exclude transient peaks or prove absence of leaks. Multi-file moderate long-session comparison remains open.
+
+### 20.3 关闭条件
+### 20.3 Acceptance criteria
+
+- [ ] 固化可复跑的基线与候选对照，核对实际生效的四项配置、宿主单项覆盖及恢复旧值。浏览器脚本已有显式 `maxBufferLength: 6`，默认值用例须移除该覆盖。同步播放器使用说明，明确单位、适用布局和回退方法。
+- [ ] Automate baseline and candidate comparisons, checking all four effective settings, individual host overrides and restoration of previous values. Remove the browser script’s explicit `maxBufferLength: 6` override in default-value cases. Document units, applicable layouts and rollback in player usage guidance.
+- [ ] 两种布局复跑暂停、跨片跳转、弱网降升档、断网和连续截断。记录实际播放档与请求档、首帧、卡顿、取消及读取量；确认候选组减少跳转预读、恢复后实际升档、无致命错误，核实非致命追加事件对播放连续性的影响。
+- [ ] Repeat pause, cross-segment seeks, ABR degradation and recovery, outages and repeated truncations on both layouts. Record displayed and requested levels, first frame, stalls, cancellations and bytes read. Verify reduced seek preloading, actual upshift after recovery and no fatal errors; investigate nonfatal append events for playback impact.
+- [ ] 补齐多文件中等组 30 分钟连续播放，复测两种布局的 RSS、JS 堆、回看范围、掉帧与销毁后回收。确定生产默认值前，补充原生高码率 1080p、Safari/iOS 和真实 CDN 对照，记录环境、样本、命令、结果及最终取舍。
+- [ ] Complete the 30-minute multi-file moderate run and recheck RSS, JS heap, back buffer, dropped frames and post-destroy reclamation on both layouts. Before finalizing production defaults, compare native high-bitrate 1080p, Safari/iOS and a real CDN. Record environments, samples, commands, outcomes and the final decision.
+
+## 21. B36 · 前端快速起播（Fast Moov，2026-12-20）
+## 21. B36 · Fast startup in the browser (Fast Moov, 2026-12-20)
+
+- [ ] **起播契约。** 单文件 V2 将独立加密的 fMP4 init（明文含 `ftyp`、`moov`）放在偏移 0，由 `EXT-X-MAP` 声明精确区间；多文件沿用独立 `init.mp4`。前端按播放列表获取 init 和起播分片，无需扫描文件尾、下载整个单文件对象或重排 MP4。普通非分片 MP4 的 `-movflags +faststart` 属于封装阶段，不对 V2 密文执行。
+- [ ] **Startup contract.** Place the independently encrypted fMP4 init (containing `ftyp` and `moov` in plaintext) at offset zero in single-file V2 and declare its exact range in `EXT-X-MAP`. Multi-file keeps a separate `init.mp4`. The client obtains init and the starting segment from the playlist without scanning the tail, downloading the entire single-file object or rearranging MP4 boxes. `-movflags +faststart` applies when muxing ordinary non-fragmented MP4, never to V2 ciphertext.
+
+按 REQ-5，[V2 Loader](../../player/src/v2-fragment-loader.js) 完整验证加密 init 后一次性交付，先初始化解码器再追加媒体。允许并行预取；默认整片模式可等待首个完整逻辑分片，不得依赖第二片返回。B35 的预读目标不作为起播门槛。
+Under REQ-5 the [V2 Loader](../../player/src/v2-fragment-loader.js) delivers encrypted init in one response after full verification. Initialize the decoder before appending media. Parallel prefetch is allowed. Default whole-segment mode may wait for the first complete logical segment but must not depend on the second response. B35 preload targets are not startup thresholds.
+
+**本地验证。** 在第 20 节单文件样本上临时拦住各档第二片及后续响应。Chrome 的 `requestVideoFrameCallback` 分别确认 H.264 和 HEVC 720p 首帧。目标档仅收到 init 与首片的两个 206 响应；两次指定档位前还请求了 H.264 360p 的 init 与首片，不能据此声称总共只有两次请求。
+**Local evidence.** Withhold responses from the second segment onward for every rendition of the single-file sample in section 20. Chrome’s `requestVideoFrameCallback` confirmed a 720p frame for both H.264 and HEVC. Each target rendition received only two 206 responses, for init and the first segment. Both runs also requested H.264 360p init and its first segment before switching, so total requests exceeded two.
+
+- [ ] **验收。** 在[浏览器测试](../../player/test/v2-mixed-master-browser.mjs)固化上述拦截对照，覆盖两种布局、自动与指定档位、冷启动及非零起播点。核对单文件闭合 Range 与 206、实际首帧档位和时间戳，记录首帧耗时、跨档额外读取及取消；加密 init 验证失败时不得追加该档媒体。
+- [ ] **Acceptance.** Automate the response gate in the [browser test](../../player/test/v2-mixed-master-browser.mjs) for both layouts, automatic and explicit selection, cold starts and nonzero start positions. Check bounded single-file ranges and 206 responses, actual first-frame level and timestamp. Record time to first frame, extra reads across levels and cancellations. Never append media for a rendition whose encrypted init failed verification.
+
+## 22. B37–B40 · 媒体源、RustFS 直连与大对象验收
+## 22. B37–B40 · Media sources, direct RustFS delivery and large objects
+
+**B37 · 已修复，移动真机待抽验。** [播放器](../../player/src/index.js)在 `MANIFEST_PARSED` 按 hls.js 1.7.3 的 `preferManagedMediaSource` 选择能力检测接口。标准 MSE 不存在时使用 `Hls.getMediaSource()`，避免直接访问未定义的 `MediaSource`。两种布局的[浏览器回归](../../player/test/v2-mixed-master-browser.mjs)均覆盖 AVC、HEVC、禁止 HEVC 和仅暴露 MMS 名称且禁止 HEVC，8/8 正常 Seek 并播完，无内部异常。最后一项在 Chrome 中重命名 API，只验证接口选择；[WebKit MMS](https://webkit.org/blog/14735/webkit-features-in-safari-17-1/) 的资源回收、AirPlay 和后台行为仍需真机验证。
+**B37 · Fixed, mobile sampling pending.** At `MANIFEST_PARSED` the [player](../../player/src/index.js) follows hls.js 1.7.3’s `preferManagedMediaSource` setting, using `Hls.getMediaSource()` when standard MSE is absent to avoid referencing an undefined `MediaSource`. The [browser suite](../../player/test/v2-mixed-master-browser.mjs) covers AVC, HEVC, HEVC disabled and MMS-only naming with HEVC disabled on both layouts. All eight completed seeks and playback without internal exceptions. The Chrome alias checks API selection only; [WebKit MMS](https://webkit.org/blog/14735/webkit-features-in-safari-17-1/) eviction, AirPlay and background behavior require device checks.
+
+**B38 · RustFS 直连跨域，开发桶已验。** 私有对象用预签名 GET；保留签名 Host 和查询参数。按[部署来源](https://docs.rustfs.com/en/administration/cors)配置 CORS，允许 GET、HEAD 及 `Range`、`If-Range`，向 JS 暴露 `ETag`、`Content-Range`、`Content-Encoding`、`Accept-Ranges`。核对 OPTIONS、206、`Content-Length`、强 ETag、区间与总长，禁止媒体传输压缩。开发桶 `resources` 原规则已允许请求，仅补充后三个响应头；实测预检 200、闭合区间与续传字节正确。生产按实际来源收窄权限，不照搬开发通配符。直连不代表边缘缓存命中。
+**B38 · Direct RustFS CORS verified on the development bucket.** Use presigned GET for private objects, preserving the signed host and query. Configure [allowed origins](https://docs.rustfs.com/en/administration/cors), GET, HEAD, `Range` and `If-Range`; expose `ETag`, `Content-Range`, `Content-Encoding` and `Accept-Ranges` to JS. Verify OPTIONS, 206, `Content-Length`, strong ETag, bounds and total length. Disable media transfer compression. Existing `resources` rules permitted requests; only the last three exposed headers were added. Preflight returned 200 and bounded reads and resumption matched expected bytes. Restrict production origins instead of copying development wildcards. Direct delivery does not establish edge cache hits.
+
+**B39 · 保留客户端版本检查。** 隔离的 RustFS 1.0.4 对匹配和不匹配的 `If-Range` 都返回 206，后者未按 [RFC 9110 §13.1.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.5) 忽略 Range。维持不可变发布和 [Loader](../../player/src/v2-fragment-loader.js) 的强 ETag、总长及续传区间检查，版本变化须停止交付。升级存储后复跑两种条件及越界 416。
+**B39 · Retain client-side version checks.** Isolated RustFS 1.0.4 returned 206 for both matching and mismatched `If-Range`; the latter did not ignore Range as specified by [RFC 9110 §13.1.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.5). Keep immutable publication and [Loader](../../player/src/v2-fragment-loader.js) checks for strong ETag, total length and resumed range. Stop delivery on version change. Recheck both conditions and out-of-bounds 416 after upgrades.
+
+**B40 · 大对象实测通过，待固化回归。** 重复打包 1080p AVC 素材得到 5,573,010,892 字节单对象，64 次随机读取逐字节匹配。Chrome 从偏移 4,644,175,982 起读首片，模拟中断后从 4,644,372,798 续传，AVC、HEVC 直连跳转至片尾均成功。另用 33 GiB 拼接对象逐字节核对跨 2、4、8、16、32 GiB 的 64 KiB 区间。拼接对象仅测存储寻址，重复素材不证明连续长片时间轴正确。
+**B40 · Large-object checks passed; automation pending.** Repackaging repeated 1080p AVC yielded a 5,573,010,892-byte object. All 64 random reads matched byte for byte. Chrome fetched its starting segment at 4,644,175,982 and resumed at 4,644,372,798 after an injected interruption. Direct AVC and HEVC seeks to the end succeeded. A separate 33 GiB composite verified 64 KiB reads spanning 2, 4, 8, 16 and 32 GiB byte for byte. The composite tests storage addressing only; repeated input does not validate a continuous long-form timeline.
+
+### 22.1 Chrome Android 支持依据与抽验策略
+### 22.1 Chrome Android support evidence and sampling
+
+依据 [MDN BCD 8.1.14](https://unpkg.com/@mdn/browser-compat-data@8.1.14/data.json) 的 `chrome_android`：无前缀 MSE 31、`Response.body` 43、`AbortController` 与 `MediaCapabilities.decodingInfo` 66、BigInt 67、模块 Worker 80。当前 [V2 Loader](../../player/src/v2-fragment-loader.js) 必需模块 Worker，[Worker](../../player/src/v2-record-worker.js) 使用 BigInt 和安全上下文的 Web Crypto；[构建目标](../../player/scripts/build.mjs) 为 ES2022。80 仅是已知必要条件，不承诺该版本能运行整包。[Google 当前系统要求](https://support.google.com/chrome/a/answer/7100626)为 Android 10+。Chrome iOS 和嵌入式 WebView 单独评估。
+According to `chrome_android` in [MDN BCD 8.1.14](https://unpkg.com/@mdn/browser-compat-data@8.1.14/data.json): unprefixed MSE 31, `Response.body` 43, `AbortController` and `MediaCapabilities.decodingInfo` 66, BigInt 67 and module Workers 80. The [V2 Loader](../../player/src/v2-fragment-loader.js) requires module Workers; the [Worker](../../player/src/v2-record-worker.js) uses BigInt and secure-context Web Crypto. The [build target](../../player/scripts/build.mjs) is ES2022. Version 80 is a necessary lower bound, not a guarantee for the bundle. [Google’s current OS requirement](https://support.google.com/chrome/a/answer/7100626) is Android 10+. Evaluate Chrome iOS and embedded WebView separately.
+
+- [ ] 按能力而非 UA 放行：HTTPS 下验证模块 Worker、Web Crypto、流式读取、`Hls.isSupported()` 及实际 `avc1` / `hvc1` 和 AAC 参数。按 [Android 编码规格](https://developer.android.com/media/platform/supported-formats)与 [Chromium 解码判定](https://chromium.googlesource.com/chromium/src/+/main/media/base/supported_types.cc)，不按版本保证 HEVC 或 AVC High Profile；优先保证可用的 AVC 回退。可用时用 `decodingInfo({type: 'media-source', ...})` 辅助评估流畅度与功耗。原生 HLS 不能替代 V2 Worker。按低内存 AVC、HEVC 硬解两类抽验当前稳定版与业务最旧目标版，记录首帧、Seek、后台恢复、掉帧及错误；其余版本结合能力模拟和运行指标覆盖。
+- [ ] Gate on capabilities rather than UA: verify module Workers, Web Crypto, streaming reads, `Hls.isSupported()` and actual `avc1` / `hvc1` and AAC parameters over HTTPS. Per [Android formats](https://developer.android.com/media/platform/supported-formats) and [Chromium decoder checks](https://chromium.googlesource.com/chromium/src/+/main/media/base/supported_types.cc), do not promise HEVC or AVC High Profile by version; maintain a playable AVC fallback. Where available, use `decodingInfo({type: 'media-source', ...})` to estimate smoothness and power efficiency. Native HLS cannot substitute for the V2 Worker. Sample low-memory AVC and hardware HEVC devices on current stable and the oldest targeted releases. Record first frame, seeks, background recovery, dropped frames and errors; cover remaining versions through simulation and runtime metrics.
+
+## 23. B41–B45 · 播放器运行时能力检测、自动降级与异常恢复（2026-12-21）
+## 23. B41–B45 · Runtime capabilities, automatic fallback and playback recovery (2026-12-21)
+
+**复现基线。** 使用第 20 节的 30 分钟单文件五档混合 master、Chrome 159、hls.js 1.7.3 和 B35 中等缓冲候选值。在[混合 master 浏览器测试](../../player/test/v2-mixed-master-browser.mjs)上用临时探针运行 15 个场景。除另有说明，HEVC 对照以 `startLevel: 4` 从本样本的 HEVC 1080p 起播，随后保持自动选档。用媒体请求记录下载档，用 `LEVEL_SWITCHED` 和 `requestVideoFrameCallback` 核对实际档位及帧尺寸。时间是本机观测值，不是验收阈值。模拟能力、掉帧计数及 MSE 故障不等于真机硬件测试。
+**Reproduction baseline.** Temporary probes extended the [mixed-master browser test](../../player/test/v2-mixed-master-browser.mjs) for 15 scenarios using the 30-minute single-file five-level master from section 20, Chrome 159, hls.js 1.7.3 and B35 moderate settings. Unless noted, HEVC comparisons started at this fixture’s HEVC 1080p (`startLevel: 4`) with automatic selection thereafter. Track downloads via media requests and verify active levels and frame dimensions via `LEVEL_SWITCHED` and `requestVideoFrameCallback`. Timings are local observations, not acceptance thresholds. Simulated capabilities, frame counters and MSE faults do not constitute hardware tests.
+
+### 23.1 B41 · P1 · 原生媒体错误未上报
+### 23.1 B41 · P1 · Missing native media error reporting
+
+**已复现。** [HlsCtrPlayer](../../player/src/index.js) 的 `videoEventHandlers` 仅注册 `playing`、`waiting`、`ended`。让 HEVC 能力查询返回支持、流畅且节能；首帧后播放约 1 秒，在 `MediaSource.readyState === 'open'` 且所有 SourceBuffer 均未更新时调用 `endOfStream('decode')`。两次均触发原生 `MEDIA_ERR_DECODE`（3）。长对照从启动起观察约 35 秒，播放停在 1.01 秒，末帧时间 1.00 秒，`getMetrics()` 仍为 `fatalErrors: 0`、`rebufferCount: 0`、`completed: false`。该路径未收到对应的 hls.js 错误，单靠其回调会漏报。
+**Reproduced.** `videoEventHandlers` in [HlsCtrPlayer](../../player/src/index.js) registers only `playing`, `waiting` and `ended`. Report HEVC as supported, smooth and efficient. About one second into playback, with an open MediaSource and no updating SourceBuffers, call `endOfStream('decode')`. Both runs raised native `MEDIA_ERR_DECODE` (3). Over about 35 seconds from startup, playback stopped at 1.01 seconds with the last frame at 1.00 second. `getMetrics()` still reported `fatalErrors: 0`, `rebufferCount: 0` and `completed: false`. No corresponding hls.js error reached the handler on this path.
+
+- [ ] **关闭条件。** 监听原生 `error`，区分主动中止、网络、解码和不支持的资源；按[错误分类](../../player/src/error-classification.js)脱敏并同步[公开类型](../../player/src/index.d.ts)。记录错误码、档位、时间点和恢复结果。原生与 hls.js 重复通知同一故障时去重，恢复成功不计终止失败，最终失败只上报并计数一次。覆盖换源及 `destroy()` 后旧事件，不把解码错误当作普通卡顿。
+- [ ] **Acceptance.** Listen for native `error`, distinguishing intentional aborts, network errors, decode failures and unsupported sources. Apply [diagnostic redaction](../../player/src/error-classification.js) and align [public types](../../player/src/index.d.ts). Record code, level, position and recovery outcome. Deduplicate native and hls.js notifications of the same incident. Do not count a recovered event as terminal; report and count terminal failure once. Test stale events after source changes and `destroy()`. Do not classify decode failure as ordinary buffering.
+
+### 23.2 B42 · P1 · 解码失败后未恢复播放
+### 23.2 B42 · P1 · Playback does not recover from decode failure
+
+**已复现。** B41 故障发生后，两次观察均未请求 AVC 或恢复出画。能力查询通过不能保证实际解码成功。建议在[播放器](../../player/src/index.js)协调 hls.js 自带的 `recoverMediaError()`，同一故障只允许一次管线恢复；失败或短期复发时，在当前播放会话排除失败的 HEVC 编码族并尝试一次可用 AVC 档。与 hls.js 已发起的恢复互斥，避免重复重建。不要用此流程处理验签、对象版本或鉴权错误。
+**Reproduced.** Neither B41 run requested AVC or resumed rendering. A positive capability result cannot guarantee decoding. In the [player](../../player/src/index.js), coordinate with hls.js `recoverMediaError()` and allow one pipeline recovery per incident. On failure or rapid recurrence, exclude the failed HEVC family for this session and try one available AVC alternative. Avoid rebuilding concurrently with hls.js recovery. Do not route authentication, object-version or authorization errors through decode recovery.
+
+- [ ] **关闭条件。** 为恢复设超时和总次数上限，保留播放位置与用户暂停意图，明确手动锁档回退通知。用新帧和时间推进确认恢复，不能只看请求成功。两种布局覆盖一次恢复成功、持续失败转 AVC、无可用 AVC、回退也失败、恢复中暂停、换源和销毁；终止后不再重试，旧会话不得干扰新会话。
+- [ ] **Acceptance.** Bound recovery time and total attempts, preserve position and user pause intent, and signal fallback from a manual selection. Confirm new frames and advancing playback, not just successful requests. Test both layouts for successful first recovery, persistent failure switching to AVC, no AVC, failed fallback, pause, source change and destruction during recovery. Stop retrying after terminal failure and isolate stale sessions.
+
+### 23.3 B43 · P2 · 掉帧限档与恢复策略
+### 23.3 B43 · P2 · Frame-drop caps and recovery policy
+
+**策略待定。** 通过 `hlsConfig` 启用 `capLevelOnFPSDrop`、`capLevelToPlayerSize`，采样周期 `fpsDroppedMonitoringPeriod: 5000`，阈值 `fpsDroppedMonitoringThreshold: 0.2`。模拟 `getVideoPlaybackQuality()` 每 25 帧掉 10 帧。关闭掉帧限档时 AVC 1080p 保持约 22 秒；开启后从 HEVC 1080p 开始，约 12.1 秒切 AVC 1080p、16.1 秒切 HEVC 720p。按索引降一级不保证降低分辨率或解码成本。另一组仅前 10 秒掉帧，AVC 1080p 降至 HEVC 720p，至 43.9 秒仍未解除限制；未证明永久锁档。
+**Policy pending.** Enable `capLevelOnFPSDrop` and `capLevelToPlayerSize` through `hlsConfig` with `fpsDroppedMonitoringPeriod: 5000` and `fpsDroppedMonitoringThreshold: 0.2`. Simulate 10 drops per 25 frames via `getVideoPlaybackQuality()`. With FPS capping off, AVC 1080p persisted for about 22 seconds. With it on, HEVC 1080p switched to AVC 1080p at about 12.1 seconds and HEVC 720p at 16.1 seconds. One index step need not reduce resolution or decoding cost. With drops only in the first 10 seconds, AVC 1080p fell to HEVC 720p and remained capped at 43.9 seconds. This does not establish a permanent cap.
+
+- [ ] **关闭条件。** 保持默认关闭，先比较持续与短时掉帧、恢复后的冷却与试升档策略。记录 `FPS_DROP_LEVEL_CAPPING`、`autoLevelCapping`、实际编码、帧尺寸及掉帧率；验证不会反复跨编码振荡、覆盖手动选择或误解除其他限档，再决定是否启用。
+- [ ] **Acceptance.** Keep disabled by default while comparing sustained and transient drops, cooldown and controlled upshifts. Record `FPS_DROP_LEVEL_CAPPING`, `autoLevelCapping`, actual codec, frame dimensions and drop rate. Check for codec oscillation, unintended manual overrides and removal of unrelated caps before enabling.
+
+### 23.4 B44 · P2 · 播放器尺寸与 DPR 自适应
+### 23.4 B44 · P2 · Player size and DPR adaptation
+
+**候选配置。** 设置 `capLevelToPlayerSize: true`，依次切换 320×180、854×480、1920×1080 全屏及原小窗，每步跳至未缓冲位置。DPR 1 实际为 `360→720→1080→360`，DPR 2 为 `360→1080→1080→360`。无 Seek 对照中，约 2.7 秒进入全屏、8.1 秒显示 1080p，24.7 秒退出、36.1 秒显示 360p。无卡顿或致命错误，出现一次非致命 `bufferAppendNoProgress`。限档变化与实际画面切换存在缓冲延迟。
+**Candidate setting.** With `capLevelToPlayerSize: true`, resize from 320×180 to 854×480, enter 1920×1080 fullscreen, then return to the small window, seeking outside the buffer at each step. Actual heights were `360→720→1080→360` at DPR 1 and `360→1080→1080→360` at DPR 2. Without seeks, fullscreen began at about 2.7 seconds, 1080p appeared at 8.1 seconds, fullscreen ended at 24.7 seconds and 360p appeared at 36.1 seconds. No stalls or fatal errors occurred; one nonfatal `bufferAppendNoProgress` was observed. Buffered content delays visible changes after cap updates.
+
+- [ ] **关闭条件。** 在两种布局复测窗口变化、横竖屏、全屏进退、不同 DPR、手动锁档及恢复自动选档。分别断言上限、请求档和实际出画，核对 B35 缓冲与 B43 限制的交互，保留宿主显式覆盖。真机抽验后再决定默认值。
+- [ ] **Acceptance.** Test resizing, orientation, fullscreen transitions, DPR, manual selection and return to auto on both layouts. Assert caps, requested levels and displayed frames separately. Check interactions with B35 buffering and B43 caps and retain explicit host overrides. Sample real devices before changing defaults.
+
+### 23.5 B45 · P2 · MediaCapabilities 自动化回归
+### 23.5 B45 · P2 · Automated MediaCapabilities regression coverage
+
+**对照结果。** 复用 hls.js 的 `useMediaCapabilities: true`。MSE 直接拒绝 HEVC 时只请求 AVC。MSE 放行但 `decodingInfo()` 异步返回 HEVC 不支持时，已请求 HEVC 1080p，随后转 AVC。仅 HEVC 1080p 的 `smooth: false` 时约 8.1 秒切 HEVC 720p；全部 HEVC 不流畅时约 8.1 秒切 AVC 360p，随后请求 AVC 1080p。仅 `powerEfficient: false` 时约 11 秒内保持 HEVC 1080p。不能把能效低等同于解码不支持，也不能将同步过滤的零请求断言套到异步预测场景。
+**Comparisons.** Reuse hls.js `useMediaCapabilities: true`. MSE rejection of HEVC produced only AVC requests. When MSE allowed HEVC but asynchronous `decodingInfo()` rejected it, HEVC 1080p had already been requested before fallback to AVC. With `smooth: false` only for HEVC 1080p, playback switched to HEVC 720p at about 8.1 seconds. With all HEVC levels non-smooth it switched to AVC 360p at about 8.1 seconds and subsequently requested AVC 1080p. With only `powerEfficient: false`, HEVC 1080p persisted for about 11 seconds. Low efficiency is not lack of support. The synchronous filter’s zero-request assertion does not apply to asynchronous prediction.
+
+- [ ] **关闭条件。** 将上述临时探针固化到[浏览器回归](../../player/test/v2-mixed-master-browser.mjs)，保留正常对照，补测 API 缺失、查询拒绝与延迟返回。按实际 codec、分辨率定位档位，避免依赖固定索引；断言探针确实触发、自动选档有效、画面持续推进、无意外致命错误。两种布局输出可复跑命令、依赖版本、能力输入、请求及切档记录，按第 22.1 节抽验移动设备。
+- [ ] **Acceptance.** Integrate these temporary probes into the [browser suite](../../player/test/v2-mixed-master-browser.mjs) with a positive control, absent API, rejected query and delayed response. Identify levels by codec and dimensions rather than fixed indices. Verify probe invocation where applicable, automatic selection, advancing frames and no unexpected fatal errors. Record rerun commands, dependency versions, capability inputs, requests and switches for both layouts. Sample mobile devices per section 22.1.
+
+## 24. 实施与复验（2026-12-21）
+## 24. Implementation and verification (2026-12-21)
+
+本节更新 §13 至 §23 的历史结论。单文件仍为推荐方向，默认保留多文件。两种布局共用 hls.js 1.7.3、`progressive: false` 和相同的 V2 协议。下文的本地通过不代表生产或真机验收。
+This section updates the historical findings in §§13–23. Single-file remains the recommended direction; multi-file remains the default. Both layouts use hls.js 1.7.3, `progressive: false` and the same V2 protocol. Local passes below do not constitute production or physical-device acceptance.
+
+### 24.1 打包、容量与存储
+### 24.1 Packaging, capacity and storage
+
+在仓库根目录执行下列命令。`LADDER` 为 §20 的 30 分钟五档明文输出；`OBJECT` 为大于 4 GiB 的本地测试密文文件。`AUTOLOAD` 指向含 AWS SDK for PHP 的 Composer 加载器。RustFS 脚本只用本地镜像，新建回环端口、临时凭据、容器、匿名卷和测试桶，退出时删除容器与卷。预留至少约 40 GiB Docker 空间。可用 `V2_RUSTFS_IMAGE` 指定本地镜像 ID。
+Run these commands from the repository root. `LADDER` is the 30-minute five-rendition clear output in §20; `OBJECT` is a local encrypted test file larger than 4 GiB. `AUTOLOAD` points to a Composer loader with the AWS SDK for PHP. The RustFS script uses a local image only, creates a loopback port, temporary credentials, container, anonymous volume and test bucket, then removes the container and volume on exit. Reserve at least about 40 GiB of Docker storage. Set `V2_RUSTFS_IMAGE` to select a local image ID.
+
+```sh
+tools=experiments/hls-ctr-v2-acceptance
+node "$tools/verify-frame-rates.mjs"
+node "$tools/verify-slicer.mjs" "$LADDER/h264-1080"
+php "$tools/verify-staging.php" "$LADDER"
+V2_LARGE=1 npm --prefix player run test:v2-loader
+V2_LARGE=1 npm --prefix player run test:v2-range
+V2_LARGE=1 bash "$tools/verify-rustfs.sh" "$AUTOLOAD" "$OBJECT"
+```
+
+- [x] B12、B17、B20：[PHPUnit](../../tests/FFMpeg/Unit/Format/Hls/Encryption/CtrHmacV2Test.php) 共 10 项、130 个断言，含第二档写入中失败、旧发布保护。[独立进程测试](../../experiments/hls-ctr-v2-acceptance/verify-staging.php) 注入单档大小不符和发布失败，均无残留；五档发布前暂存文件共 2,259,765,648 字节，发布后 inode 一致，合并复制 0 字节，PHP 分配峰值 8 MiB。此处测量逻辑文件大小，不含文件系统元数据。
+- [x] B12, B17, B20: [PHPUnit](../../tests/FFMpeg/Unit/Format/Hls/Encryption/CtrHmacV2Test.php) passed 10 tests and 130 assertions including failure while writing rendition two and preservation of an existing release. The [isolated process test](../../experiments/hls-ctr-v2-acceptance/verify-staging.php) injected single-file size and publication failures without residue. Staged files totaled 2,259,765,648 bytes before publication, with matching inodes afterward, zero merge-copy bytes and 8 MiB peak PHP allocation. Logical sizes exclude filesystem metadata.
+- [x] B15、B27、B31、B32、B33：24、25、30、30000/1001 fps 的合成素材各五档三片，60 片分别附 init 后独立解码通过，首包为关键帧。前三组 DTS 为 0、4、8 秒，末组为 0、4.004、8.008 秒。将 928,013,038 字节的 AVC 1080p 样本重新切片，451 片与 init 逐字节一致，PHP 分配峰值 14 MiB；元数据仍随 box 数量增长。
+- [x] B15, B27, B31, B32, B33: Synthetic inputs at 24, 25, 30 and 30000/1001 fps produced three segments at each of five levels. All 60 decoded independently with init and began with key packets. DTS was 0, 4, 8 seconds for the first three rates and 0, 4.004, 8.008 for the last. Re-slicing 928,013,038 bytes of AVC 1080p matched all 451 segments and init byte for byte, with 14 MiB peak PHP allocation. Metadata still scales with box count.
+- [x] B10、B14、B25、B34：[Loader](../../player/test/v2-loader-interop.mjs) 两种布局验证 2 MiB 余量达到上限、下一条 64 KiB 记录刚好补齐、仍缺一字节时拒绝。显式大样本验证 64 MiB 完整分片等限通过、预算少一字节失败。余量、整片和 init 分别计量；不等同于进程内存峰值。
+- [x] B10, B14, B25, B34: The [loader tests](../../player/test/v2-loader-interop.mjs) cover a 2 MiB remainder, completion by the next 64 KiB record and rejection when one byte is still missing in both layouts. The opt-in 64 MiB segment passes at the exact limit and fails with a budget one byte smaller. Remainder, segment and init budgets are separate, not process memory ceilings.
+- [x] B13、B28、B29、B40：[稀疏文件测试](../../player/test/v2-streaming-range-test.mjs) 按区间等待文件流关闭，确认首块非空、取消后提前停读、并发请求内容正确。隔离 RustFS 再次分片上传 5,573,010,892 字节，64 次随机读取、416 和 33 GiB 拼接对象跨 2、4、8、16、32 GiB 的 64 KiB 对照通过，耗时 128.54 秒。§22 的浏览器直连为此前独立实验，拼接对象不验证连续时间轴。
+- [x] B13, B28, B29, B40: The [sparse test](../../player/test/v2-streaming-range-test.mjs) waits for file stream closure by range, verifies a nonempty first chunk, early stop after cancellation and correct concurrent content. An isolated RustFS rerun uploaded 5,573,010,892 bytes via multipart and passed 64 random reads, 416 and 64 KiB checks across 2, 4, 8, 16 and 32 GiB on a 33 GiB composite in 128.54 seconds. Direct browser access in §22 was a separate earlier experiment; the composite does not validate a continuous timeline.
+
+### 24.2 播放器契约与对照
+### 24.2 Player contract and comparisons
+
+复跑见 [README](../../player/README.md#reproducing-acceptance) 和[运行时矩阵](../../player/test/v2-runtime.mjs)。使用 Node 26.15.0、Playwright Core 1.63.0、Chrome 159.0.8154.110 及 §20 样本。逐布局设置 `V2_MIXED_ROOT` 和不同的 `V2_MIXED_REPORT`。`all` 不含独立的长时内存及暂停跳转组。
+See the [README](../../player/README.md#reproducing-acceptance) and [runtime matrix](../../player/test/v2-runtime.mjs) for reproduction. Runs used Node 26.15.0, Playwright Core 1.63.0, Chrome 159.0.8154.110 and the §20 sample. Set `V2_MIXED_ROOT` and distinct `V2_MIXED_REPORT` paths per layout. `all` excludes the separate long-session memory and paused seek comparisons.
+
+- B35：采用 §20 中等组 `16 / 24 / 4_000_000 / 30`，宿主可逐项覆盖。`seeks,seeks-legacy` 暂停并跳转 900、60、1500 秒，单文件累计读取从 133,971,066 降至 15,643,360 字节，多文件从 133,969,635 降至 15,641,929 字节，均减少约 88.3%。这是本地播放器默认值，生产调优仍需高码率原片、真机和 CDN 对照。
+- B35: Adopt the moderate §20 settings `16 / 24 / 4_000_000 / 30`, individually overridable. In `seeks,seeks-legacy`, pausing and seeking to 900, 60 and 1500 seconds reduced cumulative reads from 133,971,066 to 15,643,360 bytes for single-file and from 133,969,635 to 15,641,929 for multi-file, about 88.3% in both. These are local player defaults; production tuning still requires native high-bitrate, physical-device and CDN comparisons.
+- B36、B37：`initialVariant` 在 `MANIFEST_PARSED` 同步匹配编码和高度，`manual: true` 锁档，未命中通知 `initial-variant-unavailable`。原有两种布局共八组 Seek 与自然结束通过，指定 720p 不再预取其他档。仅 MMS 名称为模拟；`isSupported()` 只做环境预检，模块 Worker 与编码仍需实际加载。
+- B36, B37: `initialVariant` matches codec and height synchronously at `MANIFEST_PARSED`; `manual: true` locks selection. A miss emits `initial-variant-unavailable`. All eight existing seek and completion scenarios passed across layouts; explicit 720p no longer prefetches other levels. MMS-only naming is simulated. `isSupported()` is a preflight; module Workers and codecs still require actual loading.
+- B41、B42：[恢复状态](../../player/src/media-recovery.js) 限于一次 `load()`，按原生错误对象去重。中止非致命，网络和不支持的资源终止；仅解码错误重置一次，HEVC 持续失败或复发时最多再尝试一次 AVC，移除本会话非 AVC 档位，解除手动锁定。每次播放尝试限 10 秒，暂停期间不计时。`media-recovery` 报告原档位、位置、手动状态和动作；新帧与时间推进后发 `media-recovered`，缺帧回调时退至 `timeupdate`。最终失败只累加一次 `fatalErrors`。换源和销毁取消旧任务。
+- B41, B42: [Recovery state](../../player/src/media-recovery.js) is scoped to one `load()` and deduplicates native error objects. Abort is nonfatal; network and unsupported-source errors terminate. Only decode failure triggers one reset. Persistent or recurrent HEVC failure gets at most one AVC attempt, removing non-AVC levels for this session and releasing manual lock. Each playing attempt has a 10-second deadline suspended while paused. `media-recovery` reports original level, position, manual state and action; `media-recovered` requires a new frame and progress, falling back to `timeupdate` without frame callbacks. Terminal failure increments `fatalErrors` once. Reload and destruction cancel old work.
+- B43、B44：两种布局模拟 500 ms 采样、40% 掉帧、20% 阈值，持续掉帧可连续限档。短时掉帧结束后观察至第 9 秒，再手动试播 HEVC 1080p、恢复自动档，原上限仍有效。尺寸测试按上限、请求和帧分别核对，DPR 1 为 `360→720→1080→360`，DPR 2 为 `360→1080→1080→360`，小窗手动 1080 后回自动 360。两项默认仍关闭；未引入自动解除上限策略。
+- B43, B44: Both layouts simulated 500 ms sampling, 40% drops and a 20% threshold. Sustained drops can trigger successive caps. After transient drops, observation continued to second 9 before a manual HEVC 1080p trial and return to automatic selection; the cap remained effective. Size checks verified ceiling, requests and rendered frames separately: `360→720→1080→360` at DPR 1 and `360→1080→1080→360` at DPR 2, then manual 1080 and automatic 360 in the small window. Both options remain off by default; no automatic cap release was added.
+- B45：自动档测试直接调用 `play()`，不等异步能力查询可能已经删除的目标索引。覆盖正常、缺失、拒绝、延迟、不支持、不流畅及仅能效低。异步不支持允许在途请求，通过实际 AVC 及连续帧判断；同步 MSE 拒绝才要求 HEVC 零请求。
+- B45: Automatic tests call `play()` without waiting for an index asynchronous capability checks may already have removed. Cases cover normal, absent, rejected, delayed, unsupported, non-smooth and low-efficiency-only results. Asynchronous rejection permits in-flight requests and requires actual AVC and advancing frames; only synchronous MSE rejection requires zero HEVC requests.
+- B46（本轮发现并修复）：离线时模块 Worker 脚本下载失败曾被误报为永久不支持，缓存耗尽后停播。构造失败仍报 `PLAYER_RUNTIME_UNSUPPORTED`，异步加载失败归入 `PLAYER_SEGMENT_NETWORK_FAILED`，由 hls.js 有限重试。两种布局断网 12 秒后继续出画，零卡顿。连续两次截断在 Worker 各确认两条记录后触发，验证同一强 ETag、相同结束位置及从分片起点加 131,224、262,408 字节续传。
+- B46 (found and fixed here): Offline module Worker downloads had been misclassified as permanent incompatibility, stopping playback when the buffer ran out. Construction failure still reports `PLAYER_RUNTIME_UNSUPPORTED`; asynchronous loading failure uses `PLAYER_SEGMENT_NETWORK_FAILED` and bounded hls.js retries. Both layouts continued rendering after 12 seconds offline with zero stalls. Two successive truncations after two Worker-confirmed records each verified the same strong ETag, unchanged end and resumption at segment-relative offsets 131,224 and 262,408 bytes.
+
+### 24.3 复验结果与剩余边界
+### 24.3 Results and remaining boundaries
+
+以下按编号汇总当前状态，历史复现和未勾选项保留当时语境。浏览器矩阵单文件 31 项、多文件 30 项通过，另有八项短片自然结束测试。解码故障、掉帧和能力返回值由测试注入，出画和时间推进由 Chrome 实测。
+Current status is grouped by ID below. Historical reproductions and unchecked items retain their original context. The browser matrix passed 31 single-file and 30 multi-file cases plus eight short-clip completion tests. Decode faults, dropped frames and capability results were injected; rendering and time progression were measured in Chrome.
+
+- B1–B9：本地通过。覆盖两种布局、区间识别、init 回调、路径与编码、序号、续传、64 位偏移、浏览器端到端和排他终点；B7 的生产部署仍待验。
+- B1–B9: Passed locally for both layouts, range detection, init callbacks, paths and codecs, sequences, resumption, 64-bit offsets, browser playback and exclusive ends. Production deployment under B7 remains open.
+- B10–B18：本地边界通过。覆盖余量、跨 Loader 版本与物理对象标识、直接暂存、流式服务、公开配置、生成器、原子发布及 §5 双语签名。B10 仍需原生高码率片源对照。
+- B10–B18: Local boundaries passed for remainders, cross-loader versions and physical identity, direct staging, streaming delivery, public settings, generation, atomic publication and bilingual signatures in §5. B10 still needs native high-bitrate material.
+- B19–B26：本地通过。覆盖非法序号、源预检、错片、前导头提前结束、响应体取消、强 ETag、独立 init 预算与本地错误分类。
+- B19–B26: Passed locally for invalid sequences, source preflight, wrong slices, early preamble EOF, body cancellation, strong ETags, separate init budget and local error classification.
+- B27–B34：本地通过。覆盖分片与内部单元、并发停读、按请求统计、错误来源、关键帧边界、流式切片和整片预算。[切片复验](../../experiments/hls-ctr-v2-acceptance/verify-slicer.mjs) 还要求拒绝 9 秒超长末片并报告清单和报告写入失败。
+- B27–B34: Passed locally for segments and internal units, concurrent cancellation, per-request accounting, error sources, sync boundaries, streaming slicing and the whole-segment budget. The [slicer check](../../experiments/hls-ctr-v2-acceptance/verify-slicer.mjs) also requires rejection of a nine-second tail and detection of playlist and report write failures.
+- B35、B36：本地通过。两种布局在 12→1.1→12 Mbps 下均观察到 360→1080→360→720，零卡顿。指定 HEVC、AVC 720p 首帧分别为单文件 77.3、84.2 ms，多文件 74.5、90.0 ms。非零起播首帧媒体时间均为 4.2 秒。尺寸切换与弱网组有非致命 `bufferAppendNoProgress`，随后画面继续推进。
+- B35, B36: Passed locally. Both layouts showed 360→1080→360→720 at 12→1.1→12 Mbps without stalls. First frames for explicit HEVC and AVC 720p took 77.3 and 84.2 ms for single-file, 74.5 and 90.0 ms for multi-file. Both nonzero starts rendered at media time 4.2 seconds. Size changes and network shaping produced nonfatal `bufferAppendNoProgress` events followed by advancing frames.
+- B35 长测：固定 AVC 720p，四组各采样 61 次，均自然结束，无卡顿或致命错误。旧配置→中等配置，渲染进程 RSS 采样峰值单文件 876.77→651.52 MiB，多文件 884.48→635.27 MiB；JS 堆峰值分别为 4.86→5.13、4.88→4.89 MiB，销毁并 GC 后为 3.98→3.96、3.89→3.93 MiB。片尾缓冲起点分别从 1194.65 秒变为 1748.08、1752.08 秒。单文件两组各掉一帧，多文件均零掉帧。单轮采样不能证明无泄漏。
+- B35 long runs: Fixed AVC 720p, 61 samples per run, all four ended naturally without stalls or fatal errors. Baseline→moderate sampled renderer RSS peaks were 876.77→651.52 MiB single-file and 884.48→635.27 MiB multi-file. JS heap peaks were 4.86→5.13 and 4.88→4.89 MiB respectively, falling to 3.98→3.96 and 3.89→3.93 MiB after destruction and GC. Final buffered starts moved from 1194.65 seconds to 1748.08 and 1752.08 seconds respectively. Each single-file run dropped one frame; neither multi-file run dropped any. One run cannot rule out leaks.
+- B37–B40：仅 MMS 为模拟，开发 CORS 与隔离存储为实测。B39 保留强 ETag、总长和范围校验。[大偏移用例](../../player/README.md#reproducing-acceptance) 在本地 HTTP 从 4,644,175,982 字节开始，两次续传后验证出画、跳转与自然结束。生产 CDN 回源、切片缓存、对象限制、CORS、版本切换与保留仍待部署验收。
+- B37–B40: MMS-only was simulated; development CORS and isolated storage were measured. B39 retains strong ETag, total length and range checks. The [large-offset case](../../player/README.md#reproducing-acceptance) starts at byte 4,644,175,982 over local HTTP and verifies rendering, seeking and natural completion after two resumptions. Production CDN origin requests, slice caching, object limits, CORS, version switching and retention await deployment tests.
+- B41–B45：故障注入与桌面浏览器验证通过。终止或换源只结算一次进行中的缓冲等待。B37、B41–B45 仍需按 §22.1 抽验 Android 和 iPhone，覆盖真实硬解失败、功耗、掉帧与全屏行为。
+- B41–B45: Fault injection and desktop browser checks passed. Termination or source replacement accounts for active rebuffering once. B37 and B41–B45 still require Android and iPhone sampling per §22.1 for real hardware decode failures, power use, dropped frames and fullscreen behavior.
+
+## 25. 实现审查与修复（2026-12-21）
+## 25. Implementation review and fixes (2026-12-21)
+
+§24 记录首轮验收。独立复核后状态改为“实现审查中，待修复”。本节记录补充的反例与验证范围。
+Section 24 records the first acceptance run. Independent review changed the status to Implementation Review / Fixes Required. This section records additional counterexamples and verification scope.
+
+- B47：多文件明文 init 声明 1000 字节，仅收到 8 字节或中途取消仍曾回调成功。[Loader](../../player/src/v2-fragment-loader.js) 现在检查流是否正常结束、声明长度、16 MiB 上限及完整的 `ftyp`、`moov`；两种布局的媒体片都要求 V2。
+- B47: A clear multi-file init declaring 1,000 bytes could succeed after eight bytes or cancellation. The [loader](../../player/src/v2-fragment-loader.js) now checks clean EOF, declared length, the 16 MiB limit and complete `ftyp` and `moov` boxes. Both layouts require V2 media segments.
+- B48：挂起连接曾无限等待。首个非空数据块解除首字节计时；总加载期限覆盖所有续传。超时、取消、失败与成功只交付一种结果。
+- B48: A stalled connection could wait indefinitely. The first nonempty chunk clears the first-byte timer; the total deadline covers all resumptions. Timeout, cancellation, failure and success are mutually exclusive.
+- B49：已取消请求曾写入旧 ETag。[生命周期测试](../../player/test/v2-loader-lifecycle.mjs) 使用模拟流和时钟，覆盖 B47、B48 以及并发响应顺序互换、取消、强 ETag 与对象长度冲突。
+- B49: A cancelled request could store a stale ETag. [Lifecycle tests](../../player/test/v2-loader-lifecycle.mjs) use simulated streams and timers for B47, B48, reversed concurrent responses, cancellation, strong ETag and object length conflicts.
+- B50：1335 字节 init 暂存只写入 16 字节时曾发布 112 字节区间。[暂存测试](../../experiments/hls-ctr-v2-acceptance/verify-staging.php) 注入短写、回绕、大小检查和发布失败，均要求清理且不发布；正常五档合计 2,259,765,648 字节，合并复制为零。
+- B50: Writing only 16 bytes of a 1,335-byte init previously published a 112-byte range. The [staging test](../../experiments/hls-ctr-v2-acceptance/verify-staging.php) requires cleanup without publication on short write, rewind, size check and publication failures. Five successful renditions totaled 2,259,765,648 bytes with no merge copy.
+- B51：[恢复测试](../../player/test/media-recovery.mjs) 在同一轮解码错误处理中跳至 120 秒并暂停，恢复采用新位置和暂停意图，诊断保留原位置。
+- B51: The [recovery test](../../player/test/media-recovery.mjs) seeks to 120 seconds and pauses in the decode error turn. Recovery honors both changes while diagnostics retain the original position.
+- B52、B53：[互操作测试](../../player/test/v2-loader-interop.mjs) 要求异常媒体 box 返回 `PLAYER_MP4_INVALID`，并对两种布局的 4、8、16 MiB 单元及等长多单元比较默认与 2 MiB 预算。
+- B52, B53: [Interop tests](../../player/test/v2-loader-interop.mjs) require `PLAYER_MP4_INVALID` for malformed media boxes and compare default and 2 MiB budgets for 4, 8 and 16 MiB single units and equal-size multi-unit payloads in both layouts.
+- B54：[浏览器矩阵](../../player/test/v2-runtime.mjs) 模拟持续和短时掉帧，检查自动档是否单调降档、实际请求、活动编码和出画尺寸，并在手动试升及回归自动后检查限档。
+- B54: The [browser matrix](../../player/test/v2-runtime.mjs) simulates sustained and transient drops, checks monotonic automatic downshifts, requests, active codec and rendered dimensions, and checks the cap during a manual probe and after returning to automatic mode.
+- B55：拦住第二个及后续媒体响应，关联首帧媒体时间、尺寸、hls.js 活动档编码、对象路径以及 206 区间或多文件序号。自动起播预期仅适用于该五档夹具及能力配置。
+- B55: Hold back the second and subsequent media responses and correlate first-frame time and dimensions with the active hls.js codec, object path and 206 range or multi-file sequence. The automatic startup expectation applies only to this five-level fixture and capability configuration.
+
+**本轮复验。** 桌面 Chrome 完整矩阵单文件 31/31、多文件 30/30 通过，另有两种布局共 8 个短片场景自然结束且无致命错误。模拟持续掉帧时两组均为 HEVC 1080p → AVC 1080p → HEVC 720p；短时掉帧后手动选择 HEVC 1080p 生效，恢复自动后均回到 HEVC 720p。非零起播首帧媒体时间分别为 4.16 秒、4.20 秒。
+**Regression results.** Desktop Chrome passed 31/31 single-file and 30/30 multi-file cases. Eight additional short-clip cases across both layouts ended naturally without fatal errors. Both layouts switched from HEVC 1080p to AVC 1080p to HEVC 720p under sustained simulated drops. After transient drops, manual HEVC 1080p worked and automatic mode returned to HEVC 720p. First-frame media times for nonzero starts were 4.16 and 4.20 seconds respectively.
+
+本轮通过 [README 中的回归命令](../../player/README.md#reproducing-acceptance) 验证播放器，并通过 PHP 打包单测（10 项、130 个断言）和暂存故障注入。§24 的长时内存与隔离存储结果沿用首轮记录；真机和生产验收边界不变。
+The player passed the [README regression commands](../../player/README.md#reproducing-acceptance) for this round, alongside PHP packaging tests (10 tests, 130 assertions) and staging fault injection. Long-run memory and isolated storage results in §24 are from the first round. Physical-device and production checks remain pending.
+
+## 26. 关闭审查跟进（2026-12-21）
+## 26. Closure review follow-up (2026-12-21)
+
+- B56：[Loader](../../player/src/v2-fragment-loader.js) 在异步边界检查 `signal.aborted`，避免缺少 `throwIfAborted()` 时在请求前误报网络失败。[生命周期测试](../../player/test/v2-loader-lifecycle.mjs) 覆盖正常读取和请求前取消，桌面 Chrome 模拟缺少该方法并验证出画。
+- B56: The [loader](../../player/src/v2-fragment-loader.js) checks `signal.aborted` at asynchronous boundaries to avoid a false network error before fetch when `throwIfAborted()` is unavailable. [Lifecycle tests](../../player/test/v2-loader-lifecycle.mjs) cover successful reads and cancellation before fetch. Desktop Chrome rendered frames with the method removed.
+- B57：[播放器](../../player/src/index.js) 在捕获阶段记录解码错误时的播放意图。[恢复逻辑](../../player/src/media-recovery.js) 在原源和错误仍有效时核对暂停状态；暂停时推迟重建以便 hls.js 收到暂停事件，销毁时取消待执行的重建。浏览器在原生错误监听器中直接调用 `video.pause()`，验证暂停保持、显式续播及新帧时间推进。
+- B57: The [player](../../player/src/index.js) captures playback intent during decode error capture. [Recovery](../../player/src/media-recovery.js) rechecks pause state while the source and error are still current, defers paused resets so hls.js can observe the pause, and cancels pending resets on disposal. A browser listener calls `video.pause()` directly on native error and verifies that playback stays paused until explicit resume and new frames advance.
+- B58：超时回调前写入实际触发的期限，`fragLoadTimeOut` [归类](../../player/src/error-classification.js)为 `segment` / `PLAYER_SEGMENT_NETWORK_FAILED`。hls.js 1.7.3 经 init 和媒体 Promise 重复发送的同一非致命超时对象只上报一次。浏览器在总期限 5000 ms 下拦截一次请求，验证 `Timeout after 500ms` 及重试出画；模拟时钟覆盖正文挂起和续传共用总期限。
+- B58: The timeout callback receives the deadline that fired, and `fragLoadTimeOut` [maps](../../player/src/error-classification.js) to `segment` / `PLAYER_SEGMENT_NETWORK_FAILED`. Duplicate nonfatal notifications for the same timeout object from the hls.js 1.7.3 init and media promises are reported once. With a 5,000 ms total budget, the browser holds one request and checks `Timeout after 500ms` and rendering after retry. Mock timers verify the total deadline for stalled bodies and resumptions.
+
+本轮[桌面 Chrome 定向回归](../../player/test/v2-runtime.mjs)单文件 13/13、多文件 12/12。两组均包含 `legacy-signal,native-pause,timeout`、恢复、换源、销毁和连续截断，单文件另测篡改 init。§25 的完整矩阵为前一轮结果。
+This round of [targeted desktop Chrome tests](../../player/test/v2-runtime.mjs) passed 13/13 single-file and 12/12 multi-file cases. Both include `legacy-signal,native-pause,timeout`, recovery, reload, destruction and repeated truncation, with tampered init also tested for single-file. The full matrix in §25 is from the previous round.
