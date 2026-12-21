@@ -1,0 +1,19 @@
+{
+  "chrome": "159.0.8154.110",
+  "clipSha256": "11999fefea85494d27527a8ea0cd8eb0340e15c172a5194644ceaf977386b6d7",
+  "runtime": {
+    "node": "v26.15.0",
+    "hls": "1.7.3",
+    "reports": [
+      {"case":"B55-single","scenarios":31,"cutRanges":["1431-723981","132655-723981","263839-723981"],"sha256":"db83dab2aa54692600f350602f0012e288d1f7081d2d994b60d7fb765e47d2ca"},
+      {"case":"B55-multi","scenarios":30,"cutRanges":[null,"131224-","262408-"],"sha256":"307e274d5823b86c69e6e3ffee9dc68bfe903e1073df32573472fe3b5269e878"},
+      {"case":"large-cut","scenarios":1,"cutRanges":["4644175982-4646090114","4644307206-4646090114","4644438390-4646090114"],"sha256":"b1e48024c8b76af50756f42efd4b80ac2c2c94c08dfc491d8e0f6642cb3467ea"}
+    ]
+  },
+  "memory": [
+    {"layout":"single","policy":"legacy","rendererPeakMiB":876.765625,"samples":61,"ended":true,"sha256":"b05b59cc1813b5082895b039fe6da721135faafa66040c0bc549774917d338a2"},
+    {"layout":"single","policy":"moderate","rendererPeakMiB":651.515625,"samples":61,"ended":true,"sha256":"c665c248f78ba12bbad2ae4e3d46984bc02b47ed083aff5e6a48ac47338b30f2"},
+    {"layout":"multi","policy":"legacy","rendererPeakMiB":884.484375,"samples":61,"ended":true,"sha256":"49a44bd4f054c948a6a6f250ea78ca260c301a99ac307dab80a273f2d55cb67b"},
+    {"layout":"multi","policy":"moderate","rendererPeakMiB":635.265625,"samples":61,"ended":true,"sha256":"183932b3802d54daf3aac09281e1c64ea90cd3cc25dfaec4a5af0839b0f7df75"}
+  ]
+}

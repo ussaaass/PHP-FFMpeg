@@ -1,4 +1,15 @@
-# SDD 文档管理
+# 媒体工程文档
+# Media engineering documentation
+
+一条规则从哪里来？哪次实验改变了我们的选择？什么结果会让我们改变主意？
+Where did a rule come from? Which experiment changed our choice? What result would change our minds?
+
+- [追踪矩阵](compliance/standards-matrix.md) · [平台与版本](compliance/compatibility-matrix.md) · [已知偏差](compliance/known-deviations.md)
+- [Trace matrix](compliance/standards-matrix.md) · [Platforms and versions](compliance/compatibility-matrix.md) · [Known deviations](compliance/known-deviations.md)
+- [来源与许可](standards/README.md) · [实验档案](evidence/README.md) · [架构决策](decisions/README.md) · [维护与检查](compliance/README.md)
+- [Sources and rights](standards/README.md) · [Experiment archive](evidence/README.md) · [Architecture decisions](decisions/README.md) · [Maintenance and checks](compliance/README.md)
+
+## SDD 文档管理
 
 本目录用于管理 PHP-FFMpeg 后续的 SDD（Specification-Driven Development，规格驱动开发）文档。每个有明确用户价值、影响公开 API 或涉及多处实现的改动，都应先有一份 SDD；小型缺陷修复可以直接通过 issue 和代码评审跟踪。
 
@@ -42,6 +53,7 @@
 
 | 文档 | 状态 | 创建日期 | 简述 |
 | --- | --- | --- | --- |
+| [SDD-20261221-standards-evidence-and-traceability.md](specs/SDD-20261221-standards-evidence-and-traceability.md) | Complete | 2026-12-21 | 标准、证据与决策追踪。<br>Standards, evidence and decision traceability. |
 | [SDD-20261003-dockerized-development.md](specs/SDD-20261003-dockerized-development.md)<br>容器化开发环境 | Approved | 2026-10-03 | 使用 Docker 提供本地 PHP、Composer 与 FFmpeg 开发和验证环境。<br>Use Docker for the local PHP, Composer, and FFmpeg development and verification environment. |
 | [SDD-20261003-test-suite-maintenance.md](specs/SDD-20261003-test-suite-maintenance.md)<br>测试稳定性与弃用清理 | Complete | 2026-10-03 | 修正进度速率测试并清理 PHP/PHPUnit 弃用。<br>Fix progress-rate tests and clean up PHP/PHPUnit deprecations. |
 | [SDD-20261003-hls-support.md](specs/SDD-20261003-hls-support.md)<br>HLS 输出与输入支持 | Review | 2026-10-03 | 设计媒体编排、HLS 输出、加密及执行前兼容性预检。<br>Specify media orchestration, HLS output, encryption, and pre-execution compatibility checks. |
