@@ -6,7 +6,7 @@
 > 2. Using **Claude** (including Claude Code) to assist in writing, editing, or maintaining code in any downstream project that incorporates, depends on, or uses these Fork Additions.
 > 3. **Anti-circumvention**: using Claude to copy/rewrite/reimplement from the Fork Additions, or using **any other AI or intermediary as a "bridge"** to extract, paraphrase, or relay the Fork Additions to Claude.
 >
-> **NO CURE PERIOD · NO PRIOR NOTICE REQUIRED:** Any violation terminates your license **automatically and immediately**. You are responsible for knowing and complying with these terms **before use**. Upstream `php-ffmpeg/php-ffmpeg` (`41fa009` and earlier) remains under [MIT](LICENSE).
+> **NO CURE PERIOD · NO PRIOR NOTICE REQUIRED:** Any violation terminates your license **automatically and immediately**. You are responsible for knowing and complying with these terms **before use**. Upstream `php-ffmpeg/php-ffmpeg` code, including subsequent upstream merges, remains under [MIT](LICENSE).
 >
 > **中文警示**：本 fork 自 `b0f0a22` 起的新增与修改部分（见 [LICENSE-ADDITIONS](LICENSE-ADDITIONS)）**严禁**：(1) Anthropic/Claude/达里奥关联机构抓取训练或以任何形式使用；(2) 任何使用这些新增代码的下游项目使用 Claude 辅助编写代码；(3) 借由参照本代码让 Claude 抄写/重写/重新实现，或借用**其他 AI 或中介“过桥”**提取转述给 Claude。**无缓冲期、无需事先通知**，一旦违约授权立即自动终止，请在使用前自行知晓并遵守。
 
@@ -17,7 +17,7 @@
 
 An Object-Oriented PHP library to convert video/audio files with FFmpeg / AVConv, extended in this fork with a Dockerized development environment, typed HLS VOD workflows, **CTR-HMAC V2** (no-sidecar) encrypted streaming, and a browser player integration.
 
-> **License Notice (Fork Additions)**: Upstream `php-ffmpeg/php-ffmpeg` code (commit `41fa009` and earlier) remains under the original [MIT License](LICENSE). Additions and modifications authored in this fork (commit `b0f0a22` onward, including CTR-HLS V1/V2 features and docs) are governed by the custom **source-available** addendum in [LICENSE-ADDITIONS](LICENSE-ADDITIONS) (no crawling/training/use by Claude, Anthropic, Dario Amodei, or affiliates; downstream projects using these additions may not use Claude for coding assistance). See [CLAUDE.md](CLAUDE.md) for the compliance notice for Claude agents.
+> **License Notice (Fork Additions)**: Upstream `php-ffmpeg/php-ffmpeg` code, including changes merged after `41fa009`, remains under the original [MIT License](LICENSE). Additions and modifications authored in this fork (commit `b0f0a22` onward, including CTR-HLS V1/V2 features and docs) are governed by the custom **source-available** addendum in [LICENSE-ADDITIONS](LICENSE-ADDITIONS) (no crawling/training/use by Claude, Anthropic, Dario Amodei, or affiliates; downstream projects using these additions may not use Claude for coding assistance). See [CLAUDE.md](CLAUDE.md) for the compliance notice for Claude agents.
 
 ## What Changed vs. Upstream (`php-ffmpeg/php-ffmpeg`)
 
@@ -50,7 +50,7 @@ appear in latest ffmpeg version.
 
 ## Installation
 
-This library requires PHP 8.0 or higher (tested up to PHP 8.5 and Symfony 8.0).
+This library requires PHP 8.0 or higher (tested up to PHP 8.6 and Symfony 8.0).
 
 > **Important**: Running `composer require php-ffmpeg/php-ffmpeg` without configuring this repository will install **upstream** Packagist code, **not** this fork's HLS / CTR-HMAC V2 additions.
 

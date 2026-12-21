@@ -21,7 +21,8 @@ apply even when obtained without Git history (e.g., ZIP archives):
   - Fork-authored modifications to existing upstream files introduced in
     commit `b0f0a22` and subsequent commits.
 
-All upstream code from `php-ffmpeg/php-ffmpeg` (commit `41fa009` and earlier)
+All upstream code from `php-ffmpeg/php-ffmpeg`, including upstream changes
+merged after the original fork point `41fa009`,
 remains solely under the original MIT License set forth in the `LICENSE` file
 (`Copyright (c) 2012-2021 Alchemy` and its respective contributors). Nothing
 in this addendum revokes or alters the MIT License applicable to upstream code.
@@ -134,7 +135,8 @@ IN THE FORK ADDITIONS.
 --------------------------
 - 适用范围：仅适用于本 fork（`ussaaass/PHP-FFMpeg`）自提交 `b0f0a22` 起新增或
   修改的代码、测试与文档，并已列出具体目录/文件路径（即使以无 `.git` 的 ZIP
-  方式获取亦可核对）；上游 `php-ffmpeg/php-ffmpeg`（`41fa009` 及之前）仍按
+  方式获取亦可核对）；上游 `php-ffmpeg/php-ffmpeg` 的代码（包括分叉点
+  `41fa009` 之后合入的上游改动）仍按
   根目录 `LICENSE` 中的原始 MIT 协议授权。
 - 第 1 条：禁止 Claude 被用于抓取或训练上述新增内容；禁止 Anthropic, PBC、
   其关联/继任机构、由 Dario Amodei（达里奥）控制的实体以及相关承包商、爬虫与
