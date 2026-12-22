@@ -11,7 +11,11 @@ const sources = new Map();
 const records = new Set();
 const matrix = 'compliance/standards-matrix.md';
 const register = 'standards/SOURCES.md';
-const files = ['README.md', '../README.md', 'specs/SDD-20261221-standards-evidence-and-traceability.md'];
+const files = [
+  'README.md', '../README.md', '../CONTRIBUTING.md', '../AGENTS.md',
+  'features.md', 'feature-feasibility.md', 'specs/SDD-20261221-fork-releases.md',
+  'specs/SDD-20261221-standards-evidence-and-traceability.md',
+];
 for (const dir of ['standards', 'decisions', 'evidence', 'compliance']) {
   for (const name of readdirSync(resolve(root, dir))) if (name.endsWith('.md')) files.push(`${dir}/${name}`);
 }
@@ -29,7 +33,7 @@ for (const file of files) {
   let code = false;
   for (const [i, line] of lines.entries()) {
     const where = `${file}:${i + 1}`;
-    if (file === '../README.md' && !line.includes('doc/compliance/')) continue;
+    if (file === '../README.md' && !line.includes('doc/compliance/') && !line.startsWith('**Development:**')) continue;
     if (file === 'README.md' && i >= navigationEnd && !line.includes('SDD-20261221-')) continue;
     if (line.startsWith('```')) code = !code;
     if (code || !line.trim() || line.startsWith('```')) continue;
@@ -64,6 +68,44 @@ for (const file of files) {
       }
       sources.set(key, version);
     }
+  }
+}
+
+// Both tables retain IDs in allocation order, even for rejected proposals.
+function featureRows(file, width) {
+  const rows = new Map();
+  for (const [i, line] of read(file).split('\n').entries()) {
+    if (!line.startsWith('|') || /^\| (ID |---)/.test(line)) continue;
+    const cells = line.slice(1, -1).split('|').map(x => x.trim());
+    const id = cells[0];
+    if (!line.endsWith('|') || cells.length !== width || cells.some(x => !x)
+      || id !== `F${String(rows.size + 1).padStart(2, '0')}` || rows.has(id)) {
+      problems.push(`${file}:${i + 1}: malformed, duplicate or out-of-order feature ${id}`);
+    }
+    rows.set(id, cells);
+  }
+  return rows;
+}
+const candidates = featureRows('feature-feasibility.md', 5);
+const features = featureRows('features.md', 7);
+const specified = new Set(['Approved', 'Implementing', 'Review', 'Merged', 'Released']);
+const states = new Set(['Proposed', 'Research', 'Blocked', 'Deferred', 'Rejected', ...specified]);
+if (features.size < 33 || features.size !== candidates.size) problems.push('Feature registers differ or lost baseline entries');
+for (const [id, [, , state, owner, references = '', , tag]] of features) {
+  if (!candidates.has(id) || !states.has(state)) problems.push(`${id}: unknown feature or state`);
+  const refs = links(references);
+  if (state !== 'Proposed' && (owner === '-' || !refs.length)) problems.push(`${id}: missing owner or reference`);
+  if (specified.has(state) && !refs.some(url => /^specs\/SDD-.*\.md$/.test(url))) problems.push(`${id}: missing local SDD`);
+  if (['Merged', 'Released'].includes(state) && !refs.some(url => /\/commit\/[a-f0-9]{7,40}$/.test(url))) {
+    problems.push(`${id}: missing merge commit link`);
+  }
+  if (state === 'Released' ? !/^v\d+\.\d+\.\d+(?:-rc\.[1-9]\d*)?$/.test(tag) : tag !== '-') {
+    problems.push(`${id}: inconsistent first tag`);
+  }
+}
+for (const file of ['features.md', 'feature-feasibility.md']) {
+  for (const [id] of read(file).matchAll(/\bF\d+\b/g)) {
+    if (!features.has(id)) problems.push(`${file}: unknown feature reference ${id}`);
   }
 }
 
@@ -124,4 +166,4 @@ if (process.argv.includes('--online')) {
 if (problems.length) {
   console.error(problems.join('\n'));
   process.exitCode = 1;
-} else console.log(`Checked ${sources.size} sources, ${records.size} records, hls.js ${hls} and V2 vector.`);
+} else console.log(`Checked ${features.size} features, ${sources.size} sources, ${records.size} records, hls.js ${hls} and V2 vector.`);

@@ -10,6 +10,8 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 - [Sources and rights](standards/README.md) · [Experiment archive](evidence/README.md) · [Architecture decisions](decisions/README.md) · [Maintenance and checks](compliance/README.md)
 - [功能可行性清单](feature-feasibility.md)：逐项查看依赖、风险、最小验证和本机试验。
 - [Feature feasibility register](feature-feasibility.md): dependencies, risks, minimum tests and local trials by feature.
+- [贡献指南](../CONTRIBUTING.md) · [功能台账](features.md) · [代理约定](../AGENTS.md) · [发布与回退](specs/SDD-20261221-fork-releases.md)
+- [Contributing](../CONTRIBUTING.md) · [Feature register](features.md) · [Agent agreement](../AGENTS.md) · [Release and rollback](specs/SDD-20261221-fork-releases.md)
 
 ## SDD 文档管理
 

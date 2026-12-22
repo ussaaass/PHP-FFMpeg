@@ -12,5 +12,8 @@ node doc/check.mjs
 node doc/check.mjs --online
 ```
 
+[功能台账](../features.md)与[可行性清单](../feature-feasibility.md)检查编号连续性、两表一致性、引用和状态所需字段。离线检查不访问提交或标签，不判断审批是否成立。`--online` 只额外检查标准来源与授权外链。
+The [feature register](../features.md) and [feasibility register](../feature-feasibility.md) checks cover sequential IDs, matching sets, references and state-specific fields. Offline validation does not query commits or tags or establish approval. `--online` adds only external standard source and rights checks.
+
 检查范围为本体系的 Markdown、两处导航入口、编号锚点、矩阵引用、双语结构、报告摘要、固定向量和 hls.js 版本。仅支持行内链接及简单英文锚点；不检查历史 SDD 全文。检查不能判定译文等义、条款现行性、原始报告真实性或实验是否通过。更新依赖时保留历史观测，复核 [E001](../evidence/README.md#e001) 后更新来源版本；向量变更须先审查格式。
 Checks cover this collection's Markdown, both navigation entries, ID anchors, matrix references, bilingual structure, report extracts, fixed vector and hls.js version. Use inline links and simple English anchors; historical SDD bodies are outside scope. Checks cannot establish translation equivalence, current legal or technical status, raw report authenticity or experimental success. Preserve historical observations on upgrades and update the source version after reviewing [E001](../evidence/README.md#e001). Review the format before changing vectors.

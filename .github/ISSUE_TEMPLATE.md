@@ -1,25 +1,19 @@
-| Q              | A
-| -------------- | ---
-| Bug?           | no
-| New Feature?   | no
-| Version Used   | Specific tag or commit sha
-| FFmpeg Version | FFmpeg or AVConv and version
-| OS             | Your OS and version
+<!-- 不要公开漏洞细节、凭据、签名 URL、原始日志或私有媒体。 -->
+<!-- Do not post vulnerability details, credentials, signed URLs, raw logs or private media. -->
 
-#### Actual Behavior
+## 类型与范围 / Type and scope
 
-How does PHP-FFMpeg behave at the moment?
+- 缺陷、兼容性、功能提案或研究 / Bug, compatibility, feature proposal or research:
+- 关联功能编号或规格（如有） / Related F ID or specification, if any:
+- 影响对象、现状与预期 / Affected users, current and expected behavior:
 
-#### Expected Behavior
+## 缺陷或兼容性 / Bug or compatibility
 
-What is the behavior you expect?
+- 提交或标签、系统、PHP、FFmpeg、浏览器、设备 / Commit or tag, OS, PHP, FFmpeg, browser and device:
+- 编码、布局、最小合成样本与复现步骤 / Codec, layout, smallest synthetic fixture and reproduction:
+- 实际结果与已知正常版本 / Observed result and last known good version:
 
-#### Steps to Reproduce
+## 提案或研究 / Proposal or research
 
-What are the steps to reproduce this bug? Please add code examples,
-screenshots or links to GitHub repositories that reproduce the problem.
-
-#### Possible Solutions
-
-If you have already ideas how to solve the issue, add them here.
-Otherwise remove this section.
+- 备选方案、依赖与非目标 / Alternatives, dependencies and exclusions:
+- 最小可行实验、对照、验收与停止条件 / Minimal experiment, control, acceptance and stop criteria:

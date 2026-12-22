@@ -21,6 +21,8 @@ An Object-Oriented PHP library to convert video/audio files with FFmpeg / AVConv
 
 ## What Changed vs. Upstream (`php-ffmpeg/php-ffmpeg`)
 
+**Development:** [Contributing](CONTRIBUTING.md) · [Feature register](doc/features.md) · [Research proposals](doc/feature-feasibility.md) · [Release checklist](doc/specs/SDD-20261221-fork-releases.md)
+
 **Engineering record:** [Standards to code](doc/compliance/standards-matrix.md) · [Experiments and counterexamples](doc/evidence/README.md) · [Why these choices?](doc/decisions/README.md) · [Compatibility limits](doc/compliance/compatibility-matrix.md). Third-party references retain their [respective terms](doc/standards/LICENSES.md).
 
 This fork diverges substantially from upstream commit `41fa009` (`php-ffmpeg/php-ffmpeg`). Core upstream APIs (`FFMpeg::create()`, media transcoding, filters, probing) remain available, while the fork adds:
