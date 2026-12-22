@@ -57,6 +57,7 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 
 | 文档 | 状态 | 创建日期 | 简述 |
 | --- | --- | --- | --- |
+| [SDD-20261222-f01-runtime-capabilities.md](specs/SDD-20261222-f01-runtime-capabilities.md) | Review | 2026-12-22 | F01 工具声明与运行时试验。<br>F01 tool inventory and runtime trials. |
 | [SDD-20261221-fork-releases.md](specs/SDD-20261221-fork-releases.md) | Complete | 2026-12-21 | Fork 发布检查与回退。<br>Fork release checks and rollback. |
 | [SDD-20261221-standards-evidence-and-traceability.md](specs/SDD-20261221-standards-evidence-and-traceability.md) | Complete | 2026-12-21 | 标准、证据与决策追踪。<br>Standards, evidence and decision traceability. |
 | [SDD-20261003-dockerized-development.md](specs/SDD-20261003-dockerized-development.md)<br>容器化开发环境 | Approved | 2026-10-03 | 使用 Docker 提供本地 PHP、Composer 与 FFmpeg 开发和验证环境。<br>Use Docker for the local PHP, Composer, and FFmpeg development and verification environment. |

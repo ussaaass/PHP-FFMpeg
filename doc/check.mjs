@@ -15,6 +15,7 @@ const files = [
   'README.md', '../README.md', '../CONTRIBUTING.md', '../AGENTS.md',
   'features.md', 'feature-feasibility.md', 'specs/SDD-20261221-fork-releases.md',
   'specs/SDD-20261221-standards-evidence-and-traceability.md',
+  'specs/SDD-20261222-f01-runtime-capabilities.md',
 ];
 for (const dir of ['standards', 'decisions', 'evidence', 'compliance']) {
   for (const name of readdirSync(resolve(root, dir))) if (name.endsWith('.md')) files.push(`${dir}/${name}`);

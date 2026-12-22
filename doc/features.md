@@ -18,7 +18,7 @@ Track delivery here and investment recommendations and experiments in the [feasi
 
 | ID | 主题 / Topic | 状态 / State | 负责人 / Owner | 依据 / References | 下一步 / Next | 首发 / First tag |
 | --- | --- | --- | --- | --- | --- | --- |
-| F01 | 环境能力<br>Capabilities | Proposed | - | - | 区分声明与试跑<br>Compare listing and execution | - |
+| F01 | 环境能力<br>Capabilities | Research | Codex | [SDD](specs/SDD-20261222-f01-runtime-capabilities.md) | 评审试跑范围与接口<br>Review trial scope and API | - |
 | F02 | 媒体分析<br>Inspector | Proposed | - | - | 定义探测分级<br>Define probe levels | - |
 | F03 | 雪碧图<br>Storyboard | Proposed | - | - | 验证尾页<br>Test partial sheets | - |
 | F04 | 质检<br>QC | Proposed | - | - | 设计误报对照<br>Design negative controls | - |
