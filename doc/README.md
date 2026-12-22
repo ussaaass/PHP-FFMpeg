@@ -8,6 +8,8 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 - [Trace matrix](compliance/standards-matrix.md) · [Platforms and versions](compliance/compatibility-matrix.md) · [Known deviations](compliance/known-deviations.md)
 - [来源与许可](standards/README.md) · [实验档案](evidence/README.md) · [架构决策](decisions/README.md) · [维护与检查](compliance/README.md)
 - [Sources and rights](standards/README.md) · [Experiment archive](evidence/README.md) · [Architecture decisions](decisions/README.md) · [Maintenance and checks](compliance/README.md)
+- [功能可行性清单](feature-feasibility.md)：逐项查看依赖、风险、最小验证和本机试验。
+- [Feature feasibility register](feature-feasibility.md): dependencies, risks, minimum tests and local trials by feature.
 
 ## SDD 文档管理
 
