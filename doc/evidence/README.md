@@ -10,6 +10,12 @@ These records share the [single-file specification](../specs/SDD-20261220-hls-ct
 复跑：按[播放器说明](../../player/README.md#reproducing-acceptance)构建并分别生成两种布局。下文场景名代入 `V2_RUNTIME=场景 V2_MIXED_ROOT="$RELEASE" npm --prefix player run test:v2-mixed`，命令从仓库根执行。变更相关组件、输入或策略后复查对应记录。新记录模板：编号、问题与条款、版本与输入指纹、操作、预期、实际、反例、局限、复验触发条件和后继记录。
 Replay: follow the [player guide](../../player/README.md#reproducing-acceptance) to build both layouts separately. Substitute case names below into `V2_RUNTIME=CASE V2_MIXED_ROOT="$RELEASE" npm --prefix player run test:v2-mixed` from the repository root. Recheck affected entries on component, input or policy changes. New record template: ID, question and clause, version and input digest, steps, expectation, observation, counterexample, limits, rerun trigger and successor.
 
+Q7：[独立评审记录](Q7-independent-review.md)区分本地预审、候选复验与独立签署。
+Q7: the [independent review record](Q7-independent-review.md) separates local pre-review, candidate replay and independent sign-off.
+
+Q6 复验：`node doc/evidence/vod-review.mjs` 按固定顺序运行受控的 PHP、文档、包、向量、Loader、Worker、浏览器和安装检查。它只输出工具版本、输入 SHA-256 和通过/失败记录，不保存媒体、密钥、授权、签名 URL 或原始日志。TypeScript 不在工作区默认位置时设置 `TSC`。
+Q6 replay: `node doc/evidence/vod-review.mjs` runs the bounded PHP, documentation, package, vector, Loader, Worker, browser and installation checks in a fixed order. It prints only tool versions, input SHA-256 values and pass/fail records. It does not store media, keys, grants, signed URLs or raw logs. Set `TSC` when the TypeScript binary is outside the workspace default.
+
 ### E001
 **渐进解复用，历史反例。** [入口注释](../../player/src/index.js)记录 hls.js 1.7.3 对多 moof 明文也曾丢失缓冲区间、缩短 `frag.duration`。原始跟踪未保存。升级时用同一明文片在独立 hls.js 页面切换 `progressive`，对照 EXTINF、追加后的 buffered 区间和片尾帧；两路都应连续。现有自动化没有复现这条负例。
 **Progressive demux, historical counterexample.** The [entry comment](../../player/src/index.js) records lost buffered ranges and reduced `frag.duration` in hls.js 1.7.3 even with clear multi-moof input. No original trace survives here. On upgrade toggle `progressive` in a standalone hls.js page with identical clear segments. Compare EXTINF, buffered intervals after append and final frames; both paths should be continuous. Automation does not reproduce this negative control.

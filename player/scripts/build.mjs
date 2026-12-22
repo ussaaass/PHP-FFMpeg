@@ -6,6 +6,11 @@ await rm(dist, { recursive: true, force: true });
 await mkdir(dist, { recursive: true });
 
 await Promise.all([
+  ...['experimental', 'ump-record-worker'].map(name => build({
+    entryPoints: [new URL(`../src/${name}.js`, import.meta.url).pathname],
+    outfile: new URL(`../dist/${name}.js`, import.meta.url).pathname,
+    bundle: true, format: 'esm', platform: 'browser', target: ['es2022'], legalComments: 'eof',
+  })),
   build({
     entryPoints: [new URL('../src/index.js', import.meta.url).pathname],
     outfile: new URL('../dist/index.js', import.meta.url).pathname,
@@ -38,4 +43,5 @@ await Promise.all([
   }),
 ]);
 await copyFile(new URL('../src/index.d.ts', import.meta.url), new URL('../dist/index.d.ts', import.meta.url));
-console.log(`Built browser package at ${new URL('../dist/', import.meta.url).pathname}`);
+await copyFile(new URL('../src/experimental.d.ts', import.meta.url), new URL('../dist/experimental.d.ts', import.meta.url));
+console.error(`Built browser package at ${new URL('../dist/', import.meta.url).pathname}`);

@@ -1,0 +1,280 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FFMpeg\Format\Hls\Vod;
+
+use FFMpeg\Format\Hls\Encryption\UnifiedMediaProtection\KeyMaterial;
+use Symfony\Component\Process\Process;
+
+/** Trusted local, zero-origin media. The caller still owns publication and storage. */
+final class VodTranscoder
+{
+    private FragmentedMp4Encoder $encoder;
+    private ?array $preview = null;
+
+    public function __construct(private int $stagingBytes = 67108864, private float $timeoutSeconds = 3600,
+        private bool $sharedDecode = true, private int $threads = 2, private int $maxProcesses = 4,
+        private string $ffmpeg = 'ffmpeg', private string $ffprobe = 'ffprobe', private int $maxEncoderThreads = 64,
+        private int $maxOutputPixels = 33554432, private bool $isolateHighest = false, private int $memoryStagingBytes = 0,
+        private bool $autoThreads = false, private int $maxInputPixels = PHP_INT_MAX, private bool $overlapPreflight = false,
+        private string $videoBackend = 'software', private int $maxHardwareEncoders = 64)
+    {
+        if (!in_array($videoBackend, ['software', 'videotoolbox', ...VideoToolbox::DECODE_BACKENDS], true)) throw new \InvalidArgumentException('Unknown video backend.');
+        if ($maxHardwareEncoders < 0 || $maxHardwareEncoders > 64) throw new \InvalidArgumentException('Invalid hardware encoder budget.');
+        if ($threads < 1 || $threads > 64 || $maxProcesses < 1 || $maxProcesses > 64 || $ffprobe === ''
+            || $maxEncoderThreads < 1 || $maxOutputPixels < 1 || $maxInputPixels < 1 || ($isolateHighest && !$sharedDecode)
+            || $memoryStagingBytes < 0 || $memoryStagingBytes > $stagingBytes) {
+            throw new \InvalidArgumentException('Invalid transcoder resources.');
+        }
+        $this->encoder = new FragmentedMp4Encoder($stagingBytes, $timeoutSeconds, $ffmpeg);
+    }
+
+    /** Actual eight-frame smoke tests; no capacity reservation. */
+    public function probeVideoToolbox(): array
+    {
+        $result = [];
+        foreach (['h264', 'hevc'] as $codec) {
+            $trial = new VideoToolbox($codec.'_videotoolbox', 'testsrc2=size=320x180:rate=25', 80, 400000, 1, 8);
+            $result[$codec] = $trial->probe($this->ffmpeg, $this->timeoutSeconds);
+        }
+        return $result;
+    }
+
+    /** Selected container and stream fields only. Stream indices are absolute; optional FFprobe fields may be absent. */
+    public function probe(string $path): array
+    {
+        return $this->inspect($path)[1];
+    }
+
+    private function inspect(string $path): array
+    {
+        $path = realpath($path);
+        if (!$path || !is_file($path) || !is_readable($path)) throw new \InvalidArgumentException('Local input required.');
+        $fields = 'format=format_name,duration,size,bit_rate:stream=index,codec_type,codec_name,codec_tag_string,profile,level,'
+            .'width,height,sample_aspect_ratio,pix_fmt,field_order,color_range,color_space,color_transfer,color_primaries,'
+            .'avg_frame_rate,r_frame_rate,time_base,duration_ts,start_pts,bit_rate,channels,sample_rate,channel_layout,nal_length_size'
+            .':stream_side_data=side_data_type,rotation:stream_disposition=attached_pic,default,forced:stream_tags=language,title';
+        $probe = new Process([$this->ffprobe, '-v', 'error', '-protocol_whitelist', 'file', '-show_entries', $fields, '-of', 'json', $path]);
+        $probe->setTimeout(min(30, $this->timeoutSeconds));
+        if ($probe->run() !== 0 || $probe->getErrorOutput() !== '') throw new \UnexpectedValueException('Cannot probe input.');
+        $info = json_decode($probe->getOutput(), true, 16, JSON_THROW_ON_ERROR);
+        if (empty($info['streams'])) throw new \UnexpectedValueException('No media streams.');
+        return [$path, $info];
+    }
+
+    /** @param array<string,array{codec:string,height:int,bitrate:int|'auto'}> $renditions Ordered video targets keyed by track ID. */
+    public function ladder(string $versionId, string $path, array $renditions, ?int $videoStream = null): TranscodePlan
+    {
+        [$path, $info] = $this->inspect($path);
+        $source = null;
+        foreach ($info['streams'] as $stream) {
+            if (($stream['codec_type'] ?? '') !== 'video' || !empty($stream['disposition']['attached_pic'])) continue;
+            if ($videoStream === null || $stream['index'] === $videoStream) { $source = $stream; break; }
+        }
+        if (($source['height'] ?? 0) < 1 || ($source['width'] ?? 0) < 1 || !TranscodeCompiler::isSdrCandidate($source)) {
+            throw new \UnexpectedValueException('Expected SDR video for automatic renditions.');
+        }
+        $plan = TranscodePlan::create($versionId)->source($path, $source['index']);
+        $seen = [];
+        foreach ($renditions as $id => $target) {
+            if (!is_string($id) || !is_array($target) || count($target) !== 3 || !is_string($target['codec'] ?? null)
+                || !is_int($target['height'] ?? null) || (!is_int($target['bitrate'] ?? null) && ($target['bitrate'] ?? null) !== 'auto')) {
+                throw new \InvalidArgumentException('Expected named codec, height and bitrate targets.');
+            }
+            $height = $target['height'];
+            $codec = $target['codec'];
+            if ($height > $source['height'] || isset($seen[$codec][$height])) continue;
+            $rate = $target['bitrate'] === 'auto' ? $this->estimateRate($source, $codec, $height) : $target['bitrate'];
+            $plan->video($id, $codec, $height, $rate);
+            $seen[$codec][$height] = true;
+        }
+        if (!$seen) throw new \InvalidArgumentException('No eligible video renditions.');
+        return $plan;
+    }
+
+    private function estimateRate(array $source, string $codec, int $height): int
+    {
+        [$num, $den] = array_map('intval', explode('/', $source['avg_frame_rate'] ?? '') + [1 => 0]);
+        if ($num < 1 || $num > 1000000 || $den < 1 || $den > $num || $num > 240 * $den || $height < 16 || $height > 8192) {
+            throw new \InvalidArgumentException('Invalid geometry or source rate for automatic bitrate.');
+        }
+        $width = (new TranscodeCompiler())->width($source, $height);
+        // Initial average bitrate in bits per pixel per frame, capped by a comparable source average.
+        $divisor = 100 * $den;
+        $rate = intdiv($width * $height * $num * ($codec === 'hevc' ? 7 : 10) + $divisor - 1, $divisor);
+        $average = (int) ($source['bit_rate'] ?? 0);
+        if ($average > 0 && $codec === ($source['codec_name'] ?? null)) $rate = min($rate, $average);
+        return max(64000, min(1000000000, $rate));
+    }
+
+    /** @param null|callable(string,int,int):void $progress Accepted track ID, sequence and fragment bytes. */
+    public function run(TranscodePlan $plan, DeliverySink $sink, ?callable $cancelled = null,
+        ?callable $progress = null, ?callable $wait = null, ?RecoveryJournal $journal = null): array
+    {
+        return $this->execute($plan, $sink, null, [], 1, $cancelled, $progress, $wait, $journal);
+    }
+
+    public function runExperimentalProtected(TranscodePlan $plan, DeliverySink $sink, KeyMaterial $key,
+        array $custom = [], int $revision = 1, ?callable $cancelled = null, ?callable $progress = null,
+        ?callable $wait = null, ?RecoveryJournal $journal = null): array
+    {
+        return $this->execute($plan, $sink, $key, $custom, $revision, $cancelled, $progress, $wait, $journal);
+    }
+
+    /**
+     * Probe a snapshot without reserving resources. Nominal fragment sizes exclude container overhead and bitrate variation.
+     * @return array{inputPixels:int,outputPixels:int,encoderThreads:array<string,int>,nominalFragmentBytes:array<string,int>,
+     *     fragmentMicros:int,encoderProcesses:int,isolatedTrack:?string,stagingBytes:int,memoryBytesPerPipe:int,
+     *     hardwareEncoders?:array<string,string>,hardwareDecodeProcesses?:int,copyFallbacks?:array<string,string>}
+     */
+    public function resources(TranscodePlan $plan, bool $reuseForRun = false): array
+    {
+        $this->preview = null;
+        $spec = $plan->definition();
+        $identity = $reuseForRun ? $this->identity($spec['path']) : null;
+        $prepared = $this->prepare($spec, $this->deadline(null));
+        if ($reuseForRun) {
+            if ($identity !== $this->identity($spec['path'])) throw new \RuntimeException('Input changed during preview.');
+            $this->preview = compact('spec', 'identity', 'prepared');
+        }
+        return $prepared['resources'];
+    }
+
+    /** A replacement guard only. Opt-in reuse requires an immutable file supplied by the caller. */
+    private function identity(string $path): array
+    {
+        clearstatcache(true, $path);
+        $resolved = realpath($path);
+        if (!$resolved || !is_file($resolved) || !is_readable($resolved) || !($stat = stat($resolved))) {
+            throw new \InvalidArgumentException('Local input required.');
+        }
+        return [$resolved, $stat['dev'], $stat['ino'], $stat['size'], $stat['mtime'], $stat['ctime']];
+    }
+
+    private function deadline(?callable $cancelled): callable
+    {
+        $started = hrtime(true);
+        return function () use ($started, $cancelled): bool {
+            if ((hrtime(true) - $started) / 1e9 >= $this->timeoutSeconds) throw new \RuntimeException('Transcoding timed out.');
+            return $cancelled && $cancelled();
+        };
+    }
+
+    private function schedule(array $spec): array
+    {
+        $threadCount = 0;
+        $heights = [];
+        foreach ($spec['outputs'] as $id => $output) {
+            if (!is_string($id)) throw new \InvalidArgumentException('Expected a string track ID.');
+            if (!empty($output['copy'])) continue;
+            $threadCount += isset($output['height']) && !$this->autoThreads && $this->videoBackend === 'software' ? $this->threads : 1;
+            if (isset($output['height'])) $heights[$id] = $output['height'];
+        }
+        if ($this->videoBackend !== 'software' && count($heights) > $this->maxHardwareEncoders) {
+            throw new \LengthException('Hardware encoder budget exceeded.');
+        }
+        if ($threadCount > $this->maxEncoderThreads) throw new \LengthException('Encoder thread budget exceeded.');
+        $isolated = $this->isolateHighest && count($heights) > 1 ? array_search(max($heights), $heights, true) : null;
+        $processes = $this->sharedDecode ? 1 + (int) ($isolated !== null) : count($spec['outputs']);
+        if (!$spec['outputs'] || $processes > $this->maxProcesses || PHP_INT_SIZE < 8 || PHP_OS_FAMILY === 'Windows') {
+            throw new \InvalidArgumentException('Expected outputs within the process budget on 64-bit POSIX.');
+        }
+        return [$processes, $isolated];
+    }
+
+    private function prepare(array $spec, callable $check, bool $overlap = false): array
+    {
+        [$processes, $isolated] = $this->schedule($spec);
+        [$path, $info] = $this->inspect($spec['path']);
+        $mp4 = in_array('mp4', explode(',', $info['format']['format_name'] ?? ''), true);
+        $validator = new CopyProbe($this->ffprobe, $this->timeoutSeconds);
+        $fallbacks = [];
+        $gate = null;
+        while (true) {
+            try {
+                $compileArgs = [$spec, $path, $info['streams'], $this->threads, $this->sharedDecode, $this->maxOutputPixels,
+                    $isolated, $this->maxInputPixels, $this->autoThreads ? $this->maxEncoderThreads : null, $this->videoBackend];
+                [$release, $jobs, $prefix, $resources, $copies, $hardware] = (new TranscodeCompiler())->compile(...$compileArgs);
+                $defer = $overlap && $copies && count($copies) < count($jobs);
+                foreach ($copies as $id => $copy) {
+                    if (!$mp4) throw new CopyIncompatible($id, 'Stream copy requires MP4 input.');
+                    $output = $spec['outputs'][$id];
+                    if (!empty($output['preferCopy']) && (int) ($copy['source']['bit_rate'] ?? 0) > $output['bitrate']) {
+                        throw new CopyIncompatible($id, 'Source average exceeds requested copy bandwidth.');
+                    }
+                    if (!empty($output['preferCopy'])) $defer = false;
+                }
+                if ($defer) {
+                    $gate = static fn () => $validator->check($path, $copies, $check);
+                    $padding = [];
+                } else {
+                    $padding = $validator->check($path, $copies, $check);
+                }
+                break;
+            } catch (CopyIncompatible $error) {
+                $id = $error->track;
+                if (empty($spec['outputs'][$id]['preferCopy'])) throw $error;
+                unset($spec['outputs'][$id]['copy'], $spec['outputs'][$id]['preferCopy']);
+                $fallbacks[$id] = $error->getMessage();
+                [$processes, $isolated] = $this->schedule($spec);
+            }
+        }
+        if ($fallbacks) $resources['copyFallbacks'] = $fallbacks;
+        $resources += ['encoderProcesses' => $processes, 'isolatedTrack' => $isolated, 'stagingBytes' => $this->stagingBytes,
+            'memoryBytesPerPipe' => intdiv($this->memoryStagingBytes, count($jobs))];
+        foreach ($hardware as $id => $output) $resources['hardwareEncoders'][$id] = $output->encoder;
+        if ($hardware && in_array($this->videoBackend, VideoToolbox::DECODE_BACKENDS, true)) {
+            $resources['hardwareDecodeProcesses'] = $this->sharedDecode ? $processes : count($hardware);
+        }
+        return compact('release', 'jobs', 'prefix', 'resources', 'padding', 'gate', 'hardware', 'compileArgs');
+    }
+
+    private function execute(TranscodePlan $plan, DeliverySink $sink, ?KeyMaterial $key, array $custom, int $revision,
+        ?callable $cancelled, ?callable $progress, ?callable $wait, ?RecoveryJournal $journal): array
+    {
+        $spec = $plan->definition();
+        $preview = $this->preview;
+        $this->preview = null;
+        $check = $this->deadline($cancelled);
+        if ($check()) throw new \RuntimeException('Transcoding cancelled.');
+        if ($preview && $preview['spec'] === $spec) {
+            if ($preview['identity'] !== $this->identity($spec['path'])) throw new \RuntimeException('Input changed since preview.');
+            $prepared = $preview['prepared'];
+        } else {
+            $prepared = $this->prepare($spec, $check, $this->overlapPreflight);
+        }
+        ['release' => $release, 'jobs' => $jobs, 'prefix' => $prefix, 'resources' => $resources, 'padding' => $padding] = $prepared;
+        if ($journal) $journal->verifySource($spec['path'], $check);
+        $pipeline = isset($resources['hardwareDecodeProcesses']);
+        $groups = [];
+        foreach ($prepared['hardware'] as $id => $output) {
+            // An empty key groups outputs sharing the compiled input and filter graph.
+            $shared = $pipeline && $prefix !== null && $id !== $resources['isolatedTrack'];
+            $groups[$shared ? '' : $id][$id] = $jobs[$id];
+        }
+        foreach ($groups as $keyId => $group) {
+            if ($check()) throw new \RuntimeException('Transcoding cancelled.');
+            $output = $prepared['hardware'][array_key_first($group)];
+            $passed = $pipeline ? $output->probePipeline($this->ffmpeg, $this->timeoutSeconds, $keyId === '' ? $prefix : [], $group)
+                : $output->probe($this->ffmpeg, $this->timeoutSeconds);
+            if (!$passed) throw new \RuntimeException('VideoToolbox trial failed for '.implode(', ', array_keys($group)).'.');
+        }
+        $resume = $journal?->resumeEncoding();
+        $session = new PackagingSession($release, $sink, new FragmentProbe($this->ffprobe), $key, $custom, $revision, true, true,
+            $prepared['hardware'], $journal, [$spec, $prefix, $jobs, $this->ffmpeg], $check);
+        $isolated = $resources['isolatedTrack'];
+        if ($resume) {
+            [, $jobs, $prefix, $restartInfo] = (new TranscodeCompiler())->compile(...array_merge($prepared['compileArgs'], [$session, $journal->seekVideo()]));
+            if ($journal->seekVideo()) $resources['videoSeekSeconds'] = $restartInfo['videoSeekSeconds'];
+            if ($isolated !== null && !isset($jobs[$isolated])) $isolated = null;
+            if ($isolated !== null && count($jobs) === 1) $prefix = null;
+            $resources['encoderProcesses'] = !$jobs ? 0 : ($prefix === null ? count($jobs) : 1 + (int) ($isolated !== null));
+            if ($check()) throw new \RuntimeException('Transcoding cancelled.');
+        }
+        $peak = !$jobs ? 0 : $this->encoder->runPipes($session, $jobs, $prefix, $check, $wait, $progress, $isolated,
+            $this->memoryStagingBytes, $padding, $prepared['gate']);
+        return $session->finish(0, true) + ['peakStagingBytes' => $peak, 'encoderProcesses' => $resources['encoderProcesses']]
+            + array_intersect_key($resources, ['copyFallbacks' => true, 'videoSeekSeconds' => true]);
+    }
+}

@@ -1,3 +1,22 @@
+export interface VodAacTiming {
+  sampleRate: number;
+  primingSamples: number;
+  validSamples: number;
+  paddingSamples: number;
+  lastSequence: number;
+}
+
+export function vodAacConfig(Hls: typeof import('hls.js').default, selection: {
+  tracks: readonly VodAacTiming[];
+  audioOnly?: boolean;
+}, config?: Partial<import('hls.js').HlsConfig>): Partial<import('hls.js').HlsConfig>;
+
+export function clearVodAacConfig(Hls: typeof import('hls.js').default, timing: {
+  sampleRate: number;
+  primingSamples: number;
+  validSamples: number;
+}, config?: Partial<import('hls.js').HlsConfig>): Partial<import('hls.js').HlsConfig>;
+
 export const PlaybackProfile: Readonly<{
   CTR_HMAC_V2: 'phpffmpeg-ctr-hmac-v2';
 }>;

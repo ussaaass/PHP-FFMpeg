@@ -74,6 +74,46 @@ This exact constraint opts into the fork's first **release candidate** without l
 
 See the [changelog](CHANGELOG.md), [acceptance boundaries](doc/compliance/compatibility-matrix.md) and [release and rollback checklist](doc/specs/SDD-20261221-fork-releases.md).
 
+## Incremental VOD SDK
+
+**Unreleased, targeting RC.2.**
+
+The installation example above pins RC.1. Use this development checkout with `composer install` to try the new API. See the [RC.2 draft and upgrade notes / RC.2 发行与升级说明草案](doc/releases/v2.0.0-rc.2.md). Existing V2 applications can keep their current packager and player.
+
+This clear VOD example expects a trusted, continuous, zero-based local file of known duration, with video at FFprobe stream 0 and Chinese audio at stream 1. Use 64-bit PHP on POSIX with `proc_open`, FFmpeg (libx264 and AAC) and FFprobe on PATH. Supply a fresh immutable version ID, a `DeliverySink` and a URL resolver. The resolver receives `playlist` plus a track ID or `object` plus an object ID.
+
+```php
+use FFMpeg\Format\Hls\Vod\{DeliverySink, MediaIndex, PlaylistRenderer, TranscodePlan, VodTranscoder};
+
+function packageVod(string $source, string $version, DeliverySink $sink): array
+{
+    $plan = TranscodePlan::create($version)->source($source, 0)
+        ->frameRate(25)->segmentDuration(3.2)
+        ->video('main', 'h264', 360, 800000)
+        ->audio('zh', 1, 'zh', true)
+        ->groupBySegments(10)->joinInit();
+
+    $result = (new VodTranscoder())->run($plan, $sink);
+    return [$result['index']->toJson(), $result['receipts']];
+}
+
+function renderVod(string $trustedJson, string $version, callable $resolve): array
+{
+    $index = MediaIndex::fromJson($trustedJson, $version, 'clear');
+    $tracks = ['main', 'zh'];
+    $renderer = new PlaylistRenderer();
+    return [
+        'master' => $renderer->renderMaster($index, $tracks, $resolve),
+        'video' => $renderer->renderMedia($index, $tracks, 'main', $resolve),
+        'audio' => $renderer->renderMedia($index, $tracks, 'zh', $resolve),
+    ];
+}
+```
+
+Implement [DeliverySink](src/FFMpeg/Format/Hls/Vod/DeliverySink.php) for incremental writes or extend [SealedObjectSink](src/FFMpeg/Format/Hls/Vod/SealedObjectSink.php) to consume each complete object before `submit()` returns. Return its actual `lengthBytes` and `sha256`. Persist the index and receipts in trusted storage before switching the published version. On playback, supply the expected version independently and use the same authorized track selection for master and media requests.
+
+For [experimental UMP](doc/specs/SDD-20261222-ump-security.md), `runExperimentalProtected()` also returns `descriptorRef` and `descriptorRevision`. Keep these alongside the index. Render playlists from `MediaIndex`; deliver the version's encrypted `meta.bin` separately to the [experimental player](player/README.md). UMP requires PHP OpenSSL and remains pending review.
+
 ## Docker development environment
 
 This repository includes a Docker-based development environment with PHP, Composer, FFmpeg, and FFprobe. See the [Docker development guide](doc/DOCKER.md) for image build, dependency installation, and test commands.

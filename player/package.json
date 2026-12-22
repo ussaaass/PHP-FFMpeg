@@ -9,14 +9,49 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    }
+    },
+    "./experimental": {
+      "types": "./dist/experimental.d.ts",
+      "import": "./dist/experimental.js"
+    },
+    "./experimental/worker": "./dist/ump-record-worker.js"
   },
   "files": [
     "dist"
   ],
   "scripts": {
     "build": "node ./scripts/build.mjs",
+    "prepack": "npm run build",
+    "test:ump-package": "node test/ump-package.mjs",
     "check": "node scripts/check.mjs",
+    "test:ump-clear": "node test/ump-clear-browser.mjs",
+    "test:vod-sdk": "node test/vod-sdk.mjs",
+    "test:vod-long": "node test/vod-long.mjs",
+    "test:vod-transcode": "node test/ump-clear-browser.mjs --switching --bframes --devices --mixed-aac --transcode --chrome-only",
+    "test:vod-aac": "node test/vod-aac.mjs",
+    "test:vod-timeline": "node test/vod-sdk.mjs --timeline",
+    "test:ump-protection": "node test/ump-protection.mjs && node test/ump-loaders.mjs && node test/ump-session.mjs",
+    "test:ump-protected": "node test/ump-clear-browser.mjs --protected",
+    "test:ump-switching": "node test/ump-clear-browser.mjs --switching",
+    "test:ump-bframes": "node test/ump-clear-browser.mjs --switching --bframes",
+    "test:vod-browsers": "node test/ump-clear-browser.mjs --switching --bframes --devices",
+    "test:vod-mixed-aac": "node test/ump-clear-browser.mjs --switching --bframes --devices --mixed-aac",
+    "test:ump-recovery": "node test/ump-clear-browser.mjs --switching --recovery",
+    "test:ump-ewma": "node test/ump-clear-browser.mjs --switching --default-ewma",
+    "test:ump-endurance": "node test/ump-clear-browser.mjs --endurance",
+    "test:ump-grants": "node test/ump-clear-browser.mjs --grants",
+    "test:ump-cdn": "node test/ump-clear-browser.mjs --grants --cdn",
+    "test:ump-cdn-lifecycle": "node test/ump-clear-browser.mjs --grants --cdn --lifecycle",
+    "test:ump-network": "node test/ump-clear-browser.mjs --network",
+    "test:ump-rustfs": "node test/ump-rustfs.mjs",
+    "test:ump-meta": "node test/ump-meta-benchmark.mjs",
+    "test:ump-contract": "node test/ump-meta-contract.mjs",
+    "test:ump-startup": "node test/ump-clear-browser.mjs --startup",
+    "test:ump-binding": "node test/ump-clear-browser.mjs --binding",
+    "test:ump-parallel": "node test/ump-clear-browser.mjs --parallel",
+    "test:ump-incremental": "node test/ump-incremental.mjs",
+    "test:ump-sync": "node test/ump-clear-browser.mjs --sync",
+    "test:ump-playback": "node test/ump-clear-browser.mjs --sync --playback",
     "test:playback-session": "node test/playback-session.mjs",
     "test:v2-loader": "node test/v2-loader-interop.mjs && node --test test/v2-loader-lifecycle.mjs",
     "test:v2-mixed": "node test/v2-mixed-master-browser.mjs",

@@ -27,6 +27,15 @@ final class HevcCodecStringResolver
         if ($configuration === false || strlen($configuration) < 13 || ord($configuration[0]) !== 1) {
             throw new \UnexpectedValueException('HEVC initialization segment contains a malformed hvcC record.');
         }
+        return self::fromConfiguration($configuration, $stream['codec_tag_string']);
+    }
+
+    /** @internal Binary hvcC payload from the video sample entry. */
+    public static function fromConfiguration(string $configuration, string $codec): string
+    {
+        if (strlen($configuration) < 13 || ord($configuration[0]) !== 1) {
+            throw new \UnexpectedValueException('Malformed hvcC record.');
+        }
         $packedProfile = ord($configuration[1]);
         $profileSpace = ($packedProfile >> 6) & 0x03;
         $tier = ($packedProfile >> 5) & 0x01;
@@ -39,7 +48,6 @@ final class HevcCodecStringResolver
         $constraint = strtoupper(bin2hex(rtrim(substr($configuration, 6, 6), "\0")));
         $level = ord($configuration[12]);
         $space = ['', 'A', 'B', 'C'][$profileSpace];
-        $codec = $stream['codec_tag_string'];
         if (!in_array($codec, ['hev1', 'hvc1'], true) || $profileIdc < 1 || $level < 1) {
             throw new \UnexpectedValueException('HEVC codec tag/profile/level is outside the supported RFC 6381 representation.');
         }

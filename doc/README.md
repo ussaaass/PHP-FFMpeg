@@ -9,6 +9,9 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 - [来源与许可](standards/README.md) · [实验档案](evidence/README.md) · [架构决策](decisions/README.md) · [维护与检查](compliance/README.md)
 - [Sources and rights](standards/README.md) · [Experiment archive](evidence/README.md) · [Architecture decisions](decisions/README.md) · [Maintenance and checks](compliance/README.md)
 
+- [RC.2 发行说明草案：升级、限制与回退](releases/v2.0.0-rc.2.md)
+- [Draft RC.2 release notes: upgrade, limits and rollback](releases/v2.0.0-rc.2.md)
+
 ## SDD 文档管理
 
 本目录用于管理 PHP-FFMpeg 后续的 SDD（Specification-Driven Development，规格驱动开发）文档。每个有明确用户价值、影响公开 API 或涉及多处实现的改动，都应先有一份 SDD；小型缺陷修复可以直接通过 issue 和代码评审跟踪。
@@ -53,6 +56,10 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 
 | 文档 | 状态 | 创建日期 | 简述 |
 | --- | --- | --- | --- |
+| [SDD-20261222-vod-sdk-review.md](specs/SDD-20261222-vod-sdk-review.md) | Implementing | 2026-12-22 | 点播 SDK 分阶段施工。<br>Staged VOD SDK implementation. |
+| [SDD-20261222-unified-media-protection.md](specs/SDD-20261222-unified-media-protection.md) | Review | 2026-12-22 | 统一保护与播放器。<br>Unified protection and playback. |
+| [SDD-20261222-ump-security.md](specs/SDD-20261222-ump-security.md) | Draft | 2026-12-22 | 独立安全评审。<br>Independent security review. |
+| [SDD-20261222-vod-tracks-grouping-incremental.md](specs/SDD-20261222-vod-tracks-grouping-incremental.md) | Draft | 2026-12-22 | 轨道、分组与增量交付。<br>Tracks, grouping and incremental delivery. |
 | [SDD-20261221-fork-releases.md](specs/SDD-20261221-fork-releases.md) | Complete | 2026-12-21 | Fork 发布检查与回退。<br>Fork release checks and rollback. |
 | [SDD-20261221-standards-evidence-and-traceability.md](specs/SDD-20261221-standards-evidence-and-traceability.md) | Complete | 2026-12-21 | 标准、证据与决策追踪。<br>Standards, evidence and decision traceability. |
 | [SDD-20261003-dockerized-development.md](specs/SDD-20261003-dockerized-development.md)<br>容器化开发环境 | Approved | 2026-10-03 | 使用 Docker 提供本地 PHP、Composer 与 FFmpeg 开发和验证环境。<br>Use Docker for the local PHP, Composer, and FFmpeg development and verification environment. |

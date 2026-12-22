@@ -12,6 +12,135 @@ docker run --rm -v "$PWD/player:/app" -w /app node:24-bookworm-slim sh -lc 'npm 
 
 Serve `dist/index.js` and `dist/v2-record-worker.js` together as JavaScript from the application's HTTPS origin, for example under `/player/`. Allow the module Worker in your Content Security Policy. The npm package is private; the example imports the built module directly. For a local package installation, import from `@php-ffmpeg/hls-ctr-player` and ensure your bundler also publishes the Worker.
 
+## Experimental VOD playback
+
+Run `npm pack` in `player/` after `npm ci`. Install the resulting local archive in the consumer with `npm install ./php-ffmpeg-hls-ctr-player-0.1.0.tgz hls.js@1.7.3`. The private package keeps V2 at the root. The experimental profile awaits independent review and has no production compatibility guarantee.
+
+```js
+import Hls from 'hls.js';
+import { createUmpPlayback } from '@php-ffmpeg/hls-ctr-player/experimental';
+
+const player = createUmpPlayback(Hls, video, {
+  allowedOrigins: [location.origin],
+  authorize: ({ releaseId, renewal, signal }) => fetchTrustedGrant(releaseId, renewal, signal),
+  onError: handlePlaybackError,
+});
+await player.replace(releaseId);
+await video.play();
+```
+
+Supply a fresh authenticated `UmpGrant` (see `dist/experimental.d.ts`) for each request. Include every trusted media, key, descriptor and playlist origin. `replace()` attaches a source; wait for playback before selecting from `player.selection`. Use `selectAudio(index)` and `selectLevel(index)` with zero-based indices, or `selectLevel(-1)` for ABR. `await player.renew()` rebuilds playback with the same selection, position and play intent; expect a possible pause. `replace()` resets preferences. Call `revoke()` to stop and `dispose()` on teardown to release the element.
+
+Serve `experimental.js` and `ump-record-worker.js` together as HTTPS JavaScript on the page origin with CSP permitting module Workers. `umpWorkerUrl()` resolves relative to the module. When bundling, emit the `@php-ffmpeg/hls-ctr-player/experimental/worker` asset separately and pass its trusted URL as `workerUrl` if relocated. The lower-level `createUmpPlugin` takes `workerUrl` in its grant and leaves hls.js teardown to the caller. Run `npm run test:ump-package` with local PHP, FFmpeg and Chrome to exercise the installed archive offline.
+
+After `npm run build`, run `tsc -p test/tsconfig.ump.json` from `player/` with TypeScript 5.9.3 to check both public entry points. The compiler is an optional development tool. `npm run test:ump-protection` covers the PHP/JS vectors, Loader budgets and session cleanup. The experimental Loader rejects declared init ranges above 1 MiB and media ranges above 64 MiB before loading. These limits do not bound total browser memory.
+
+Keep keys, grants and signed URLs out of diagnostics. Key response chunks are cleared after copying; the 32-byte buffer transfers to the Worker or is cleared on failure. Dispose the player when finished. Worker termination cannot guarantee erasure of browser or OS copies.
+
+Installed-package checks from `player/` (run sequentially because `prepack` rebuilds `dist/`):
+
+```sh
+npm run test:ump-package -- --cycles
+npm run test:ump-package -- --cycles --full
+npm run test:ump-package -- --network
+npm run test:ump-package -- --stress
+npm run test:ump-package -- --jitter
+npm run test:ump-package -- --endurance
+npm run test:ump-package -- --endurance --full
+```
+
+These cover two simultaneous controllers across 50 or 630 generations, 14 loopback HTTP failures, expiry during initialization, offline seeking, renewal cancellation, jitter during ABR and 26.36 or 7202.36 seconds of normal-speed playback through the plugin. Heap samples cover the page only. Device timestamps cannot establish physical speaker-to-screen synchronization.
+
+Run `node test/vod-benchmark.mjs` for a local 1080p and 2160p FFmpeg comparison on POSIX with `ps`. It compares shared decoding, highest-rendition isolation with file or memory staging, and independent processes. It checks track indexes and receipts, times first delivery per track, samples concurrent child RSS and measures logical sink reads and writes. `memoryEligibleBytes` is calculated from unit lengths, not physical disk counters. See the [SDK settings and measurements](../doc/specs/SDD-20261222-vod-sdk-review.md).
+
+Run `node test/vod-benchmark.mjs --copy` to compare strict stream copy and re-encoding of the same H.264 and mono AAC input at 1080p and 2160p for 60.36 s. Add `--long` for a low-motion 180p input of 7202.36 s instead. `--copy --full` uses that duration at both high resolutions; allow several hours and at least 20 GiB of temporary disk. These modes verify per-track presentation durations and delivery receipts. Encoded bytes can differ.
+
+Run `node test/vod-benchmark.mjs --copy --hd-long` for copy alone at 1080p and 2160p over 7202.36 s. It loops a single 80-frame H.264 GOP with a continuous AAC track. Allow 20 GiB of temporary disk. The `--copy` and `--copy-hevc` browser fixtures use measured master playlist rates and overlap strict packet preflight with protected FFmpeg startup.
+
+Run `npm run test:vod-long` for a 32.36 s smoke test or `npm run test:vod-long -- --full` for 7202.36 s of synthetic input. This accelerated four-track transcode requires PHP with `exec`, FFmpeg with ALAC and libx264, FFprobe, `ps` and local temporary disk space. It checks backpressure, receipts, playlist durations, JS authentication and full FFmpeg decoding. It uses no browser or object store. The installed browser endurance run above is separate.
+
+Add `--recover` to interrupt after 3 and 8 sealed media objects (3 and 4000 with `--full`), reject a wrong key and finish in a new PHP process without overwriting confirmed objects. The [recovery journal](../src/FFMpeg/Format/Hls/Vod/RecoveryJournal.php) requires trusted records and an independently committed count. FFmpeg replays the prefix from the beginning. Run `npm run test:vod-transcode -- --recover` for headless Chrome playback after killing the fixture's FFmpeg child and restarting with a fresh sink. This requires POSIX PHP, `exec`, `ps`, software encoding and HEVC MSE.
+
+Replace `--recover` with `--resume` in either test for `resumeEncoding: true`. This skips most prefix encoding after frame-rate conversion and audio resampling. Source decoding and checkpoint readback still start at the beginning. New bytes can differ after restart. Run `npm run test:ump-rustfs -- --resume` with the optional RustFS test dependencies for a browser-free interruption between upload and journal commit.
+
+`npm run test:vod-long -- --seek` enables both `resumeEncoding` and `seekVideo` for the isolated highest rendition. Add `--full` for the two-hour source and `--compare` to run a control from the same checkpoint without input seeking first. Use only trusted, accurately seekable sources. Shared audio and copy processes still decode or replay from the beginning. On supported Macs run `npm run test:vod-transcode -- --resume --videotoolbox-pipeline` for hardware restart.
+
+RustFS `--resume` also tests [MultipartSink::resume](../examples/vod/MultipartSink.php) with an exclusively reattached upload and identical staged bytes. `npm run test:ump-rustfs -- --hd-resume` adds uploader termination after the first 16 MiB part to `--hd-play`; add `--full` for both two-hour inputs. The coordinator and transcoder stay alive. A fresh encryption run cannot reproduce that upload's ciphertext.
+
+Run `node test/vod-benchmark.mjs --overlap` alone for a 60.36 s mixed job at each HD resolution. It copies H.264 and AAC and encodes 360p. Each input runs serial, overlapped, overlapped, serial with identical track indexes and receipts required across all four runs.
+
+The optional RustFS test modes `--large`, `--hd` and `--faults` run without browsers. Reserve over 5 GiB locally and sufficient Docker disk space for a separate 4 GiB object and multipart staging before using `--large`.
+
+With the [test-only AWS dependencies](../doc/specs/SDD-20261222-vod-sdk-review.md) available via `NODE_PATH`, run `npm run test:ump-rustfs -- --hd` for 32.36 s or add `--full` for 7202.36 s at both resolutions. Allow 20 GiB locally and additional Docker space for a 15.5 GB object and multipart staging. The isolated test uses 16 MiB parts, reads back SHA-256 receipts, then streams both tracks again to authenticate and decrypt every unit. The full run also compares independent HTTP ranges crossing multiples of 4 GiB. Delivery timing excludes source generation and the second pass.
+
+Run `npm run test:ump-rustfs -- --hd-play` with the same dependencies and storage, plus space for a 360p encode. Add `--full` for 7202.36 s sources. Headless Chrome reads signed RustFS ranges directly, seeks to the opening, crossing fragments, six seeded positions and the tail, then plays to the end. The raw plugin pass waits for a buffered fragment after switching. A separate `createUmpPlayback` pass switches and seeks together while paused, then renews at each crossing (once on short sources). Renewal changes the key URL and reuses valid signed media URLs. Both passes sample playback.
+
+`npm run test:ump-package -- --stress` includes ten bursts of ten seeks, changing audio and video selections during each burst. It checks the final rendered height, frame timestamp and selected tracks per burst.
+
+Additional isolated RustFS modes use the same `NODE_PATH` and disk setup. Use one mode per run; add `--hevc` for HEVC instead of H.264. They use synthetic repeated closed GOPs and a continuous mono AAC track.
+
+- `npm run test:ump-rustfs -- --hd-abr` exercises native hls.js adaptation across 360p, 720p, 1080p and 2160p under Chrome network shaping, then locks 1080p and restores automatic selection.
+- `npm run test:ump-rustfs -- --hd-drop` drops from 30 to 1 Mbps, checks emergency cancellation, seeks offline and restores connectivity after a failed media request.
+- `npm run test:ump-rustfs -- --soak` plays 2160p at normal speed for 32.36 s. Add `--full` for 7202.36 s plus generation, upload and verification. Chrome samples page and Worker heaps, backing storage, process RSS and CPU, and buffered spans every five seconds.
+- `npm run test:ump-rustfs -- --safari-hd` checks the four-level ladder on macOS Safari. `--safari-seek` runs the two-resolution seek and renewal checks; add `--full` for large offsets. These modes use `open -g` and require background muted playback to be allowed. They leave the test tabs open.
+
+### Experimental HTTP delivery checklist
+
+Use this checklist for `./experimental` with hls.js 1.7.3. The [V2 delivery options](#http-delivery) belong to the root entry point.
+
+- Publish only after checking all media and descriptor receipts. Keep `MediaIndex`, the descriptor revision and the delivery metadata for the same immutable release together. Issue **each** playlist, key, descriptor and media URL explicitly. Use HTTPS outside loopback and avoid redirects. Bind each playlist's final UTF-8 text to its absolute URL with a base64 SHA-256 digest in the trusted grant. Recompute digests when URLs in the text change.
+- Serve the 32-byte binary key and the encrypted descriptor (42 bytes to 4 MiB) with `200`. Keep keys out of shared caches. The Worker verifies the declared release and revision. Do not substitute a different release on renewal.
+- Preserve ciphertext, offsets, total size and a strong quoted ETag. For offset `s` and length `n`, return `206` with `Content-Range: bytes s-(s+n-1)/total` and exactly `n` bytes. For example, `[4096,5120)` requires `bytes 4096-5119/8192` on an 8192-byte object. Only an unbounded whole-object load mapped to the entire object accepts `200` without `Content-Range`. Disable media transformations; send the correct `Content-Length` when known.
+- Allow GET from the application origin. Handle preflight when needed. Expose `ETag`, `Content-Range`, `Content-Length` and `Content-Encoding` through CORS, including on error responses. Authorize before every cache lookup. Isolate tenants, origins, versions, object selectors and slices. Ignore transient query credentials in cache keys only after validation; the player still matches the full URL.
+- Renew before the earliest grant or URL expiry. Save position outside the controller. After fatal teardown, obtain approval before starting another generation. Keep rollback assets available through the caller's retention window. See the [local tests](#local-cdn-experiment) for reproducible checks and their limits.
+
+### Local CDN experiment
+
+Run `npm run test:ump-cdn` here with Chrome, Docker and local `nginx:stable-alpine` (Slice and auth_request) and `node:22-alpine` images. No pulls or external accounts are needed. Set `UMP_SLICE_BYTES` to `16384`, `65536` (default) or `262144`. The [fixture](test/ump-cdn.mjs) starts a disposable proxy and origin, checks signed URLs before serving cached ciphertext, then exercises renewal, replacement and rollback through the public playback controller. Key, descriptor and playlist requests stay on the application origin.
+
+`Startup and tail` counts media payload bytes for six fixed ranges and excludes authorization traffic. The second pass rotates signatures and requires zero additional media reads. The fixture uses object-scoped test signatures and one private cache namespace. Production tenants, signing services and cache policies require separate validation.
+
+`npm run test:ump-cdn-lifecycle` adds media URL expiry during playback, temporary origin failure, cache expiry and retirement of a retained version. Use `renew()` while the controller is active. After fatal teardown the caller needs a fresh grant and `replace(releaseId, savedPosition)`. Keep a position checkpoint outside the player. The application owns URL issuance, version retention, cache policy and storage cleanup. The test retires an in-memory origin mapping inside the disposable fixture.
+
+With the optional RustFS dependencies above, run `npm run test:ump-rustfs -- --hd-play --cdn` for 1080p and 2160p. Add `--full` for sampled seeks across 4 GiB boundaries on two-hour inputs. Use `npm run test:ump-rustfs -- --hd-abr --cdn` for a 218.36 s four-rendition Chrome run. Both modes accept `--hevc`. Reserve an additional 2 GiB of Docker cache space plus temporary files. These commands use headless Chrome only.
+
+The [RustFS experiment](test/ump-store-cdn.mjs) runs Chrome at 1 MiB, then replays authorized ranges serially with fresh cache namespaces at 1 MiB, 256 KiB and 4 MiB. `client` counts full requested bytes including repeated or subsequently cancelled requests; `unique` counts distinct indexed units. `origin` counts successful RustFS payload bytes. `warm` must be zero on a second signed pass. Compare `origin` to `unique` for slice overhead. This measures transfer costs for a fixed trace; it does not predict ABR choices at other slice sizes.
+
+## Separate AAC-LC for fMP4 VOD
+
+Run `npm run test:vod-transcode -- --copy` for headless Chrome playback of copied H.264 and re-encoded HEVC with two copied AAC tracks, clear and protected. Use `--copy-hevc` in place of `--copy` for copied HEVC and re-encoded H.264; this requires HEVC MSE. The final AAC fragment may use a default packet size in `tfhd` or individual sizes in `trun`. The loader checks payload length before trimming the playback copy. See [probe, ladder and stream-copy requirements](../doc/specs/SDD-20261222-vod-sdk-review.md#k1k3-probing-rendition-selection-and-stream-copy).
+
+On macOS with FFmpeg VideoToolbox and Chrome HEVC MSE, `npm run test:vod-transcode -- --videotoolbox` exercises hardware H.264 and HEVC. Add `--copy-hevc` to copy HEVC and AAC while encoding H.264. `node test/vod-benchmark.mjs --videotoolbox` compares software and hardware H.264 at 1080p and 2160p; add `--hevc` for HEVC. Each run verifies its own objects and compares timelines because hardware output sizes can vary.
+
+Use `npm run test:vod-transcode -- --videotoolbox-pipeline` to include VideoToolbox decode and `scale_vt`. The input must be progressive 8-bit SDR H.264 or HEVC. The real-input trial uses FFmpeg's `framecrc` muxer. The optional pipeline significantly reduced 4K-to-720p quality on a synthetic test; evaluate representative content before choosing it. `videoBackend: 'videotoolbox'` retains software scaling.
+
+Use `npm run test:vod-transcode -- --videotoolbox-lanczos` for hardware decode, software Lanczos scaling and hardware encoding. This backend requires the same input and trial support as `videotoolbox-pipeline`, plus NV12 download. Shared video branches download once before splitting. The SDK default remains `software`.
+
+For `node test/vod-benchmark.mjs --videotoolbox`, add `--ladder` to compare the three hardware paths on concurrent 360p/720p/1080p outputs plus 2160p for 4K inputs. Use `--quality` instead for single-output VMAF, luma PSNR and floating-point SSIM across software and all three hardware paths. Add `--scaled` to `--quality` for a 720p output against a Lanczos reference. This reference favors matching filters. Quality runs require FFmpeg with `libvmaf`, include temporary video capture in delivery time and exclude metric computation. Add `--hevc` to change the output codec.
+
+`node test/vod-benchmark.mjs --videotoolbox --ladder --concurrent` runs two separate PHP jobs with `videotoolbox-lanczos` on one 60.36 s looping 4K source. Add `--extended` for 302.36 s or `--hevc` for HEVC output. Each job requests four video encoders and one AAC encoder. The test checks delivery and matching timelines; the per-job cap does not reserve device-wide capacity.
+
+Replace `--concurrent` with `--sweep` to run batches of 1, 2, 3 and 4 jobs on the same source. This requests up to 16 hardware encoders. `throughput` is total source seconds divided by batch wall time. `peakKiB` samples PHP plus direct children together every 100 ms; `childPeakKiB` excludes PHP. Shared pages can be counted repeatedly. `maxStagingBytes` is the largest individual job peak. See [TranscodeBudget](../src/FFMpeg/Format/Hls/Vod/TranscodeBudget.php) and the [scheduler example](../doc/specs/SDD-20261222-vod-sdk-review.md) for caller-managed admission.
+
+Run `php test/vod-scheduler.php` for a two-worker [TranscodeScheduler](../src/FFMpeg/Format/Hls/Vod/TranscodeScheduler.php) exercise with software H.264 and AAC. It checks queued and running cancellation, a worker failure, synthetic overload and recovery, delivery and capacity release. Add `--extended` for 200 successful jobs plus fault cases. The caller owns worker launch, utilization sampling and cross-process cancellation.
+
+`vodAacConfig` is an opt-in hls.js 1.7.3 configuration helper. Supply trusted timing from the exact published `MediaIndex`, in the order of a single stable `EXT-X-MEDIA` audio group. For audio-only playback use `audioOnly: true` and hls.js level order. All renditions must have the same effective duration. The older `clearVodAacConfig` remains available for shared timing without tail rewriting.
+
+```js
+import { vodAacConfig } from '/player/index.js';
+
+// The server sends PlaylistRenderer::aacTiming($index, $selection) for this master.
+const { timing, masterUrl } = authorizedPlayback;
+const config = { startLevel: 0 };
+const hls = new Hls(timing === null ? config : vodAacConfig(Hls, timing, config));
+hls.attachMedia(video);
+hls.loadSource(masterUrl);
+```
+
+Pass any existing `fLoader` inside the third argument. The helper needs a complete clear `ArrayBuffer` on success, after authentication for protected media. Do not override the returned `fLoader`, `bufferController` or `progressive: false`. Padded tails require one `moof` and `mdat`, optionally preceded by `styp` and `sidx`, a single `traf`, `tfhd` flags `0x20038` with 1024 samples, `tfdt` v1 and a size-only `trun` with data offset. Unsupported padded tails fail loading. Only the playback copy changes. This helper does not change the V2 player or its protocol.
+
+When FFmpeg writes a shortened final AAC duration into `trun`, the pipe index reports `paddingSamples: 0`. The helper accepts the non-aligned duration and passes the tail through unchanged. Keep the measured priming value.
+
 ## Browser integration
 
 Use `<video controls playsinline></video>` without a `src`. Run this example in a module after the video element exists. Replace the endpoint paths with your application's authorized URLs. The same code plays either layout from the [PHP example](../README.md#package-encrypted-vod).

@@ -4,6 +4,20 @@ All Notable changes to the library will be documented in this file
 
 ## [Unreleased]
 
+Target: **2.0.0-rc.2** ([draft release notes](doc/releases/v2.0.0-rc.2.md)).
+
+### Added
+
+- `FFMpeg\Format\Hls\Vod`: declarative H.264/HEVC ladders, independent AAC tracks, audio-only VOD, optional stream copy, VideoToolbox backends and resource scheduling.
+- Incremental or sealed-object delivery, bounded grouping by segment count or bytes, delivery receipts and recovery of unpublished releases.
+- Persistable `MediaIndex`, dynamic master and media playlists, measured bandwidth estimates and optional AAC timing helpers.
+- Experimental UMP: equal-length protected fMP4, one encrypted descriptor per release, opt-in compact descriptor revision 2 and separate player and Worker exports.
+
+### Compatibility
+
+- Existing CTR-HMAC V2 media and player entry points remain supported. UMP descriptor revisions are independent of V2. No new Composer or npm runtime dependencies.
+- Experimental callers: explicit PHP nonces require vector mode. Revision 1 now limits custom data to eight container levels, 256 entries and 64 KiB; older experimental inputs outside those limits can fail to load.
+
 ## [2.0.0-rc.1] - 2026-12-21
 
 First fork prerelease, based on upstream [v1.5.0](https://github.com/PHP-FFMpeg/PHP-FFMpeg/releases/tag/v1.5.0) (`e0c4446`). Fork versions are independent of upstream and the record protocol.

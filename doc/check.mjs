@@ -12,7 +12,10 @@ const records = new Set();
 const matrix = 'compliance/standards-matrix.md';
 const register = 'standards/SOURCES.md';
 const files = ['README.md', '../README.md', 'specs/SDD-20261221-standards-evidence-and-traceability.md'];
-for (const dir of ['standards', 'decisions', 'evidence', 'compliance']) {
+for (const name of readdirSync(resolve(root, 'specs'))) {
+  if (/^SDD-20261222-(ump-security|unified-media-protection|vod-sdk-review|vod-tracks-grouping-incremental)\.md$/.test(name)) files.push(`specs/${name}`);
+}
+for (const dir of ['standards', 'decisions', 'evidence', 'compliance', 'releases']) {
   for (const name of readdirSync(resolve(root, dir))) if (name.endsWith('.md')) files.push(`${dir}/${name}`);
 }
 
@@ -30,7 +33,7 @@ for (const file of files) {
   for (const [i, line] of lines.entries()) {
     const where = `${file}:${i + 1}`;
     if (file === '../README.md' && !line.includes('doc/compliance/')) continue;
-    if (file === 'README.md' && i >= navigationEnd && !line.includes('SDD-20261221-')) continue;
+    if (file === 'README.md' && i >= navigationEnd && !/SDD-2026122[12]-/.test(line)) continue;
     if (line.startsWith('```')) code = !code;
     if (code || !line.trim() || line.startsWith('```')) continue;
     if (line.trimEnd() !== line) problems.push(`${where}: trailing whitespace`);
