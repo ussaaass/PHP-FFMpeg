@@ -4,7 +4,9 @@ All Notable changes to the library will be documented in this file
 
 ## [Unreleased]
 
-Target: **2.0.0-rc.2** ([draft release notes](doc/releases/v2.0.0-rc.2.md)).
+## [2.0.0-rc.2] - 2026-12-23
+
+[GitHub prerelease](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0-rc.2) · [Release and upgrade notes](doc/releases/v2.0.0-rc.2.md)
 
 ### Added
 
@@ -12,6 +14,10 @@ Target: **2.0.0-rc.2** ([draft release notes](doc/releases/v2.0.0-rc.2.md)).
 - Incremental or sealed-object delivery, bounded grouping by segment count or bytes, delivery receipts and recovery of unpublished releases.
 - Persistable `MediaIndex`, dynamic master and media playlists, measured bandwidth estimates and optional AAC timing helpers.
 - Experimental UMP: equal-length protected fMP4, one encrypted descriptor per release, opt-in compact descriptor revision 2 and separate player and Worker exports.
+
+### Fixed
+
+- Recover exact AAC pipe durations from fMP4 sample tables when FFprobe 6.1.1 omits the first packet duration and reports a short tail as a full frame.
 
 ### Compatibility
 

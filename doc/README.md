@@ -9,8 +9,8 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 - [来源与许可](standards/README.md) · [实验档案](evidence/README.md) · [架构决策](decisions/README.md) · [维护与检查](compliance/README.md)
 - [Sources and rights](standards/README.md) · [Experiment archive](evidence/README.md) · [Architecture decisions](decisions/README.md) · [Maintenance and checks](compliance/README.md)
 
-- [RC.2 发行说明草案：升级、限制与回退](releases/v2.0.0-rc.2.md)
-- [Draft RC.2 release notes: upgrade, limits and rollback](releases/v2.0.0-rc.2.md)
+- [RC.2 发行说明：升级、限制与回退](releases/v2.0.0-rc.2.md) · [复验与发行记录](evidence/R6-rc2.md)
+- [RC.2 release notes: upgrade, limits and rollback](releases/v2.0.0-rc.2.md) · [Verification and release record](evidence/R6-rc2.md)
 
 ## SDD 文档管理
 
