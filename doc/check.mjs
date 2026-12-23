@@ -21,6 +21,24 @@ for (const dir of ['standards', 'decisions', 'evidence', 'compliance', 'releases
 
 const han = /\p{Script=Han}/u;
 const links = line => Array.from(line.matchAll(/\]\(([^)]+)\)/g), m => m[1]);
+// Older specifications also cite tests, which are omitted from source archives.
+const testSource = 'https://github.com/ussaaass/PHP-FFMpeg/blob/';
+for (const dir of ['specs', 'evidence']) {
+  for (const name of readdirSync(resolve(root, dir))) {
+    if (!name.endsWith('.md')) continue;
+    const file = `${dir}/${name}`;
+    for (const url of links(read(file))) {
+      if (url.startsWith('../../tests/')) problems.push(`${file}: archive excludes ${url}`);
+      if (!url.startsWith(testSource)) continue;
+      const target = url.slice(testSource.length).split('#')[0];
+      if (!/^[a-f0-9]{40}\/.+/.test(target)) problems.push(`${file}: expected a pinned source file: ${url}`);
+      const path = target.slice(41);
+      if (path.startsWith('tests/') && existsSync(resolve(root, '../tests')) && !existsSync(resolve(root, '..', path))) {
+        problems.push(`${file}: missing test source ${path}`);
+      }
+    }
+  }
+}
 const headings = text => text.split('\n').filter(s => /^#+ /.test(s))
   .map(s => s.replace(/^#+ /, '').toLowerCase().replace(/ /g, '-'));
 for (const file of files) {

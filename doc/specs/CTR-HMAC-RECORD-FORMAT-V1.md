@@ -140,8 +140,8 @@ Sidecar record count, ciphertext length, playlist duration, and the number of pa
 V1 固定向量包含 master key、UUID contentId、baseCounter、明文和确切输出记录字节；生产加密器仍必须使用 CSPRNG baseCounter，禁止使用该向量密钥。
 The V1 fixed vector contains the master key, UUID contentId, baseCounter, cleartext, and exact output record bytes; production encryptors must still use a CSPRNG baseCounter, and the vector key must never be used outside tests.
 
-当前基础向量存放于 [`tests/fixtures/ctr-hmac-v1.json`](../../tests/fixtures/ctr-hmac-v1.json)，用于 PHP 断言与浏览器 Worker 互操作测试；其中的密钥只用于公开测试向量，严禁用于真实内容。
-The current base vector is stored in [`tests/fixtures/ctr-hmac-v1.json`](../../tests/fixtures/ctr-hmac-v1.json) for PHP assertions and browser Worker interoperability tests; its key is public test-vector data and must never protect real content.
+当前基础向量存放于 [`tests/fixtures/ctr-hmac-v1.json`](https://github.com/ussaaass/PHP-FFMpeg/blob/81130239caf51e9b862050cadf8dadbf5af78211/tests/fixtures/ctr-hmac-v1.json)，用于 PHP 断言与浏览器 Worker 互操作测试；其中的密钥只用于公开测试向量，严禁用于真实内容。
+The current base vector is stored in [`tests/fixtures/ctr-hmac-v1.json`](https://github.com/ussaaass/PHP-FFMpeg/blob/81130239caf51e9b862050cadf8dadbf5af78211/tests/fixtures/ctr-hmac-v1.json) for PHP assertions and browser Worker interoperability tests; its key is public test-vector data and must never protect real content.
 
 该向量至少覆盖一条短记录、恰好 65,536 字节记录、多记录对象、错误 tag、错误 counter、错序序号和截断尾记录。
 The vector set must cover at least one short record, an exactly 65,536-byte record, a multi-record object, an invalid tag, invalid counter, out-of-order sequence number, and a truncated trailing record.

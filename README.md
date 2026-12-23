@@ -112,7 +112,7 @@ function renderVod(string $trustedJson, string $version, callable $resolve): arr
 
 Implement [DeliverySink](src/FFMpeg/Format/Hls/Vod/DeliverySink.php) for incremental writes or extend [SealedObjectSink](src/FFMpeg/Format/Hls/Vod/SealedObjectSink.php) to consume each complete object before `submit()` returns. Return its actual `lengthBytes` and `sha256`. Persist the index and receipts in trusted storage before switching the published version. On playback, supply the expected version independently and use the same authorized track selection for master and media requests.
 
-For [experimental UMP](doc/specs/SDD-20261222-ump-security.md), `runExperimentalProtected()` also returns `descriptorRef` and `descriptorRevision`. Keep these alongside the index. Render playlists from `MediaIndex`; deliver the version's encrypted `meta.bin` separately to the [experimental player](player/README.md). UMP requires PHP OpenSSL and remains pending review.
+For [experimental UMP](doc/specs/SDD-20261222-ump-security.md), `runExperimentalProtected()` also returns `descriptorRef` and `descriptorRevision`. Keep these alongside the index. Render playlists from `MediaIndex`; deliver the version's encrypted `meta.bin` separately to the [experimental player](player/README.md). UMP requires PHP OpenSSL. [RC.2 approval](doc/evidence/Q7-independent-review.md) covers experimental source distribution only.
 
 ## Docker development environment
 

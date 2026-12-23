@@ -73,6 +73,9 @@ Atomically switch the grant service release pointer only after uploads finish, o
 ## 9. 独立评审与待决问题
 ## 9. Independent review and open decisions
 
+2026-12-23，[R6 确认](../evidence/Q7-independent-review.md)仅允许 RC.2 在 GitHub 源码预发行中包含实验实现。以下正式准入问题仍保留。
+On 2026-12-23 the [R6 decision](../evidence/Q7-independent-review.md) allowed the experimental implementation only in the RC.2 GitHub source prerelease. The production admission questions below remain open.
+
 Q7 预审收紧实验接口：修订 1 的 `custom` 在创建保护会话、封装及读回时检查根映射、最多 8 层容器、累计 256 项和重编码 JSON 65536 字节；播放器递归冻结。旧实验输入可能被拒绝。PHP 的 `protect()` 和 `seal()` 默认生成随机 nonce，仅固定向量构造时使用 `allowExplicitNonce: true`。线上字节布局和冻结 V2 保持不变。
 Q7 pre-review tightens experimental APIs: revision 1 `custom` requires a root map, up to eight container levels, 256 entries total and 65536 re-encoded JSON bytes at protected session creation, sealing and reading. The player freezes recursively. Older experimental inputs may be rejected. PHP `protect()` and `seal()` generate random nonces by default; use `allowExplicitNonce: true` at construction only for fixed vectors. The wire layout and frozen V2 remain unchanged.
 

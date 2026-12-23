@@ -1,22 +1,22 @@
 # Q7 独立评审记录
 # Q7 Independent review record
 
-状态：待独立评审人和项目负责人填写。本文不是安全评审结论，也不授权注册、冻结或发行实验格式。
-Status: awaiting an independent reviewer and project owner. This document is not a security review decision and does not authorize profile registration, freezing or release.
+状态：2026-12-23 负责人确认 A、B，C 仅限 `v2.0.0-rc.2` GitHub 实验性源码预发行。D、E 待验收。未授权注册标识、冻结协议、公开发布 npm 包或生产发行。
+Status: on 2026-12-23 the owner approved A and B and limited C to the `v2.0.0-rc.2` experimental GitHub source prerelease. D and E remain open. Identifier registration, protocol freeze, public npm distribution and production release are outside the approval.
 
 ## 1. 评审绑定
 ## 1. Review binding
 
 | 字段 | 内容 |
 | --- | --- |
-| 候选提交 | 待填写；必须是不可变提交，不使用工作副本标识 |
-| Q6 候选复验 / Candidate replay | 待绑定正式候选及报告 / Pending candidate and report |
+| 候选提交 / Candidate | `a2db01851fa97c78c42b8feccf0e2ca15de59843` |
+| Q6 候选复验 / Candidate replay | [R5](R5-rc2.md) 19/19；SHA-256 `ce98435fbb2478a22628a6418efc63940995aa00017a4e29c0f330bae93c43c9` |
 | V2 兼容基线 | `81130239caf51e9b862050cadf8dadbf5af78211` |
 | 规格 | `SDD-20261222-vod-sdk-review.md`、`SDD-20261222-ump-security.md` |
-| 评审人 | 待填写；须与实现作者保持独立 |
-| 评审日期 | 待填写 |
-| 项目负责人 | 待填写 |
-| 工具和输入变化 | 待填写；变化时重新绑定并复验 |
+| 评审人 / Reviewer | 项目负责人本人 / Project owner |
+| 评审日期 / Review date | 2026-12-23 |
+| 项目负责人 / Owner | 同一人 / Same person |
+| 工具和输入变化 / Tools and inputs | 与修复后预审一致 / Match post-fix pre-review |
 
 作出结论前必须记录候选提交、Q6 输出、基线、评审人、日期、负责人以及任何工具或输入变化。
 The candidate, Q6 output, baseline, reviewer, date, owner and any tool or input change must be recorded before a decision.
@@ -39,8 +39,8 @@ vendor/bin/phpunit --no-progress --fail-on-skipped --fail-on-empty-test-suite --
 vendor/bin/phpunit --no-progress --fail-on-skipped --fail-on-empty-test-suite tests/FFMpeg/Functional/VodRecoveryTest.php
 ```
 
-PHPUnit 10.5.67 在 PHP 8.5.13 上分别通过 25 项、177 个断言和 9 项、83 个断言，均无跳过。前组与 Q6 专项重叠。恢复证据见[功能测试](../../tests/FFMpeg/Functional/VodRecoveryTest.php)，不涵盖整机掉电后未封闭上传的持久化。
-PHPUnit 10.5.67 on PHP 8.5.13 passed 25 tests with 177 assertions and 9 tests with 83 assertions respectively, without skips. The first group overlaps Q6. The [functional tests](../../tests/FFMpeg/Functional/VodRecoveryTest.php) cover recovery but exclude persistence of open uploads across host power loss.
+PHPUnit 10.5.67 在 PHP 8.5.13 上分别通过 25 项、177 个断言和 9 项、83 个断言，均无跳过。前组与 Q6 专项重叠。恢复证据见[功能测试](https://github.com/ussaaass/PHP-FFMpeg/blob/a2db01851fa97c78c42b8feccf0e2ca15de59843/tests/FFMpeg/Functional/VodRecoveryTest.php)，不涵盖整机掉电后未封闭上传的持久化。
+PHPUnit 10.5.67 on PHP 8.5.13 passed 25 tests with 177 assertions and 9 tests with 83 assertions respectively, without skips. The first group overlaps Q6. The [functional tests](https://github.com/ussaaass/PHP-FFMpeg/blob/a2db01851fa97c78c42b8feccf0e2ca15de59843/tests/FFMpeg/Functional/VodRecoveryTest.php) cover recovery but exclude persistence of open uploads across host power loss.
 
 ## 2. 必审范围
 ## 2. Required scope
@@ -107,8 +107,8 @@ Recommendation: retain experimental restrictions. Compatibility decisions for re
 3. **限制：PHP 密钥对象不是内存擦除方案。** [KeyMaterial](../../src/FFMpeg/Format/Hls/Encryption/UnifiedMediaProtection/KeyMaterial.php) 防止调试和序列化泄漏，但 `bytes()` 必须返回字符串给 OpenSSL/HKDF，PHP 字符串副本的生命周期不受对象控制。Q3 的 `SensitiveParameter` 只减少异常参数泄漏。评审结论应明确运行时内存、核心转储、交换区和日志的部署假设。
 3. **Limitation: the PHP key object is not a memory-erasure mechanism.** [KeyMaterial](../../src/FFMpeg/Format/Hls/Encryption/UnifiedMediaProtection/KeyMaterial.php) prevents diagnostic and serialization disclosure, but `bytes()` must return a string to OpenSSL/HKDF and the lifetime of PHP string copies is outside the object's control. Q3's `SensitiveParameter` only reduces exception-argument disclosure. The review must state deployment assumptions for runtime memory, core dumps, swap and logs.
 
-### 负责人技术判断（待签署）
-### Project owner technical decisions (pending signature)
+### 负责人技术判断（仅限 RC.2 实验范围）
+### Project owner technical decisions (RC.2 experimental scope only)
 
 1. nonce 在封装时生成，不按每次播放重新生成。播放器读取已保存的 nonce；同一不可变 release 的每个媒体单元使用保存的 nonce，`meta.bin` 使用自己的 GCM nonce。媒体派生密钥绑定 release、track、object、offset、length 和 kind，因此不同物理单元不会因共同主密钥而共享同一派生密钥。重复 nonce 的风险仍要求生产封装默认随机，固定向量只在测试模式使用。
 1. Nonces are generated during packaging, not regenerated for every playback. The player reads the stored nonce; each media unit in one immutable release has its stored nonce, and `meta.bin` has its own GCM nonce. Media derivation binds release, track, object, offset, length and kind, so different physical units do not share a derived key merely because they share a master key. The repeated-nonce risk still requires random nonces by default in production and test mode for fixed vectors.
@@ -133,26 +133,42 @@ Recommendation: retain experimental restrictions. Compatibility decisions for re
 
 | 项目 | 结论 | 证据或未决事项 |
 | --- | --- | --- |
-| 独立安全评审 | 待填写 | 待填写 |
-| PHP / JS / Worker 互操作 | 待填写 | Q6 证据待评审人核对 |
-| C：保护格式和授权 | 保持未勾选 | 必须有独立书面结论 |
+| 评审方式 | 项目负责人兼任评审人 | 未取得第三方审计意见 |
+| PHP / JS / Worker 互操作 | 接受已测范围 | [R5](R5-rc2.md) |
+| C：保护格式和授权 | 仅批准 RC.2 实验性源码预发行 | 不延伸到正式版 |
 | D：播放器和设备 | 保持未勾选 | 外部音画、移动设备和设备预算仍待验收 |
 | E：真实部署 | 保持未勾选 | 真实存储、CDN、发布切换和清理仍待部署方验收 |
-| 注册实验标识 | 禁止 | 直到 C 通过 |
+| 注册实验标识 | 禁止 | 须另行批准 |
 | 冻结新协议 | 禁止 | 直到独立结论和未决项关闭或获明确豁免 |
 | 生产发行 | 禁止 | 直到 C、D、E 均获授权 |
 
 独立评审人记录结论后，项目负责人必须签署评审范围和适用性。包括 Q6 在内的内部复验不能替代该签署。
 The project owner must sign the scope and applicability after the independent reviewer records a decision. An internal replay, including Q6, cannot replace that signature.
 
-## 5. 签名
-## 5. Sign-off
+### R6 候选评审（限定范围批准）
+### R6 candidate review (limited approval)
 
-评审人：待填写；日期：待填写；结论：待填写；签名或可验证身份：待填写。
-Reviewer: pending; date: pending; decision: pending; signature or verifiable identity: pending.
+依据 [R5 复验](R5-rc2.md)，负责人在下列六项边界内接受 `a2db0185` 的实验实现。归档链接、文档检查和评审记录作为后续提交，须核对运行时代码未变并重新复验。实现或协议变化须复审。
+Based on the [R5 replay](R5-rc2.md), the owner accepts the experimental implementation at `a2db0185` within the following six limits. For the follow-up archive links, documentation checks and review records, verify unchanged runtime code and repeat the replay. Implementation or protocol changes require renewed review.
 
-项目负责人：待填写；日期：待填写；适用范围：待填写；签名或可验证身份：待填写。
-Project owner: pending; date: pending; applicability: pending; signature or verifiable identity: pending.
+1. 威胁模型：沿用负责人对受控封装、HTTPS 和授权服务的假设。终端取得的内容不可撤回，PHP 不保证物理擦除。
+1. Threat model: retain the owner's assumptions about controlled packaging, HTTPS and authorization. Delivered content cannot be recalled and PHP cannot guarantee physical erasure.
+2. 版本隔离：保留每个不可变版本一份完整 `meta.bin`、单独持久化的 `MediaIndex` 和默认随机 nonce。固定向量开关仅供测试。
+2. Release isolation: retain one complete `meta.bin` per immutable release, a separately persisted `MediaIndex` and random nonces by default. Reserve the vector option for tests.
+3. 失败交付：核对 Q6 负例和恢复专项的覆盖范围。现有测试只证明所覆盖的失败场景，未作所有环境的零明文保证。
+3. Failure handling: review Q6 negative cases and recovery coverage. Tests establish behavior in the cases exercised, without a universal zero-plaintext guarantee.
+4. 授权与资源：密钥可由 CDN 签名 URL 交付，须在缓存命中前校验授权。保留完整描述 4 MiB 和全轨 50000 单元双上限。并发和总内存由部署方控制。
+4. Authorization and resources: signed CDN URLs may deliver keys if authorization precedes cache hits. Retain both the 4 MiB descriptor cap and the 50000-unit cap across tracks. Deployment controls concurrency and aggregate memory.
+5. 支持范围：本地证据限 R5 工具及平台；移动设备、外部音画测量及生产部署仍属 D、E 待验收项。
+5. Support scope: local evidence is limited to the R5 tools and platform. Mobile devices, external A/V measurements and production deployment remain pending under D and E.
+6. 发行范围：批准 A、B 接口与交付设计；C 仅限 RC.2 实验性源码预发行。保持 V2 不变。分支与标签 CI、远程安装和 GitHub 归档检查仍须通过。
+6. Release scope: A and B interfaces and delivery design are approved; C is limited to the RC.2 experimental source prerelease. Preserve V2. Branch and tag CI, remote installation and GitHub archive checks must still pass.
+
+## 5. 确认记录
+## 5. Confirmation record
+
+2026-12-23，项目负责人本人兼任评审人，在项目对话中明确确认上述 R6 范围。实现代理仅记录决定。未提供独立第三方审计报告或可验证的数字签名。
+On 2026-12-23 the project owner, also acting as reviewer, explicitly confirmed the R6 scope in the project conversation. The implementing agent recorded the decision. No independent third-party audit report or verifiable digital signature was supplied.
 
 记录不得包含生产密钥、签名 URL、个人数据、大型媒体、原始日志或未授权的标准全文。
 Do not include production keys, signed URLs, personal data, large media, raw logs or unauthorized copies of standards.
