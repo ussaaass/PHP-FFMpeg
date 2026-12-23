@@ -55,7 +55,23 @@ final class FragmentProbe
             throw new \UnexpectedValueException('Missing random access point.');
         }
         if ($propertiesOnly) return 0;
-        foreach ($packets as $packet) {
+        // Older FFprobe can omit the first AAC duration and report a full frame for a short tail.
+        $samples = null;
+        if ($audio && $ticks === null && !isset($packets[0]['duration'])) {
+            $samples = (new Fmp4Timeline($init))->inspect($bytes, $start)['packets'];
+            if (count($samples) !== count($packets)) {
+                throw new \UnexpectedValueException('AAC packet count mismatch.');
+            }
+        }
+        foreach ($packets as $i => $packet) {
+            if ($samples !== null) {
+                $duration = $samples[$i][2];
+                if (($packet['duration'] ?? null) !== $duration && !($i === 0 && !isset($packet['duration']))
+                    && !($i === count($packets) - 1 && $duration < 1024 && ($packet['duration'] ?? null) === 1024)) {
+                    throw new \UnexpectedValueException('AAC packet duration mismatch.');
+                }
+                $packet['duration'] = $duration;
+            }
             if (($packet['pts'] ?? null) !== $cursor || ($packet['dts'] ?? null) !== $cursor
                 || !is_int($packet['duration'] ?? null) || $packet['duration'] < 1
                 || $packet['duration'] > ReleasePlan::MAX_SAFE - $cursor) {

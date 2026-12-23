@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\FFMpeg\Functional;
 
-use FFMpeg\Format\Hls\Vod\{DeliverySink, Fmp4Timeline, FragmentedMp4Encoder, PackagingSession, ReleasePlan, VodPackager};
+use FFMpeg\Format\Hls\Vod\{DeliverySink, Fmp4Timeline, FragmentedMp4Encoder, FragmentProbe, PackagingSession, ReleasePlan, VodPackager};
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Process\Process;
 
@@ -97,6 +97,37 @@ final class FragmentedMp4EncoderTest extends TestCase
                     $session->abort();
                 }
             }
+        }
+    }
+
+    public function testLegacyAacProbeRequiresMatchingContainerPackets(): void
+    {
+        $bytes = $this->pipeFixture(['-f', 'lavfi', '-i', 'sine=sample_rate=48000', '-t', '0.04', '-c:a', 'aac']);
+        $start = strpos($bytes, 'moof') - 4;
+        $track = ['codec' => 'mp4a.40.2', 'timescale' => 48000, 'channels' => 1];
+        $stream = ['codec_tag_string' => 'mp4a', 'time_base' => '1/48000', 'profile' => 'LC', 'sample_rate' => '48000', 'channels' => 1];
+        $packets = [['pts' => 0, 'dts' => 0, 'flags' => 'K__'], ['pts' => 1024, 'dts' => 1024, 'duration' => 1024],
+            ['pts' => 2048, 'dts' => 2048, 'duration' => 1024]];
+        $probe = tempnam(sys_get_temp_dir(), 'vod-aac-');
+        try {
+            chmod($probe, 0700);
+            foreach (['valid', 'discontinuity', 'duration', 'missing'] as $case) {
+                $reported = $packets;
+                if ($case === 'discontinuity') ++$reported[1]['pts'];
+                if ($case === 'duration') --$reported[1]['duration'];
+                if ($case === 'missing') array_pop($reported);
+                $json = json_encode(['streams' => [$stream], 'packets' => $reported], JSON_THROW_ON_ERROR);
+                file_put_contents($probe, "#!/bin/sh\ncat >/dev/null\necho ".escapeshellarg($json)."\n");
+                try {
+                    $ticks = (new FragmentProbe($probe))->check(substr($bytes, $start), $track, 0, null, init: substr($bytes, 0, $start));
+                    self::assertSame('valid', $case);
+                    self::assertSame(2944, $ticks);
+                } catch (\UnexpectedValueException $error) {
+                    self::assertNotSame('valid', $case, $error->getMessage());
+                }
+            }
+        } finally {
+            unlink($probe);
         }
     }
 
