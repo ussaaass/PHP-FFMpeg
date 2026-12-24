@@ -4,7 +4,13 @@ All Notable changes to the library will be documented in this file
 
 ## [Unreleased]
 
-- Documented the proposed [2.0 API scope, upgrade and rollback](doc/releases/v2.0.0.md) and [release readiness](doc/releases/v2.0.0-readiness.md). No runtime changes since RC.5.
+## [2.0.0] - 2026-12-24
+
+[GitHub release](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0) · [Upgrade and rollback](doc/releases/v2.0.0.md) · [Approval and verification](doc/releases/v2.0.0-readiness.md)
+
+- Ships incremental VOD, typed HLS workflows, recovery and both CTR-HMAC V2 layouts. No runtime changes since RC.5.
+- Supports capability inspection, tiered media checks, advisory track planning and optional run reports as 2.x APIs.
+- Includes experimental UMP packaging, player and Worker source. UMP has no cross-version format guarantee. The player package remains private.
 
 ## [2.0.0-rc.5] - 2026-12-24
 

@@ -1,8 +1,8 @@
 # SDD：F23 可复现运行报告
 # SDD: F23 reproducible run reports
 
-> 状态：Review
-> Status: Review
+> 状态：Approved
+> Status: Approved
 > 创建日期：2026-12-24
 > Created: 2026-12-24
 > 负责人及人工评审：项目维护者

@@ -7,6 +7,9 @@ Status: on 2026-12-23 the owner approved A and B and limited C to the `v2.0.0-rc
 2026-12-24 补记：项目负责人已批准 UMP，指定 RustFS 为部署验收环境。[E019](E019-rustfs-deployment-surrogate.md) 记录通过范围。保留下列 RC.2 评审原文。后续[源码发行准备](../releases/v2.0.0-readiness.md)与正式协议准入分别审批，尚无独立审计报告。
 Addendum, 2026-12-24: the owner approved UMP and selected RustFS for deployment acceptance. [E019](E019-rustfs-deployment-surrogate.md) records the verified scope. The original RC.2 review follows. [Source release](../releases/v2.0.0-readiness.md) and production profile approval remain separate. No independent audit report has been received.
 
+2026-12-24 [正式发行审批](../releases/v2.0.0-readiness.md)：项目负责人批准 `v2.0.0` 稳定源码随附 UMP（C1）。UMP 的协议和 API 保持实验状态，未授予生产协议准入或独立审计结论。
+2026-12-24 [release decision](../releases/v2.0.0-readiness.md): the owner approved shipping UMP with the stable `v2.0.0` source (C1). Its protocol and APIs remain experimental. Production profile approval and an independent audit remain outstanding.
+
 ## 1. 评审绑定
 ## 1. Review binding
 

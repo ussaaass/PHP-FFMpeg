@@ -15,8 +15,8 @@ Software versions do not determine the media protocol or private player package 
 ## 源码与协议准入
 ## Source and protocol approval
 
-按[发行准备草案](../releases/v2.0.0-readiness.md)，稳定源码可以包含明确标为实验性的 UMP。独立安全评审、移动真机及物理同步可在源码发行后继续，不作为该范围的前置条件。发行前须披露未验证项并取得负责人单独批准。正式 UMP 协议、播放器及部署的生产支持仍按 [Q7](SDD-20261222-vod-sdk-review.md#q7-独立评审与发行准入) 分项验收。
-Under the [readiness draft](../releases/v2.0.0-readiness.md), stable source may include explicitly experimental UMP. Independent review, mobile hardware and physical sync checks may continue after source publication. Disclose outstanding items and obtain separate owner approval before release. Production support for the UMP profile, player and deployments remains subject to the separate [Q7 checks](SDD-20261222-vod-sdk-review.md#q7-independent-review-and-release-admission).
+按[发行审批记录](../releases/v2.0.0-readiness.md)，稳定源码可以包含明确标为实验性的 UMP。独立安全评审、移动真机及物理同步可在源码发行后继续，不作为该范围的前置条件。发行前须披露未验证项并取得负责人单独批准。正式 UMP 协议、播放器及部署的生产支持仍按 [Q7](SDD-20261222-vod-sdk-review.md#q7-independent-review-and-release-admission) 分项验收。
+Under the [release approval](../releases/v2.0.0-readiness.md), stable source may include explicitly experimental UMP. Independent review, mobile hardware and physical sync checks may continue after source publication. Disclose outstanding items and obtain separate owner approval before release. Production support for the UMP profile, player and deployments remains subject to the separate [Q7 checks](SDD-20261222-vod-sdk-review.md#q7-independent-review-and-release-admission).
 
 ## 发布检查清单
 ## Release checklist

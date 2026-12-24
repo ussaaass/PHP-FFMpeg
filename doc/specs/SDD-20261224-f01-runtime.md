@@ -1,8 +1,8 @@
 # F01：工具与 CPU 能力
 # F01: Tool and CPU capabilities
 
-状态：Review。2026-12-24，维护者评审，基线 RC.3 `907d3186`。从研究提交 `7d2be7cc` 选取清单解析与试跑对照。
-Status: Review. 2026-12-24, maintainer review, baseline RC.3 `907d3186`. Inventory parsing and trial controls derive from research commit `7d2be7cc`.
+状态：Approved。2026-12-24，维护者评审，基线 RC.3 `907d3186`。从研究提交 `7d2be7cc` 选取清单解析与试跑对照。
+Status: Approved. 2026-12-24, maintainer review, baseline RC.3 `907d3186`. Inventory parsing and trial controls derive from research commit `7d2be7cc`.
 
 本地 macOS、FFmpeg 9.1 实测 JPEG 和 VideoToolbox 回读通过，未列出 libwebp；物理核和逻辑核均为 12。模拟进程覆盖同版本设备变化，模拟 Linux 文件覆盖 0.5 和 1.5 核配额。
 Local macOS FFmpeg 9.1 passed JPEG and VideoToolbox readback and did not list libwebp. Both physical and logical counts were 12. A simulated process covers same-version device changes; Linux fixtures cover quotas of 0.5 and 1.5 CPUs.

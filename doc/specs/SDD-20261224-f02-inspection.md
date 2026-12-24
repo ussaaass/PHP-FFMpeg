@@ -1,8 +1,8 @@
 # F02：分级媒体分析
 # F02: Tiered media inspection
 
-状态：Review。2026-12-24，维护者评审，基线 `ffc8963e`。对受信任且不可变的本地输入使用 `FFMpeg\Inspection\MediaInspector::inspect`。保留原 `VodTranscoder::probe` 返回结构。省略新接口即可回滚。
-Status: Review. 2026-12-24, maintainer review, baseline `ffc8963e`. Use `FFMpeg\Inspection\MediaInspector::inspect` on trusted immutable local input. Preserve the original `VodTranscoder::probe` result. Omit the new interface to roll back.
+状态：Approved。2026-12-24，维护者评审，基线 `ffc8963e`。对受信任且不可变的本地输入使用 `FFMpeg\Inspection\MediaInspector::inspect`。保留原 `VodTranscoder::probe` 返回结构。省略新接口即可回滚。
+Status: Approved. 2026-12-24, maintainer review, baseline `ffc8963e`. Use `FFMpeg\Inspection\MediaInspector::inspect` on trusted immutable local input. Preserve the original `VodTranscoder::probe` result. Omit the new interface to roll back.
 
 默认 `QUICK` 仅取元数据；`SAMPLE` 统计开头至多 256 个包；`PACKETS` 流式扫描全部包；`DECODE` 在全包扫描后用 FFmpeg 严格解码全部音视频至空输出。每个进程单独限时。错误、截断诊断或空扫描抛异常；成功不保证源文件未丢失尾部，也不验证字幕解码。
 Default `QUICK` requests metadata only. `SAMPLE` counts up to the first 256 packets. `PACKETS` streams all packets. `DECODE` adds strict FFmpeg decoding of all audio and video into a null sink after packet scanning. Each process has its own timeout. Errors, truncation diagnostics or empty scans throw. Success cannot prove no tail was lost or validate subtitle decoding.

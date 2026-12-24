@@ -1,8 +1,8 @@
 # F05：逐轨转码建议
 # F05: Per-track transcoding advice
 
-状态：Review。2026-12-24，维护者评审，基线 `ffc8963e`。`VodTranscoder::explain` 仅分析不可变本地输入，不修改计划、恢复绑定或已有预览，不运行编码器或交付对象。省略调用即可回滚。
-Status: Review. 2026-12-24, maintainer review, baseline `ffc8963e`. `VodTranscoder::explain` inspects immutable local inputs without changing the plan, recovery binding or existing preview. It runs no encoder and delivers no objects. Omit the call to roll back.
+状态：Approved。2026-12-24，维护者评审，基线 `ffc8963e`。`VodTranscoder::explain` 仅分析不可变本地输入，不修改计划、恢复绑定或已有预览，不运行编码器或交付对象。省略调用即可回滚。
+Status: Approved. 2026-12-24, maintainer review, baseline `ffc8963e`. `VodTranscoder::explain` inspects immutable local inputs without changing the plan, recovery binding or existing preview. It runs no encoder and delivers no objects. Omit the call to roll back.
 
 使用 `ladder` 排除升档。对计划副本优先尝试流复制，沿用现有元数据、预算、完整包时间轴、GOP 和 IDR 预检。严格复制失败仍抛异常。按输出 ID 报告 `copy` 或 `encode`、原因、编码器与线程数。汇总为重新封装、部分转码或完整转码；缺失关键输入参数或不连续数据沿用原有拒绝行为。
 Use `ladder` to exclude upscaling. Try stream copy on a plan snapshot using existing metadata, budgets, full packet timeline, GOP and IDR checks. Strict copy failures still throw. Report `copy` or `encode`, reason, encoder and threads by output ID. Summarize as remux, partial or full transcode. Missing essential inputs or discontinuities retain existing rejection behavior.

@@ -67,20 +67,20 @@ To install **this fork** via Composer, add it as a VCS repository in your projec
         }
     ],
     "require": {
-        "php-ffmpeg/php-ffmpeg": "2.0.0-rc.5"
+        "php-ffmpeg/php-ffmpeg": "2.0.0"
     }
 }
 ```
 
-This exact constraint opts into the fork's [RC.5 prerelease](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0-rc.5) without lowering project-wide stability. Run `composer install` in a new project or `composer update php-ffmpeg/php-ffmpeg --with-dependencies` with an existing lockfile. Verify that `composer show php-ffmpeg/php-ffmpeg` lists `ussaaass/PHP-FFMpeg` as the source and commit the application lockfile. Use `dev-master` only for development, or a local `path` repository for a nearby checkout.
+This pins the fork's [v2.0.0 stable release](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0). Run `composer install` in a new project or `composer update php-ffmpeg/php-ffmpeg --with-dependencies` with an existing lockfile. Verify that `composer show php-ffmpeg/php-ffmpeg` lists `ussaaass/PHP-FFMpeg` as the source and commit the application lockfile. Use `dev-master` only for development, or a local `path` repository for a nearby checkout.
 
 See the [changelog](CHANGELOG.md), [acceptance boundaries](doc/compliance/compatibility-matrix.md) and [release and rollback checklist](doc/specs/SDD-20261221-fork-releases.md).
 
 ## Incremental VOD SDK
 
-The project owner approved UMP and selected [RustFS for deployment acceptance](doc/evidence/E019-rustfs-deployment-surrogate.md). UMP retains its experimental API pending independent security review.
+Version 2.0.0 includes UMP packaging, player and Worker source. UMP is opt-in; its API and format remain experimental. Independent security review is pending. See [RustFS deployment acceptance](doc/evidence/E019-rustfs-deployment-surrogate.md).
 
-The installation example above includes the incremental VOD API. Existing CTR-HMAC V2 applications can keep their current packager, media and player. See the [RC.5 release and upgrade notes / RC.5 发行与升级说明](doc/releases/v2.0.0-rc.5.md).
+The installation example above includes the incremental VOD API. Existing CTR-HMAC V2 applications can keep their current packager, media and player. See the [v2.0.0 release and upgrade notes / v2.0.0 发行与升级说明](doc/releases/v2.0.0.md).
 
 This clear VOD example expects a trusted, continuous, zero-based local file of known duration, with video at FFprobe stream 0 and Chinese audio at stream 1. Use 64-bit PHP on POSIX with `proc_open`, FFmpeg (libx264 and AAC) and FFprobe on PATH. Supply a fresh immutable version ID, a `DeliverySink` and a URL resolver. The resolver receives `playlist` plus a track ID or `object` plus an object ID.
 
@@ -114,7 +114,7 @@ function renderVod(string $trustedJson, string $version, callable $resolve): arr
 
 Implement [DeliverySink](src/FFMpeg/Format/Hls/Vod/DeliverySink.php) for incremental writes or extend [SealedObjectSink](src/FFMpeg/Format/Hls/Vod/SealedObjectSink.php) to consume each complete object before `submit()` returns. Return its actual `lengthBytes` and `sha256`. Persist the index and receipts in trusted storage before switching the published version. On playback, supply the expected version independently and use the same authorized track selection for master and media requests.
 
-For [experimental UMP](doc/specs/SDD-20261222-ump-security.md), `runExperimentalProtected()` also returns `descriptorRef` and `descriptorRevision`. Keep these alongside the index. Render playlists from `MediaIndex`; deliver the version's encrypted `meta.bin` separately to the [experimental player](player/README.md). UMP requires PHP OpenSSL. [RC.2 approval](doc/evidence/Q7-independent-review.md) covers experimental source distribution only.
+For [experimental UMP](doc/specs/SDD-20261222-ump-security.md), `runExperimentalProtected()` also returns `descriptorRef` and `descriptorRevision`. Keep these alongside the index. Render playlists from `MediaIndex`; deliver the version's encrypted `meta.bin` separately to the [experimental player](player/README.md). UMP requires PHP OpenSSL. Keep matching SDK, player and Worker versions together.
 
 ## Docker development environment
 
