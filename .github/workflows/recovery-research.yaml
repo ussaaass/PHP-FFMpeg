@@ -31,12 +31,15 @@ jobs:
             - name: Compare recovery receipts
               run: php tests/diagnostics/recovery.php "$RUNNER_TEMP/recovery" 16 2
             - name: Compare frames, packets and boxes
-              if: ${{ !cancelled() && (success() || failure()) }}
+              if: ${{ !cancelled() }}
               run: node tests/diagnostics/recovery-inspect.mjs "$RUNNER_TEMP/recovery"
             - name: Repeat fixed-input encoding
-              if: ${{ !cancelled() && (success() || failure()) }}
+              if: ${{ !cancelled() }}
               run: node tests/diagnostics/recovery-encoder.mjs "$RUNNER_TEMP/recovery" 8
-            - uses: actions/upload-artifact@v4
+            - name: Stress independent x264 encoders
+              if: ${{ !cancelled() }}
+              run: node tests/diagnostics/recovery-stress.mjs "$RUNNER_TEMP/recovery" 16
+            - uses: actions/upload-artifact@v6
               if: ${{ !cancelled() }}
               with:
                   name: recovery-synthetic

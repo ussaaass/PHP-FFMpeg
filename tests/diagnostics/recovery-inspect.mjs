@@ -92,10 +92,17 @@ for (const track of ['low', 'v']) {
     const baseline = {};
     for (const group of ['A', 'B', 'C', 'D']) {
       const stem = `${mode}-${group}-`;
-      const first = `${stem}0-${track}.mp4`;
+      const samples = files.filter(f => f.startsWith(stem) && f.endsWith(`-${track}.mp4`)).sort((a, b) =>
+        parseInt(a.slice(stem.length)) - parseInt(b.slice(stem.length)));
+      const first = samples.shift();
+      if (!first || (group === 'D' && !baseline.C)) {
+        console.error('Incomplete samples:', stem, track);
+        failed = true;
+        continue;
+      }
       baseline[group] = inspect(first);
       if (group !== 'A') compare(`${mode}/${track} ${group}`, baseline[group === 'D' ? 'C' : 'A'], baseline[group], group === 'C');
-      for (const file of files.filter(f => f !== first && f.startsWith(stem) && f.endsWith(`-${track}.mp4`))) {
+      for (const file of samples) {
         compare(file, baseline[group], inspect(file));
       }
     }

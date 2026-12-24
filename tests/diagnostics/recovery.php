@@ -86,7 +86,10 @@ foreach (['shared' => [true, false], 'independent' => [false, false], 'isolated'
                 $result = $runner->run($plan, $sink, journal: $sink->journal($group));
             } catch (Throwable $e) {
                 file_put_contents("$name-error.json", json_encode(array_map('receipt', $sink->objects), JSON_THROW_ON_ERROR));
-                throw $e;
+                if ($group !== 'B' || $e->getMessage() !== 'Replayed encoder prefix differs from checkpoint.') throw $e;
+                ++$failures;
+                echo "$name: ", $e->getMessage(), "\n";
+                continue;
             }
             if ($group === 'A') $prefix = $sink->prefix();
             if ($group === 'D' && $result['videoSeekSeconds'] !== ['v' => $mode === 'shared' ? 3 : 5, 'low' => 3]) {
@@ -94,20 +97,21 @@ foreach (['shared' => [true, false], 'independent' => [false, false], 'isolated'
             }
             $actual = $result['receipts'];
             if (count($actual) !== 18) throw new LogicException('Missing fragments');
-            if (!$i) {
+            $first = !isset($baseline[$group]);
+            if ($first) {
                 $baseline[$group] = $actual;
                 $sink->save($name);
             }
             $ref = ['A' => 'A', 'B' => 'A', 'C' => 'A', 'D' => 'C'][$group];
             foreach (array_unique([$ref, $group]) as $other) {
-                if (!$i && $other === $group) continue;
+                if ($first && $other === $group) continue;
                 $diff = [];
                 foreach ($actual as $id => $value) {
                     if (($baseline[$other][$id] ?? null) !== $value) $diff[] = $id;
                 }
                 sort($diff);
                 $expected = $group === 'C' && $other === 'A';
-                if (!$i || ($diff && !$expected)) echo "$name vs $other differences=", implode(',', $diff), "\n";
+                if ($first || ($diff && !$expected)) echo "$name vs $other differences=", implode(',', $diff), "\n";
                 if ($diff && !$expected) {
                     $sink->save($name);
                     ++$failures;
