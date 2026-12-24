@@ -4,6 +4,8 @@ All Notable changes to the library will be documented in this file
 
 ## [Unreleased]
 
+- Added opt-in [F04 media quality inspection](doc/specs/SDD-20261224-f04-quality.md) with per-stream intervals, timing checks and separate handling for incomplete scans and corrupt packets.
+
 ## [2.0.0] - 2026-12-24
 
 [GitHub release](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0) · [Upgrade and rollback](doc/releases/v2.0.0.md) · [Approval and verification](doc/releases/v2.0.0-readiness.md)

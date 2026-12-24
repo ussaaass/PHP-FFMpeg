@@ -15,6 +15,8 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 - [v2.0.0 release approval and verification](releases/v2.0.0-readiness.md)
 - [RC.5 发行说明：安全反馈与 RustFS 发布验收](releases/v2.0.0-rc.5.md) · [安全政策](../SECURITY.md)
 - [RC.5 release notes: security reporting and RustFS publication checks](releases/v2.0.0-rc.5.md) · [Security policy](../SECURITY.md)
+- [F04 源片与成品质检](specs/SDD-20261224-f04-quality.md)
+- [F04 source and output quality checks](specs/SDD-20261224-f04-quality.md)
 - [RC.3 后 F01～F33 台账](evidence/features-after-rc3.md) · [F23 运行报告](specs/SDD-20261224-f23-run-reports.md)
 - [F01–F33 after RC.3](evidence/features-after-rc3.md) · [F23 run reports](specs/SDD-20261224-f23-run-reports.md)
 - [RC.3 发行说明：多线程续转、兼容性与回退](releases/v2.0.0-rc.3.md)
@@ -70,6 +72,7 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 
 | 文档 | 状态 | 创建日期 | 简述 |
 | --- | --- | --- | --- |
+| [F04](specs/SDD-20261224-f04-quality.md) | Implementing | 2026-12-24 | 源片与成品质检 / Source and output QC |
 | [SDD-20261224-f05-planning.md](specs/SDD-20261224-f05-planning.md) | Review | 2026-12-24 | 逐轨转码建议。<br>Per-track transcoding advice. |
 | [SDD-20261224-f23-run-reports.md](specs/SDD-20261224-f23-run-reports.md) | Review | 2026-12-24 | F23 可选运行报告与脱敏。<br>Opt-in F23 run reports and redaction. |
 | [SDD-20261222-vod-sdk-review.md](specs/SDD-20261222-vod-sdk-review.md) | Implementing | 2026-12-22 | 点播 SDK 分阶段施工。<br>Staged VOD SDK implementation. |
