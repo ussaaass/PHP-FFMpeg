@@ -13,11 +13,14 @@
 `feat/f04-quality`：[F04 质检](../specs/SDD-20261224-f04-quality.md) 在 `MediaQualityInspectorTest` 通过 7 项、37 个断言。三组正常对照无误阻断，隔行推测仍有误报，生产样本待验证。未发布。
 `feat/f04-quality`: [F04 QC](../specs/SDD-20261224-f04-quality.md) passed seven `MediaQualityInspectorTest` cases with 37 assertions. No false blocks on three controls. Interlace estimates had false positives; production samples remain unverified. Unreleased.
 
-`feat/f06-covers`：[F06 智能封面](../specs/SDD-20261224-f06-covers.md) 基于本地 F03/F04 集成提交。`CoverSelectorTest` 11 项、55 个断言通过。23 秒合成样片选出 5.8、18、20.2 秒三帧。JPEG 已实测，当前 FFmpeg 缺少 `libwebp`，仅验证拒绝路径。真实片源盲评待开展，尚未发行。
-`feat/f06-covers`: [F06 covers](../specs/SDD-20261224-f06-covers.md) builds on local F03/F04 integration. `CoverSelectorTest` passed 11 cases with 55 assertions. The 23-second synthetic clip yielded frames at 5.8, 18 and 20.2 seconds. JPEG verified; local FFmpeg lacks `libwebp`, so only rejection was tested. Blind evaluation on real titles remains open. Unreleased.
+`feat/f06-covers`：[F06 智能封面](../specs/SDD-20261224-f06-covers.md) 基于本地 F03/F04 集成提交。23 秒合成样片选出 5.8、18、20.2 秒三帧。Homebrew `ffmpeg-full` 9.1 已实测 WebP；普通版缺少 `libwebp` 时，封面请求警告一次并回退 JPEG，雪碧图仍拒绝。真实片源盲评待开展，尚未发行。
+`feat/f06-covers`: [F06 covers](../specs/SDD-20261224-f06-covers.md) builds on local F03/F04 integration. The 23-second synthetic clip yielded frames at 5.8, 18 and 20.2 seconds. Homebrew `ffmpeg-full` 9.1 produced WebP. Without `libwebp`, WebP cover requests warn once and fall back to JPEG; storyboards still reject. Blind evaluation on real titles remains open. Unreleased.
 
 F06 集成验证：PHPUnit 735 项、2537 个断言、8 项既有跳过；Chrome 雪碧图回归通过。分别用 23 秒定帧率样片和 8 秒变帧率样片（前 4 秒 10 fps，后 4 秒 6 fps）手动复取全部六张推荐帧，时间与评分指标均一致。
 F06 integration: 735 PHPUnit tests, 2537 assertions, eight known skips. Chrome storyboard regression passed. Manual selection reproduced timestamps and metrics for all six recommendations across the 23-second constant-rate clip and an eight-second variable-rate clip (four seconds each at 10 and 6 fps).
+
+`feat/f07-motion`：[F07 动态预览](../specs/SDD-20261224-f07-motion.md) 用上述三帧生成 6 秒无音轨 MP4（320×180，15 fps，91,479 字节）。`MotionPreviewTest` 验证首帧、顺序、禁区、尾界、体积和损坏输入。`ffmpeg-full` 下三项预览套件共 21 项、122 个断言。默认版本全量 741 项、2592 个断言、8 项既有跳过。Chrome `npm run test:motion` 验证播放像素、触摸、模拟拒绝自动播放、授权失败和资源释放。真机待验，未发行。
+`feat/f07-motion`: [F07 motion previews](../specs/SDD-20261224-f07-motion.md) produced a six-second video-only MP4 from those times (320×180, 15 fps, 91,479 bytes). `MotionPreviewTest` checks first frame, order, exclusions, tail, size and damaged input. The three preview suites passed 21 tests and 122 assertions under `ffmpeg-full`. Default build: 741 tests, 2592 assertions, eight known skips. Chrome `npm run test:motion` checked playback pixels, touch, simulated autoplay denial, authorization failure and disposal. Physical devices pending. Unreleased.
 
 ## 发行基线与后续计划
 ## Release baseline and next steps

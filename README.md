@@ -148,6 +148,21 @@ Automatic selection returns up to the limit, possibly `[]`. Manual selection ret
 
 For WebP covers, FFmpeg must be built with `libwebp`. On Homebrew, install `ffmpeg-full` and pass its binaries to `new FFMpeg\Preview\CoverSelector('/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg', '/opt/homebrew/opt/ffmpeg-full/bin/ffprobe')` (adjust the prefix with `brew --prefix ffmpeg-full`). When the encoder is missing or its trial fails, a WebP request emits one `E_USER_WARNING` and falls back to JPEG. Use the returned `.jpg` filenames and check `warnings` for `webp_unavailable`. JPEG requests do not probe WebP.
 
+## Motion previews (unreleased)
+
+```php
+$times = array_column(array_slice($covers, 0, 3), 'timeMs');
+$preview = $times ? (new FFMpeg\Preview\MotionPreview())->generate(
+    $localVideo, $newMotionDirectory, $times, segmentMs: 2000,
+    width: 320, height: 180, fps: 15, maxBytes: 2097152,
+    excludeMs: [[30000, 45000]]
+) : null;
+```
+
+Pass 1–5 F06 timestamps from the same immutable file in playback order. Set even dimensions from 16 to 1920 and 1–60 fps. Requested total duration must not exceed 30 seconds. Each call runs full QC again. Black, frozen and caller-excluded intervals `[startMs, endMs)` skip or shorten segments. Specify sensitive ranges yourself, including any safety margins; QC thresholds can miss short transitions. With no usable segments the result is `null` and no directory is created.
+
+Requires `libx264`. On success the new private directory contains only `preview.mp4` (H.264 without audio). The result includes `file`, `bytes`, `durationMs`, dimensions, `fps` and `segments` with source windows and output frame counts. The byte cap is checked after encoding; oversized files are discarded and the call throws. Only publish after success, with separate authorization. See the [player binding](player/README.md#motion-previews) and [F07 specification](doc/specs/SDD-20261224-f07-motion.md).
+
 ## Seek previews (unreleased)
 
 ```php

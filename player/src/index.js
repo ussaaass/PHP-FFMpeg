@@ -1,5 +1,6 @@
 import Hls from 'hls.js';
 export { attachStoryboard } from './storyboard.js';
+export { attachMotionPreview } from './motion-preview.js';
 export { clearVodAacConfig, vodAacConfig } from './vod-aac.js';
 import { V2CtrFragmentLoader, validateMaxBufferedSegmentBytes, validateMaxIncompleteMediaUnitBytes } from './v2-fragment-loader.js';
 import { KeyRequestTimeout, MediaUnitBuffer, PlaybackProfile, PlayerErrorCode, RequestPurpose } from './constants.js';

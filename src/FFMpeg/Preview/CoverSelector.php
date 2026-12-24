@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace FFMpeg\Preview;
 
-use FFMpeg\Inspection\MediaQualityInspector;
 use Symfony\Component\Process\Process;
 
 final class CoverSelector
@@ -29,11 +28,7 @@ final class CoverSelector
         if ($manualMs !== null && ($manualMs < 0 || $manualMs >= $durationMs)) {
             throw new \InvalidArgumentException('Manual time outside the video.');
         }
-        $report = (new MediaQualityInspector($this->ffprobe, $this->ffmpeg, $this->timeout))->inspect($path);
-        $video = array_column($report['streams'], null, 'index')[$index] ?? null;
-        if ($report['status'] !== 'complete' || !$video || $video['backwardDts']) {
-            throw new \UnexpectedValueException('Cover selection requires complete QC and ordered video timestamps.');
-        }
+        $intervals = PreviewInput::intervals($path, $index, $this->ffprobe, $this->ffmpeg, $this->timeout);
         if (!mkdir($directory, 0700)) throw new \RuntimeException('Cannot create cover directory.');
         try {
             if ($durationMs < 1000 && $manualMs === null) return [];
@@ -56,7 +51,7 @@ final class CoverSelector
                     throw new \RuntimeException('Unexpected cover timestamp.');
                 }
                 $frame = substr($pixels, $i * self::FRAME_BYTES, self::FRAME_BYTES);
-                $candidate = self::assess($frame, $timeMs, $durationMs, $video['intervals']);
+                $candidate = self::assess($frame, $timeMs, $durationMs, $intervals);
                 if ($manualMs === null && $candidate['warnings']) continue;
                 if ($fallback) $candidate['warnings'][] = 'webp_unavailable';
                 if ($manualMs !== null) $candidate['reasons'][] = 'manual';

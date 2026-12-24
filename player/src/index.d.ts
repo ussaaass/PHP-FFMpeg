@@ -1,3 +1,6 @@
+export function attachMotionPreview(host: HTMLElement, video: HTMLVideoElement,
+  load: (signal: AbortSignal) => Promise<Blob>): () => void;
+
 export interface StoryboardIndex {
   durationMs: number;
   width: number;

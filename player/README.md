@@ -2,6 +2,22 @@
 
 The maintained player implements the repository's custom `phpffmpeg-ctr-hmac-v2` object profile. V1 is intentionally unsupported because it requires per-segment JSON sidecars. V2 is not RFC 8216 AES-128, SAMPLE-AES, or DRM; playback requires this player.
 
+## Motion previews
+
+Keep a static cover in a focusable host and overlay a dedicated empty `<video hidden>` with `pointer-events: none`. Leave the video hidden until playback succeeds. Bind only when [F07](../README.md#motion-previews-unreleased) returned a clip.
+
+```js
+import { attachMotionPreview } from '@php-ffmpeg/hls-ctr-player';
+
+const dispose = attachMotionPreview(host, video, async signal => {
+  const response = await fetch(authorizedPreviewUrl, { signal, credentials: 'same-origin', cache: 'no-store' });
+  if (!response.ok) throw new Error('Preview unavailable');
+  return response.blob();
+});
+```
+
+Authorize the bounded MP4 separately on every request. Hover or keyboard focus starts a muted loop. Touch and reduced motion retain the still. Denied loads and playback errors dispatch `motionpreviewerror` on the host. Call `dispose()` on authorization expiry, source changes and unmount. Run `npm run build` then `npm run test:motion` with Chrome and PHP dependencies installed.
+
 ## Seek previews
 
 Use the JSON index from [Storyboard](../README.md#seek-previews-unreleased) with an existing horizontal seek bar and a dedicated preview canvas. Position the canvas in your controls with `pointer-events: none` and set `touch-action: pan-y` on a custom seek bar for horizontal dragging. The helper only renders previews; the host retains seeking and keyboard behavior.
