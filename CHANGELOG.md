@@ -4,6 +4,15 @@ All Notable changes to the library will be documented in this file
 
 ## [Unreleased]
 
+## [2.0.0-rc.4] - 2026-12-24
+
+[GitHub prerelease](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0-rc.4) · [Release and upgrade notes](doc/releases/v2.0.0-rc.4.md)
+
+### Added
+
+- Reproducible desktop software A/V synchronization evidence covering media-clock timing, seeking, rendition and audio-track switching, mixed AAC sample rates, protected playback and long-form completion.
+- Explicit release boundaries: physical speaker/display latency, mobile devices, independent security review and production deployment acceptance remain pending.
+
 ## [2.0.0-rc.3] - 2026-12-24
 
 [GitHub prerelease](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0-rc.3) · [Release and upgrade notes](doc/releases/v2.0.0-rc.3.md)

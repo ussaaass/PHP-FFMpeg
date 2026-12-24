@@ -22,3 +22,4 @@ First column keys the [register](../standards/SOURCES.md). Status applies only t
 | CAPS, ANDROID, BCD | [runtime checks](../../player/src/index.js) | [ADR-0010](../decisions/README.md#adr-0010) | [E013](../evidence/README.md#e013) | Partial |
 | HTML, DOM | [decode and pause](../../player/src/media-recovery.js) | [ADR-0011](../decisions/README.md#adr-0011) | [E012](../evidence/README.md#e012), [E014](../evidence/README.md#e014) | Verified |
 | HJS | [fragment deadlines](../../player/src/error-classification.js) | [ADR-0011](../decisions/README.md#adr-0011) | [E015](../evidence/README.md#e015) | Specific |
+| HTML, MSE | [software A/V timing and media timeline](../../player/test/ump-av-sync.mjs) | [ADR-0011](../decisions/README.md#adr-0011) | [E018](../evidence/README.md#e018) | Partial |

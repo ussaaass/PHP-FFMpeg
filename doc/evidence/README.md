@@ -83,3 +83,7 @@ Q6 replay: `node doc/evidence/vod-review.mjs` runs the bounded PHP, documentatio
 ### E017
 **格式与错误。** B26、B30、B47、B52：`npm --prefix player run test:v2-worker`、`test:v2-loader`、`test:error-classification` 分别检查[固定向量](../vectors/CTR-HMAC-V2-001.json)、明文 init 截断不得成功、格式和容量异常不能误报网络失败。B18 是双语编辑问题，见 B §14，非播放实验。
 **Format and errors.** B26, B30, B47, B52: `npm --prefix player run test:v2-worker`, `test:v2-loader`, `test:error-classification` respectively check the [fixed vector](../vectors/CTR-HMAC-V2-001.json), rejection of truncated clear init and distinguishing format and capacity failures from network errors. B18 concerns bilingual editing in B §14, not playback.
+
+### E018
+**桌面软件音画同步。** [E018 详细记录](E018-desktop-av-sync.md)在 `bd2dc79b`、Chrome 159、hls.js 1.7.3、FFmpeg 9.1 下测得 42.36 秒媒体时钟偏差 `-15 ms` 至 `+24 ms`，122.36 秒长样本结束点一致；通过切轨、拖动、ABR、H.264、HEVC、混合采样率和保护播放。浏览器输出延迟不是物理音画延迟，移动设备、真实扬声器、显示器和生产 CDN 仍待验收。
+**Desktop software A/V synchronization.** The [E018 detailed record](E018-desktop-av-sync.md) measured a `-15 ms` to `+24 ms` media-clock range on `bd2dc79b` with Chrome 159, hls.js 1.7.3 and FFmpeg 9.1; the 122.36-second long sample had matching end points. Switching, seeking, ABR, H.264, HEVC, mixed sample rates and protected playback passed. Browser output latency is not physical A/V latency; mobile devices, real speakers, displays and production CDN remain pending.

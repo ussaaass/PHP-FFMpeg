@@ -13,6 +13,8 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 - [F01–F33 after RC.3](evidence/features-after-rc3.md) · [F23 run reports](specs/SDD-20261224-f23-run-reports.md)
 - [RC.3 发行说明：多线程续转、兼容性与回退](releases/v2.0.0-rc.3.md)
 - [RC.3 release notes: multithreaded recovery, compatibility and rollback](releases/v2.0.0-rc.3.md)
+- [RC.4 发行说明：桌面音画同步证据与验收边界](releases/v2.0.0-rc.4.md)
+- [RC.4 release notes: desktop A/V evidence and acceptance boundaries](releases/v2.0.0-rc.4.md)
 - [RC.2 发行说明：升级、限制与回退](releases/v2.0.0-rc.2.md) · [复验与发行记录](evidence/R6-rc2.md)
 - [RC.2 release notes: upgrade, limits and rollback](releases/v2.0.0-rc.2.md) · [Verification and release record](evidence/R6-rc2.md)
 - [视频续转一致性：四组对照与复现步骤](evidence/recovery-consistency.md)
