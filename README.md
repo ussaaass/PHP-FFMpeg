@@ -65,18 +65,18 @@ To install **this fork** via Composer, add it as a VCS repository in your projec
         }
     ],
     "require": {
-        "php-ffmpeg/php-ffmpeg": "2.0.0-rc.2"
+        "php-ffmpeg/php-ffmpeg": "2.0.0-rc.3"
     }
 }
 ```
 
-This exact constraint opts into the fork's [RC.2 prerelease](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0-rc.2) without lowering project-wide stability. Run `composer install` in a new project or `composer update php-ffmpeg/php-ffmpeg --with-dependencies` with an existing lockfile. Verify that `composer show php-ffmpeg/php-ffmpeg` lists `ussaaass/PHP-FFMpeg` as the source and commit the application lockfile. Use `dev-master` only for development, or a local `path` repository for a nearby checkout.
+This exact constraint opts into the fork's [RC.3 prerelease](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0-rc.3) without lowering project-wide stability. Run `composer install` in a new project or `composer update php-ffmpeg/php-ffmpeg --with-dependencies` with an existing lockfile. Verify that `composer show php-ffmpeg/php-ffmpeg` lists `ussaaass/PHP-FFMpeg` as the source and commit the application lockfile. Use `dev-master` only for development, or a local `path` repository for a nearby checkout.
 
 See the [changelog](CHANGELOG.md), [acceptance boundaries](doc/compliance/compatibility-matrix.md) and [release and rollback checklist](doc/specs/SDD-20261221-fork-releases.md).
 
 ## Incremental VOD SDK
 
-The installation example above includes the incremental VOD API. Existing CTR-HMAC V2 applications can keep their current packager, media and player. See the [RC.2 release and upgrade notes / RC.2 发行与升级说明](doc/releases/v2.0.0-rc.2.md).
+The installation example above includes the incremental VOD API. Existing CTR-HMAC V2 applications can keep their current packager, media and player. See the [RC.3 release and upgrade notes / RC.3 发行与升级说明](doc/releases/v2.0.0-rc.3.md).
 
 This clear VOD example expects a trusted, continuous, zero-based local file of known duration, with video at FFprobe stream 0 and Chinese audio at stream 1. Use 64-bit PHP on POSIX with `proc_open`, FFmpeg (libx264 and AAC) and FFprobe on PATH. Supply a fresh immutable version ID, a `DeliverySink` and a URL resolver. The resolver receives `playlist` plus a track ID or `object` plus an object ID.
 

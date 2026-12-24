@@ -4,6 +4,10 @@ All Notable changes to the library will be documented in this file
 
 ## [Unreleased]
 
+## [2.0.0-rc.3] - 2026-12-24
+
+[GitHub prerelease](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0-rc.3) · [Release and upgrade notes](doc/releases/v2.0.0-rc.3.md)
+
 ### Fixed
 
 - New `VodTranscoder` jobs with a `RecoveryJournal` disable asynchronous lookahead for multithreaded software H.264 to reduce intermittent replay differences. This can increase encoding time. Existing checkpoints retain their original settings and may still reject a differing replay. See the [recovery experiments](doc/evidence/recovery-consistency.md).
