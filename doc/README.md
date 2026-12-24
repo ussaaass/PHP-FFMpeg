@@ -64,6 +64,7 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 | [SDD-20261222-unified-media-protection.md](specs/SDD-20261222-unified-media-protection.md) | Review | 2026-12-22 | 统一保护与播放器。<br>Unified protection and playback. |
 | [SDD-20261222-ump-security.md](specs/SDD-20261222-ump-security.md) | Draft | 2026-12-22 | 独立安全评审。<br>Independent security review. |
 | [SDD-20261222-vod-tracks-grouping-incremental.md](specs/SDD-20261222-vod-tracks-grouping-incremental.md) | Draft | 2026-12-22 | 轨道、分组与增量交付。<br>Tracks, grouping and incremental delivery. |
+| [SDD-20261224-f01-runtime.md](specs/SDD-20261224-f01-runtime.md) | Review | 2026-12-24 | 工具试跑与 CPU 限制。<br>Tool trials and CPU limits. |
 | [SDD-20261221-fork-releases.md](specs/SDD-20261221-fork-releases.md) | Complete | 2026-12-21 | Fork 发布检查与回退。<br>Fork release checks and rollback. |
 | [SDD-20261221-standards-evidence-and-traceability.md](specs/SDD-20261221-standards-evidence-and-traceability.md) | Complete | 2026-12-21 | 标准、证据与决策追踪。<br>Standards, evidence and decision traceability. |
 | [SDD-20261003-dockerized-development.md](specs/SDD-20261003-dockerized-development.md)<br>容器化开发环境 | Approved | 2026-10-03 | 使用 Docker 提供本地 PHP、Composer 与 FFmpeg 开发和验证环境。<br>Use Docker for the local PHP, Composer, and FFmpeg development and verification environment. |

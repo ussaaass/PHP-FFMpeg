@@ -13,6 +13,7 @@ const matrix = 'compliance/standards-matrix.md';
 const register = 'standards/SOURCES.md';
 const files = ['README.md', '../README.md', 'specs/SDD-20261221-standards-evidence-and-traceability.md'];
 for (const name of readdirSync(resolve(root, 'specs'))) {
+  if (name === 'SDD-20261224-f01-runtime.md') files.push(`specs/${name}`);
   if (/^SDD-20261222-(ump-security|unified-media-protection|vod-sdk-review|vod-tracks-grouping-incremental)\.md$/.test(name)) files.push(`specs/${name}`);
 }
 for (const dir of ['standards', 'decisions', 'evidence', 'compliance', 'releases']) {
