@@ -62,6 +62,7 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 
 | 文档 | 状态 | 创建日期 | 简述 |
 | --- | --- | --- | --- |
+| [SDD-20261224-f05-planning.md](specs/SDD-20261224-f05-planning.md) | Review | 2026-12-24 | 逐轨转码建议。<br>Per-track transcoding advice. |
 | [SDD-20261224-f23-run-reports.md](specs/SDD-20261224-f23-run-reports.md) | Review | 2026-12-24 | F23 可选运行报告与脱敏。<br>Opt-in F23 run reports and redaction. |
 | [SDD-20261222-vod-sdk-review.md](specs/SDD-20261222-vod-sdk-review.md) | Implementing | 2026-12-22 | 点播 SDK 分阶段施工。<br>Staged VOD SDK implementation. |
 | [SDD-20261222-unified-media-protection.md](specs/SDD-20261222-unified-media-protection.md) | Review | 2026-12-22 | 统一保护与播放器。<br>Unified protection and playback. |

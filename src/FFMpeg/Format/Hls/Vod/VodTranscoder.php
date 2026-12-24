@@ -142,6 +142,61 @@ final class VodTranscoder
         return $prepared['resources'];
     }
 
+    /** Advisory copy-first preflight. Does not change the caller's plan or populate the execution preview. */
+    public function explain(TranscodePlan $plan, ?array $targetCodecs = null, ?array $inventory = null): array
+    {
+        $encoders = $inventory['encoders'] ?? null;
+        foreach ([$targetCodecs, $encoders] as $names) {
+            if ($names === null) continue;
+            if (!is_array($names) || array_values($names) !== $names || array_filter($names, 'is_string') !== $names) {
+                throw new \InvalidArgumentException('Expected a list of codec or encoder names.');
+            }
+        }
+        $spec = $plan->definition();
+        foreach ($spec['outputs'] as $id => $output) {
+            if (empty($output['copy'])) $spec['outputs'][$id] += ['copy' => true, 'preferCopy' => true];
+        }
+        $prepared = $this->prepare($spec, $this->deadline(null), advisory: true);
+        $resources = $prepared['resources'];
+        $tracks = [];
+        $copies = 0;
+        foreach ($spec['outputs'] as $id => $output) {
+            $codec = $output['codec'] ?? 'aac';
+            $encoder = self::encoderName($prepared, $id);
+            $copy = $encoder === 'copy';
+            if ($copy) ++$copies;
+            $supported = $targetCodecs === null ? null : in_array($codec, $targetCodecs, true);
+            $listed = $copy || $encoders === null ? null : in_array($encoder, $encoders, true);
+            $blockers = [];
+            if ($supported === false) $blockers[] = 'target_codec';
+            if ($listed === false) $blockers[] = 'encoder_missing';
+            $tracks[$id] = [
+                'action' => $copy ? 'copy' : 'encode', 'codec' => $codec, 'encoder' => $encoder,
+                'reason' => $prepared['reasons'][$id] ?? 'copy_verified',
+                'threads' => $resources['encoderThreads'][$id], 'targetSupported' => $supported,
+                'encoderListed' => $listed, 'blockers' => $blockers,
+            ];
+        }
+        $strategy = $copies === count($tracks) ? 'remux' : ($copies ? 'partial' : 'transcode');
+        $publicResources = array_intersect_key($resources, array_flip([
+            'encoderThreads', 'encoderProcesses', 'isolatedTrack', 'hardwareEncoders', 'hardwareDecodeProcesses',
+        ]));
+        if ($reasons = $prepared['reasons']) $publicResources['copyFallbackReasons'] = $reasons;
+        return ['strategy' => $strategy, 'tracks' => $tracks, 'resources' => $publicResources];
+    }
+
+    private static function encoderName(array $prepared, string $id): string
+    {
+        $output = $prepared['compileArgs'][0]['outputs'][$id];
+        return match (true) {
+            isset($prepared['hardware'][$id]) => $prepared['hardware'][$id]->encoder,
+            !empty($output['copy']) => 'copy',
+            !isset($output['height']) => 'aac',
+            $output['codec'] === 'h264' => 'libx264',
+            default => 'libx265',
+        };
+    }
+
     /** A replacement guard only. Opt-in reuse requires an immutable file supplied by the caller. */
     private function identity(string $path): array
     {
@@ -184,7 +239,7 @@ final class VodTranscoder
         return [$processes, $isolated];
     }
 
-    private function prepare(array $spec, callable $check, bool $overlap = false): array
+    private function prepare(array $spec, callable $check, bool $overlap = false, bool $advisory = false): array
     {
         [$processes, $isolated] = $this->schedule($spec);
         [$path, $info] = $this->inspect($spec['path']);
@@ -201,6 +256,9 @@ final class VodTranscoder
                 foreach ($copies as $id => $copy) {
                     if (!$mp4) throw new CopyIncompatible($id, 'Stream copy requires MP4 input.', 'container');
                     $output = $spec['outputs'][$id];
+                    if ($advisory && !empty($output['preferCopy']) && (int) ($copy['source']['bit_rate'] ?? 0) <= 0) {
+                        throw new CopyIncompatible($id, 'Unknown source average bandwidth.', 'unknown_bandwidth');
+                    }
                     if (!empty($output['preferCopy']) && (int) ($copy['source']['bit_rate'] ?? 0) > $output['bitrate']) {
                         throw new CopyIncompatible($id, 'Source average exceeds requested copy bandwidth.', 'bandwidth');
                     }
@@ -314,14 +372,7 @@ final class VodTranscoder
             $tracks = [];
             foreach ($spec['outputs'] as $id => $output) {
                 $args = $jobs[$id]['arguments'] ?? [];
-                $encoder = match (true) {
-                    !$args => 'completed',
-                    isset($prepared['hardware'][$id]) => $prepared['hardware'][$id]->encoder,
-                    !empty($prepared['compileArgs'][0]['outputs'][$id]['copy']) => 'copy',
-                    !isset($output['height']) => 'aac',
-                    $output['codec'] === 'h264' => 'libx264',
-                    default => 'libx265',
-                };
+                $encoder = $args ? self::encoderName($prepared, $id) : 'completed';
                 $tracks[] = [
                     'requested' => array_intersect_key($output, array_flip(['codec', 'height', 'bitrate', 'copy', 'preferCopy',
                         'stream', 'sampleRate', 'channels', 'default'])),
