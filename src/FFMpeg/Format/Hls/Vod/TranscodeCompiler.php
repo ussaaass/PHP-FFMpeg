@@ -84,7 +84,7 @@ final class TranscodeCompiler
                     if (($source['codec_tag_string'] ?? '') !== $tag || ($source['codec_name'] ?? '') !== $output['codec']
                         || $source['width'] !== $w || $source['height'] !== $h || ($source['pix_fmt'] ?? '') !== 'yuv420p'
                         || ($source['sample_aspect_ratio'] ?? '1:1') !== '1:1' || ($source['field_order'] ?? '') !== 'progressive') {
-                        throw new CopyIncompatible($id, 'Incompatible video copy request.');
+                        throw new CopyIncompatible($id, 'Incompatible video copy request.', 'video_format');
                     }
                     $copies[$id] = compact('source', 'num', 'den', 'gop', 'frames');
                     continue;
@@ -200,7 +200,7 @@ final class TranscodeCompiler
                 if (($audio['codec_name'] ?? '') !== 'aac' || ($audio['profile'] ?? '') !== 'LC'
                     || ($audio['codec_tag_string'] ?? '') !== 'mp4a' || (int) ($audio['sample_rate'] ?? 0) !== $rate
                     || ($audio['channels'] ?? 0) !== $output['channels'] || $sourceScale !== $rate || $sourceTicks !== $samples) {
-                    throw new CopyIncompatible($id, 'Incompatible audio copy request.');
+                    throw new CopyIncompatible($id, 'Incompatible audio copy request.', 'audio_format');
                 }
                 $copies[$id] = ['source' => $audio];
                 $jobs[$id] = ['expectedTicks' => $samples, 'primingSamples' => 1024, 'arguments' => [

@@ -9,6 +9,8 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 - [来源与许可](standards/README.md) · [实验档案](evidence/README.md) · [架构决策](decisions/README.md) · [维护与检查](compliance/README.md)
 - [Sources and rights](standards/README.md) · [Experiment archive](evidence/README.md) · [Architecture decisions](decisions/README.md) · [Maintenance and checks](compliance/README.md)
 
+- [RC.3 后 F01～F33 台账](evidence/features-after-rc3.md) · [F23 运行报告](specs/SDD-20261224-f23-run-reports.md)
+- [F01–F33 after RC.3](evidence/features-after-rc3.md) · [F23 run reports](specs/SDD-20261224-f23-run-reports.md)
 - [RC.3 发行说明：多线程续转、兼容性与回退](releases/v2.0.0-rc.3.md)
 - [RC.3 release notes: multithreaded recovery, compatibility and rollback](releases/v2.0.0-rc.3.md)
 - [RC.2 发行说明：升级、限制与回退](releases/v2.0.0-rc.2.md) · [复验与发行记录](evidence/R6-rc2.md)
@@ -60,6 +62,7 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 
 | 文档 | 状态 | 创建日期 | 简述 |
 | --- | --- | --- | --- |
+| [SDD-20261224-f23-run-reports.md](specs/SDD-20261224-f23-run-reports.md) | Review | 2026-12-24 | F23 可选运行报告与脱敏。<br>Opt-in F23 run reports and redaction. |
 | [SDD-20261222-vod-sdk-review.md](specs/SDD-20261222-vod-sdk-review.md) | Implementing | 2026-12-22 | 点播 SDK 分阶段施工。<br>Staged VOD SDK implementation. |
 | [SDD-20261222-unified-media-protection.md](specs/SDD-20261222-unified-media-protection.md) | Review | 2026-12-22 | 统一保护与播放器。<br>Unified protection and playback. |
 | [SDD-20261222-ump-security.md](specs/SDD-20261222-ump-security.md) | Draft | 2026-12-22 | 独立安全评审。<br>Independent security review. |

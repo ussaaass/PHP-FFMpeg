@@ -6,6 +6,7 @@ use FFMpeg\Format\Hls\Encryption\CtrHmacV1\KeyProviderInterface;
 use FFMpeg\Format\Hls\Encryption\CtrHmacV1\KeyUriResolverInterface;
 use FFMpeg\Format\Hls\Encryption\CtrHmacV1\PlaylistEncryptor;
 use FFMpeg\Format\Hls\Workflow\Value\FindingSeverity;
+use FFMpeg\Format\Hls\RunReport;
 use Symfony\Component\Process\Process;
 
 /** Docker-container workflow executor for finite fMP4 VOD packaging. */
@@ -112,7 +113,18 @@ final class WorkflowRunner
         return new VerificationReport($findings);
     }
 
-    public function execute(WorkflowPlan $plan): WorkflowResult
+    public function execute(WorkflowPlan $plan, ?RunReport $runReport = null): WorkflowResult
+    {
+        $runReport?->begin('workflow');
+        try {
+            return $this->executePlan($plan, $runReport);
+        } catch (\Throwable $error) {
+            $runReport?->fail($error);
+            throw $error;
+        }
+    }
+
+    private function executePlan(WorkflowPlan $plan, ?RunReport $runReport): WorkflowResult
     {
         $report = $this->verify($plan);
         if ($report->hasBlockingErrors()) {
@@ -143,6 +155,7 @@ final class WorkflowRunner
         $inputMap = $plan->inputs();
         $firstInput = reset($inputMap);
         $sourcePath = $firstInput->value();
+        $runReport?->stage('normalize', ['sourceSha256' => RunReport::fingerprint($sourcePath)]);
         $output = $plan->outputs()[0];
         if (!$output instanceof HlsOutput) { throw new \LogicException('Verified output unexpectedly has an invalid type.'); }
         $directory = $output->directory()->value();
@@ -164,12 +177,35 @@ final class WorkflowRunner
             }
             $gopFrames = $this->gopFrames($sourcePath);
             $arguments = $this->buildArguments($sourcePath, $clearStage, $output, $hasAudio, $steps, $trim, $gopFrames);
+            $summary = $this->commandSummary($output, $steps, $hasAudio, $normalization->summary());
+            if ($runReport) {
+                $settings = array_intersect_key($summary, array_flip(['codec', 'container', 'playlistMode', 'audioPresent']));
+                foreach ($summary['renditions'] as $track) {
+                    unset($track['id']);
+                    $settings['renditions'][] = $track;
+                }
+                $settings['gopFrames'] = $gopFrames;
+                $settings['encryption'] = $output->encryptionProfile()->value();
+                $settings['publication'] = $output->publicationMode()->value();
+                $settings['steps'] = [];
+                foreach ($steps as $step) {
+                    $settings['steps'][] = match (true) {
+                        $step instanceof Trim => ['trim' => $step->trim()],
+                        $step instanceof AudioGain => ['gain' => $step->audioFilter()],
+                        $step instanceof Crop => ['crop' => $step->videoFilter()],
+                        $step instanceof Transpose => ['transpose' => $step->videoFilter()],
+                        default => 'custom',
+                    };
+                }
+                $runReport->stage('encode', ['settings' => $settings]);
+            }
             $process = new Process($arguments);
             $process->run();
             if (!$process->isSuccessful()) {
                 throw new \RuntimeException(sprintf('FFmpeg HLS execution failed (exit %d): %s', $process->getExitCode(), trim($process->getErrorOutput())));
             }
             $master = $clearStage . DIRECTORY_SEPARATOR . 'master.m3u8';
+            $runReport?->stage('validate');
             if ($output->mode()->value() === 'media') {
                 $master = $clearStage . DIRECTORY_SEPARATOR . 'v0' . DIRECTORY_SEPARATOR . 'index.m3u8';
             }
@@ -179,6 +215,7 @@ final class WorkflowRunner
             $this->validatePlaylists($clearStage, $output, $hasAudio);
             $ffmpegVersion = $this->toolVersion($this->ffmpegBinary);
             $ffprobeVersion = $this->toolVersion($this->ffprobeBinary);
+            $runReport?->stage('publish', ['tools' => ['ffmpeg' => RunReport::version($ffmpegVersion), 'ffprobe' => RunReport::version($ffprobeVersion)]]);
             $descriptor = null;
             $currentVersionPointer = null;
             $versionId = null;
@@ -204,7 +241,9 @@ final class WorkflowRunner
                 $published = true;
                 $master = $directory . substr($master, strlen($clearStage));
             }
-            return new WorkflowResult($directory, $master, $descriptor, ['ffmpeg' => $ffmpegVersion, 'ffprobe' => $ffprobeVersion], $report, $this->listFiles($directory), $keyIds, $currentVersionPointer, $versionId, $this->commandSummary($output, $steps, $hasAudio, $normalization->summary()));
+            $files = $this->listFiles($directory);
+            $runReport?->complete(['fileCount' => count($files), 'descriptor' => $descriptor !== null]);
+            return new WorkflowResult($directory, $master, $descriptor, ['ffmpeg' => $ffmpegVersion, 'ffprobe' => $ffprobeVersion], $report, $files, $keyIds, $currentVersionPointer, $versionId, $summary, $runReport?->jsonSerialize());
         } finally {
             if (!$published && is_dir($clearStage)) { $this->removeTree($clearStage); }
         }

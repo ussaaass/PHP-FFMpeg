@@ -14,7 +14,8 @@ final class WorkflowResult
     private $currentVersionPointer;
     private $versionId;
     private $commandSummary;
-    public function __construct(string $directory, string $masterPlaylist, ?string $descriptor, array $toolVersions, VerificationReport $verification, array $artifacts = [], array $keyIds = [], ?string $currentVersionPointer = null, ?string $versionId = null, array $commandSummary = [])
+    private $runReport;
+    public function __construct(string $directory, string $masterPlaylist, ?string $descriptor, array $toolVersions, VerificationReport $verification, array $artifacts = [], array $keyIds = [], ?string $currentVersionPointer = null, ?string $versionId = null, array $commandSummary = [], ?array $runReport = null)
     {
         $this->directory = $directory;
         $this->masterPlaylist = $masterPlaylist;
@@ -26,6 +27,7 @@ final class WorkflowResult
         $this->currentVersionPointer = $currentVersionPointer;
         $this->versionId = $versionId;
         $this->commandSummary = $commandSummary;
+        $this->runReport = $runReport;
     }
     public function directory(): string { return $this->directory; }
     public function masterPlaylist(): string { return $this->masterPlaylist; }
@@ -38,4 +40,5 @@ final class WorkflowResult
     public function versionId(): ?string { return $this->versionId; }
     /** Structured execution summary; deliberately excludes raw arguments, paths, and key material. */
     public function commandSummary(): array { return $this->commandSummary; }
+    public function runReport(): ?array { return $this->runReport; }
 }

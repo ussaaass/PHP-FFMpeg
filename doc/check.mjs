@@ -11,7 +11,8 @@ const sources = new Map();
 const records = new Set();
 const matrix = 'compliance/standards-matrix.md';
 const register = 'standards/SOURCES.md';
-const files = ['README.md', '../README.md', 'specs/SDD-20261221-standards-evidence-and-traceability.md'];
+const files = ['README.md', '../README.md', 'specs/SDD-20261221-standards-evidence-and-traceability.md',
+  'specs/SDD-20261224-f23-run-reports.md'];
 for (const name of readdirSync(resolve(root, 'specs'))) {
   if (/^SDD-20261222-(ump-security|unified-media-protection|vod-sdk-review|vod-tracks-grouping-incremental)\.md$/.test(name)) files.push(`specs/${name}`);
 }

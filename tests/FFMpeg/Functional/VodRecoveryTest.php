@@ -7,6 +7,8 @@ namespace Tests\FFMpeg\Functional;
 use FFMpeg\Format\Hls\Vod\{ClosedUnit, RecoveryJournal, ReleasePlan, SealedObjectSink, TranscodePlan, VodPackager, VodTranscoder};
 use PHPUnit\Framework\TestCase;
 use FFMpeg\Format\Hls\Vod\TranscodeCompiler;
+use FFMpeg\Format\Hls\RunReport;
+use FFMpeg\Format\Hls\Encryption\UnifiedMediaProtection\KeyMaterial;
 use Symfony\Component\Process\Process;
 
 final class VodRecoveryTest extends TestCase
@@ -56,6 +58,56 @@ final class VodRecoveryTest extends TestCase
             function ($json) { $this->records[] = $json; },
             fn ($id) => ['lengthBytes' => strlen($this->objects[$id]), 'sha256' => hash('sha256', $this->objects[$id])],
             fn ($id, $offset, $length) => substr($this->objects[$id], $offset, $length - (int) $short), resumeEncoding: $resume, seekVideo: $seek);
+    }
+
+    public function testRunReportSeparatesSettingsFromTimingAndPrivateFields(): void
+    {
+        $runner = new VodTranscoder();
+        $settings = [];
+        foreach ([150000, 150000, 170000] as $rate) {
+            $this->objects = [];
+            $plan = TranscodePlan::create('privateVersion')->source($this->source)->video('privateId', 'h264', 90, $rate)
+                ->preferCopy('privateId')->joinInit();
+            $report = new RunReport();
+            $result = $runner->runExperimentalProtected($plan, $this->sink(), new KeyMaterial(str_repeat('K', 32)),
+                ['title' => 'privateTitle'], 2, report: $report);
+            $json = json_encode($report, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+            foreach (['private', $this->source, str_repeat('K', 32), 'meta.bin'] as $value) self::assertStringNotContainsString($value, $json);
+            $data = $report->jsonSerialize();
+            self::assertSame('success', $data['status']);
+            self::assertSame(hash_file('sha256', $this->source), $data['sourceSha256']);
+            self::assertSame(array_values($result['receipts']), $data['artifacts']['receipts']);
+            self::assertSame('libx264', $data['settings']['tracks'][0]['encoder']);
+            self::assertSame('video_format', $data['settings']['tracks'][0]['copyFallback']);
+            self::assertArrayHasKey('ffmpeg', $data['tools']);
+            self::assertArrayHasKey('ffprobe', $data['tools']);
+            $settings[] = $data['settings'];
+        }
+        self::assertSame($settings[0], $settings[1]);
+        $settings[1]['tracks'][0]['requested']['bitrate'] = 170000;
+        self::assertSame($settings[1], $settings[2]);
+    }
+
+    public function testRunReportCompletedTracksAndFailure(): void
+    {
+        $runner = new VodTranscoder();
+        $runner->run($this->plan(), $this->sink(), journal: $this->journal(), report: $first = new RunReport());
+        self::assertTrue($first->jsonSerialize()['settings']['tracks'][0]['syncLookaheadDisabled']);
+        $runner->run($this->plan(), $this->sink(), journal: $this->journal(resume: true), report: $last = new RunReport());
+        self::assertSame(0, $last->jsonSerialize()['settings']['processes']);
+        self::assertSame('completed', $last->jsonSerialize()['settings']['tracks'][0]['encoder']);
+        $error = new \RuntimeException('privateFailure');
+        $failure = new RunReport();
+        try {
+            $runner->run($this->plan(), $this->sink(), static fn () => throw $error, report: $failure);
+            self::fail('Expected the original failure.');
+        } catch (\RuntimeException $caught) {
+            self::assertSame($error, $caught);
+        }
+        self::assertSame(['stage' => 'prepare', 'category' => 'runtime'], $failure->jsonSerialize()['failure']);
+        self::assertStringNotContainsString('privateFailure', json_encode($failure, JSON_THROW_ON_ERROR));
+        $this->expectException(\LogicException::class);
+        $runner->run($this->plan(), $this->sink(), report: $failure);
     }
 
     public function testRecoveryPinsLookaheadAndRejectsMixedBindings(): void
@@ -108,7 +160,10 @@ final class VodRecoveryTest extends TestCase
             foreach ([false, true] as $seek) {
                 $this->records = $records;
                 $this->objects = $objects;
-                $result = $runner->run($plan, $this->sink(), journal: $this->journal(resume: true, seek: $seek));
+                $result = $runner->run($plan, $this->sink(), journal: $this->journal(resume: true, seek: $seek), report: $report = new RunReport());
+                $tracks = $report->jsonSerialize()['settings']['tracks'];
+                self::assertSame([6, 4], array_column($tracks, 'nextSequence'));
+                self::assertSame($seek ? array_values($result['videoSeekSeconds']) : [null, null], array_column($tracks, 'seekSeconds'));
                 ksort($result['receipts']);
                 if (!$seek) $reference = $result['receipts'];
                 else {

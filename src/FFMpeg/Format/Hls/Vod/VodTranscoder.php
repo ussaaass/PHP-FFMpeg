@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FFMpeg\Format\Hls\Vod;
 
 use FFMpeg\Format\Hls\Encryption\UnifiedMediaProtection\KeyMaterial;
+use FFMpeg\Format\Hls\RunReport;
 use Symfony\Component\Process\Process;
 
 /** Trusted local, zero-origin media. The caller still owns publication and storage. */
@@ -110,16 +111,16 @@ final class VodTranscoder
 
     /** @param null|callable(string,int,int):void $progress Accepted track ID, sequence and fragment bytes. */
     public function run(TranscodePlan $plan, DeliverySink $sink, ?callable $cancelled = null,
-        ?callable $progress = null, ?callable $wait = null, ?RecoveryJournal $journal = null): array
+        ?callable $progress = null, ?callable $wait = null, ?RecoveryJournal $journal = null, ?RunReport $report = null): array
     {
-        return $this->execute($plan, $sink, null, [], 1, $cancelled, $progress, $wait, $journal);
+        return $this->execute($plan, $sink, null, [], 1, $cancelled, $progress, $wait, $journal, $report);
     }
 
     public function runExperimentalProtected(TranscodePlan $plan, DeliverySink $sink, KeyMaterial $key,
         array $custom = [], int $revision = 1, ?callable $cancelled = null, ?callable $progress = null,
-        ?callable $wait = null, ?RecoveryJournal $journal = null): array
+        ?callable $wait = null, ?RecoveryJournal $journal = null, ?RunReport $report = null): array
     {
-        return $this->execute($plan, $sink, $key, $custom, $revision, $cancelled, $progress, $wait, $journal);
+        return $this->execute($plan, $sink, $key, $custom, $revision, $cancelled, $progress, $wait, $journal, $report);
     }
 
     /**
@@ -189,7 +190,7 @@ final class VodTranscoder
         [$path, $info] = $this->inspect($spec['path']);
         $mp4 = in_array('mp4', explode(',', $info['format']['format_name'] ?? ''), true);
         $validator = new CopyProbe($this->ffprobe, $this->timeoutSeconds);
-        $fallbacks = [];
+        $fallbacks = $reasons = [];
         $gate = null;
         while (true) {
             try {
@@ -198,10 +199,10 @@ final class VodTranscoder
                 [$release, $jobs, $prefix, $resources, $copies, $hardware] = (new TranscodeCompiler())->compile(...$compileArgs);
                 $defer = $overlap && $copies && count($copies) < count($jobs);
                 foreach ($copies as $id => $copy) {
-                    if (!$mp4) throw new CopyIncompatible($id, 'Stream copy requires MP4 input.');
+                    if (!$mp4) throw new CopyIncompatible($id, 'Stream copy requires MP4 input.', 'container');
                     $output = $spec['outputs'][$id];
                     if (!empty($output['preferCopy']) && (int) ($copy['source']['bit_rate'] ?? 0) > $output['bitrate']) {
-                        throw new CopyIncompatible($id, 'Source average exceeds requested copy bandwidth.');
+                        throw new CopyIncompatible($id, 'Source average exceeds requested copy bandwidth.', 'bandwidth');
                     }
                     if (!empty($output['preferCopy'])) $defer = false;
                 }
@@ -217,6 +218,7 @@ final class VodTranscoder
                 if (empty($spec['outputs'][$id]['preferCopy'])) throw $error;
                 unset($spec['outputs'][$id]['copy'], $spec['outputs'][$id]['preferCopy']);
                 $fallbacks[$id] = $error->getMessage();
+                $reasons[$id] = $error->reason;
                 [$processes, $isolated] = $this->schedule($spec);
             }
         }
@@ -227,11 +229,23 @@ final class VodTranscoder
         if ($hardware && in_array($this->videoBackend, VideoToolbox::DECODE_BACKENDS, true)) {
             $resources['hardwareDecodeProcesses'] = $this->sharedDecode ? $processes : count($hardware);
         }
-        return compact('release', 'jobs', 'prefix', 'resources', 'padding', 'gate', 'hardware', 'compileArgs');
+        return compact('release', 'jobs', 'prefix', 'resources', 'padding', 'gate', 'hardware', 'compileArgs', 'reasons');
     }
 
     private function execute(TranscodePlan $plan, DeliverySink $sink, ?KeyMaterial $key, array $custom, int $revision,
-        ?callable $cancelled, ?callable $progress, ?callable $wait, ?RecoveryJournal $journal): array
+        ?callable $cancelled, ?callable $progress, ?callable $wait, ?RecoveryJournal $journal, ?RunReport $report): array
+    {
+        $report?->begin('vod');
+        try {
+            return $this->transcode($plan, $sink, $key, $custom, $revision, $cancelled, $progress, $wait, $journal, $report);
+        } catch (\Throwable $error) {
+            $report?->fail($error);
+            throw $error;
+        }
+    }
+
+    private function transcode(TranscodePlan $plan, DeliverySink $sink, ?KeyMaterial $key, array $custom, int $revision,
+        ?callable $cancelled, ?callable $progress, ?callable $wait, ?RecoveryJournal $journal, ?RunReport $report): array
     {
         $spec = $plan->definition();
         $preview = $this->preview;
@@ -245,7 +259,16 @@ final class VodTranscoder
             $prepared = $this->prepare($spec, $check, $this->overlapPreflight);
         }
         ['release' => $release, 'jobs' => $jobs, 'prefix' => $prefix, 'resources' => $resources, 'padding' => $padding] = $prepared;
-        if ($journal) $journal->verifySource($spec['path'], $check);
+        $report?->stage('fingerprint');
+        $journal?->verifySource($spec['path'], $check);
+        if ($report) {
+            $digest = $journal?->sourceSha256() ?? RunReport::fingerprint($spec['path'], $check);
+            $report->stage('preflight', ['sourceSha256' => $digest]);
+            $report->probe('ffmpeg', $this->ffmpeg, $this->timeoutSeconds);
+            if ($check()) throw new \RuntimeException('Transcoding cancelled.');
+            $report->probe('ffprobe', $this->ffprobe, $this->timeoutSeconds);
+            if ($check()) throw new \RuntimeException('Transcoding cancelled.');
+        }
         $pipeline = isset($resources['hardwareDecodeProcesses']);
         $groups = [];
         foreach ($prepared['hardware'] as $id => $output) {
@@ -270,9 +293,13 @@ final class VodTranscoder
                 $encoding[2] = $jobs;
             }
         }
+        $report?->stage('restore');
         $session = new PackagingSession($release, $sink, new FragmentProbe($this->ffprobe), $key, $custom, $revision, true, true,
             $prepared['hardware'], $journal, $encoding, $check, $legacy);
         if ($journal?->usesLegacyEncoding()) $jobs = $legacy[2];
+        if ($report) {
+            foreach ($spec['outputs'] as $id => $_) $positions[$id] = $session->cursor($id)['nextSequence'];
+        }
         $isolated = $resources['isolatedTrack'];
         if ($resume) {
             [, $jobs, $prefix, $restartInfo] = (new TranscodeCompiler())->compile(...array_merge($prepared['compileArgs'], [$session, $journal->seekVideo()]));
@@ -283,10 +310,53 @@ final class VodTranscoder
             $resources['encoderProcesses'] = !$jobs ? 0 : ($prefix === null ? count($jobs) : 1 + (int) ($isolated !== null));
             if ($check()) throw new \RuntimeException('Transcoding cancelled.');
         }
+        if ($report) {
+            $tracks = [];
+            foreach ($spec['outputs'] as $id => $output) {
+                $args = $jobs[$id]['arguments'] ?? [];
+                $encoder = match (true) {
+                    !$args => 'completed',
+                    isset($prepared['hardware'][$id]) => $prepared['hardware'][$id]->encoder,
+                    !empty($prepared['compileArgs'][0]['outputs'][$id]['copy']) => 'copy',
+                    !isset($output['height']) => 'aac',
+                    $output['codec'] === 'h264' => 'libx264',
+                    default => 'libx265',
+                };
+                $tracks[] = [
+                    'requested' => array_intersect_key($output, array_flip(['codec', 'height', 'bitrate', 'copy', 'preferCopy',
+                        'stream', 'sampleRate', 'channels', 'default'])),
+                    'encoder' => $encoder,
+                    'resolution' => $release->tracks()[$id]['resolution'] ?? null,
+                    'timescale' => $release->tracks()[$id]['timescale'],
+                    'threads' => $args ? $resources['encoderThreads'][$id] : 0,
+                    'syncLookaheadDisabled' => in_array('sync-lookahead=0', $args, true),
+                    'copyFallback' => $prepared['reasons'][$id] ?? null,
+                    'isolated' => $isolated === $id,
+                    'nextSequence' => $positions[$id],
+                    'firstSequence' => $jobs[$id]['firstSequence'] ?? null,
+                    'seekSeconds' => $resources['videoSeekSeconds'][$id] ?? null,
+                ];
+            }
+            $report->stage('encode', ['settings' => [
+                'plan' => array_intersect_key($spec, array_flip(['videoStream', 'fps', 'micros', 'layout', 'limit', 'join'])),
+                'descriptorRevision' => $key ? $revision : null, 'threads' => $this->threads, 'autoThreads' => $this->autoThreads,
+                'maxEncoderThreads' => $this->maxEncoderThreads, 'sharedDecode' => $this->sharedDecode, 'backend' => $this->videoBackend,
+                'fragmentMicros' => $resources['fragmentMicros'], 'processes' => $resources['encoderProcesses'],
+                'journal' => (bool) $journal, 'resumeEncoding' => (bool) $resume, 'seekVideo' => $journal?->seekVideo() ?? false,
+                'legacyEncoding' => $journal?->usesLegacyEncoding() ?? false, 'tracks' => $tracks,
+            ]]);
+        }
         $peak = !$jobs ? 0 : $this->encoder->runPipes($session, $jobs, $prefix, $check, $wait, $progress, $isolated,
             $this->memoryStagingBytes, $padding, $prepared['gate']);
-        return $session->finish(0, true) + ['peakStagingBytes' => $peak, 'encoderProcesses' => $resources['encoderProcesses']]
+        $report?->stage('finish');
+        $result = $session->finish(0, true) + ['peakStagingBytes' => $peak, 'encoderProcesses' => $resources['encoderProcesses']]
             + array_intersect_key($resources, ['copyFallbacks' => true, 'videoSeekSeconds' => true]);
+        if ($report) {
+            $counts = [];
+            foreach ($spec['outputs'] as $id => $_) $counts[] = count($result['index']->tracks()[$id]['segments']);
+            $report->complete(['segments' => $counts, 'receipts' => array_values($result['receipts'])]);
+        }
+        return $result;
     }
 
     private static function recoveryJobs(array $jobs, array $threads): array

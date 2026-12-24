@@ -72,7 +72,7 @@ final class CopyProbe
         $count = $padding = 0;
         if (!$audio) {
             $scaled = (int) substr($source['time_base'], 2) * $copy['den'];
-            if ($scaled % $copy['num']) throw new CopyIncompatible($id, 'Inexact video copy timebase.');
+            if ($scaled % $copy['num']) throw new CopyIncompatible($id, 'Inexact video copy timebase.', 'timebase');
             $step = intdiv($scaled, $copy['num']);
         }
         while (($p = yield) !== null) {
@@ -98,7 +98,7 @@ final class CopyProbe
                 }
                 if ($p['duration'] !== $step || $p['pts'] % $step || $frame >= $copy['frames']
                     || intdiv($frame, $copy['gop']) !== intdiv($count, $copy['gop']) || $key !== $first || ($first && $frame !== $count)) {
-                    throw new CopyIncompatible($id, 'Video copy requires aligned closed GOPs and constant frame rate.');
+                    throw new CopyIncompatible($id, 'Video copy requires aligned closed GOPs and constant frame rate.', 'gop_or_rate');
                 }
                 $slots[$frame] = true;
                 if ($first) $this->checkIdr($file, $id, $p, $source['codec_name'] === 'hevc');
@@ -147,7 +147,7 @@ final class CopyProbe
             if (!$size || $size > $left - 4) break;
             $type = $hevc ? (ord($header[4]) >> 1) & 63 : ord($header[4]) & 31;
             if ($hevc ? in_array($type, [19, 20], true) : $type === 5) return;
-            if ($hevc ? $type === 21 : $type === 1) throw new CopyIncompatible($id, 'Non-IDR copy boundary.');
+            if ($hevc ? $type === 21 : $type === 1) throw new CopyIncompatible($id, 'Non-IDR copy boundary.', 'non_idr');
             if ($hevc ? $type < 32 : $type < 6) break;
             $pos += $size + 4;
             $left -= $size + 4;

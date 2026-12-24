@@ -2,6 +2,8 @@
 
 namespace Tests\FFMpeg\Unit\Format\Hls;
 
+use FFMpeg\Format\Hls\RunReport;
+
 use FFMpeg\Format\Hls\Workflow\HlsOutput;
 use FFMpeg\Format\Hls\Workflow\AudioGain;
 use FFMpeg\Format\Hls\Workflow\Crop;
@@ -64,10 +66,12 @@ final class WorkflowTest extends TestCase
                 ->input(InputId::named('video'), ContainerPath::from($input))
                 ->output($output);
             try {
-                (new WorkflowRunner(null, $tool, $tool))->execute($plan);
+                (new WorkflowRunner(null, $tool, $tool))->execute($plan, $report = new RunReport());
                 self::fail('Injected FFmpeg failure must abort workflow execution.');
             } catch (\RuntimeException $error) {
                 self::assertStringContainsString('exit 7', $error->getMessage());
+                self::assertSame('encode', $report->jsonSerialize()['failure']['stage']);
+                self::assertStringNotContainsString('injected', json_encode($report, JSON_THROW_ON_ERROR));
             }
             self::assertDirectoryDoesNotExist($outputPath);
             self::assertSame([], glob($root . DIRECTORY_SEPARATOR . '.output.clear-*') ?: []);

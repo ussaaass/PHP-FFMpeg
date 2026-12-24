@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace FFMpeg\Format\Hls\Vod;
 
+use FFMpeg\Format\Hls\RunReport;
+
 /** Trusted, append-only checkpoint records for one unpublished, immutable release attempt. */
 final class RecoveryJournal
 {
@@ -43,21 +45,11 @@ final class RecoveryJournal
     /** @internal */
     public function verifySource(string $path, callable $cancelled): void
     {
-        $stream = fopen($path, 'rb');
-        if (!$stream) throw new \RuntimeException('Cannot open recovery source.');
-        $hash = hash_init('sha256');
-        try {
-            while (!feof($stream)) {
-                if ($cancelled()) throw new \RuntimeException('Recovery cancelled.');
-                if (!hash_update_stream($hash, $stream, 1048576) && !feof($stream)) {
-                    throw new \RuntimeException('Cannot hash recovery source.');
-                }
-            }
-        } finally {
-            fclose($stream);
-        }
-        if (hash_final($hash) !== $this->sourceSha256) throw new \UnexpectedValueException('Recovery source mismatch.');
+        if (RunReport::fingerprint($path, $cancelled) !== $this->sourceSha256) throw new \UnexpectedValueException('Recovery source mismatch.');
     }
+
+    /** @internal */
+    public function sourceSha256(): string { return $this->sourceSha256; }
 
     /** @internal */
     public function usesLegacyEncoding(): bool { return $this->legacyEncoding; }
