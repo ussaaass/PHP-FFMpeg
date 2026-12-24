@@ -12,6 +12,12 @@ Consumers need a reproducible baseline. The fork versions independently using Se
 软件版本不决定媒体协议或私有播放器包版本。仅发布 GitHub 源码，不发布 npm 包或替换 Packagist 上游包。
 Software versions do not determine the media protocol or private player package version. Publish GitHub source only, without publishing to npm or replacing the upstream Packagist package.
 
+## 源码与协议准入
+## Source and protocol approval
+
+按[发行准备草案](../releases/v2.0.0-readiness.md)，稳定源码可以包含明确标为实验性的 UMP。独立安全评审、移动真机及物理同步可在源码发行后继续，不作为该范围的前置条件。发行前须披露未验证项并取得负责人单独批准。正式 UMP 协议、播放器及部署的生产支持仍按 [Q7](SDD-20261222-vod-sdk-review.md#q7-独立评审与发行准入) 分项验收。
+Under the [readiness draft](../releases/v2.0.0-readiness.md), stable source may include explicitly experimental UMP. Independent review, mobile hardware and physical sync checks may continue after source publication. Disclose outstanding items and obtain separate owner approval before release. Production support for the UMP profile, player and deployments remains subject to the separate [Q7 checks](SDD-20261222-vod-sdk-review.md#q7-independent-review-and-release-admission).
+
 ## 发布检查清单
 ## Release checklist
 

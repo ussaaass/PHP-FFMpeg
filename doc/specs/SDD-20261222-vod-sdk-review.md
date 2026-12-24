@@ -567,6 +567,9 @@ Q6 proves functional replay and evidence traceability for the current local tool
 ### Q7. 独立评审与发行准入
 ### Q7. Independent review and release admission
 
+2026-12-24 更新：以下为 RC.2 历史审批。负责人已批准 UMP，[E019](../evidence/E019-rustfs-deployment-surrogate.md) 完成指定 RustFS 范围。C 正式准入、D、E 分别约束对应生产支持声明。包含实验入口的 SDK 源码发行按[发行规范](SDD-20261221-fork-releases.md)另批。
+Update, 2026-12-24: the decision below concerns RC.2. The owner subsequently approved UMP and [E019](../evidence/E019-rustfs-deployment-surrogate.md) verified the specified RustFS scope. Production C, D and E govern their respective production claims. SDK source distribution with experimental entry points requires separate [release approval](SDD-20261221-fork-releases.md).
+
 2026-12-23，项目负责人兼任评审人，依据[评审记录](../evidence/Q7-independent-review.md)确认 A、B 和仅适用于 RC.2 实验性源码预发行的 C。D、E 待验收。正式准入仍需针对不可变候选和复验证据独立评审；不注册实验标识、不冻结协议、不发布生产包。
 On 2026-12-23 the project owner also acted as reviewer and confirmed A, B and C limited to the RC.2 experimental source prerelease as detailed in the [review record](../evidence/Q7-independent-review.md). D and E remain open. Production admission still requires independent review of an immutable candidate and replay evidence. Do not register the identifier, freeze the protocol or publish a production package.
 

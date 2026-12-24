@@ -4,6 +4,9 @@
 状态：2026-12-23 负责人确认 A、B，C 仅限 `v2.0.0-rc.2` GitHub 实验性源码预发行。D、E 待验收。未授权注册标识、冻结协议、公开发布 npm 包或生产发行。
 Status: on 2026-12-23 the owner approved A and B and limited C to the `v2.0.0-rc.2` experimental GitHub source prerelease. D and E remain open. Identifier registration, protocol freeze, public npm distribution and production release are outside the approval.
 
+2026-12-24 补记：项目负责人已批准 UMP，指定 RustFS 为部署验收环境。[E019](E019-rustfs-deployment-surrogate.md) 记录通过范围。保留下列 RC.2 评审原文。后续[源码发行准备](../releases/v2.0.0-readiness.md)与正式协议准入分别审批，尚无独立审计报告。
+Addendum, 2026-12-24: the owner approved UMP and selected RustFS for deployment acceptance. [E019](E019-rustfs-deployment-surrogate.md) records the verified scope. The original RC.2 review follows. [Source release](../releases/v2.0.0-readiness.md) and production profile approval remain separate. No independent audit report has been received.
+
 ## 1. 评审绑定
 ## 1. Review binding
 

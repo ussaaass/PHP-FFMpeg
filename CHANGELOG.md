@@ -4,6 +4,8 @@ All Notable changes to the library will be documented in this file
 
 ## [Unreleased]
 
+- Documented the proposed [2.0 API scope, upgrade and rollback](doc/releases/v2.0.0.md) and [release readiness](doc/releases/v2.0.0-readiness.md). No runtime changes since RC.5.
+
 ## [2.0.0-rc.5] - 2026-12-24
 
 [GitHub prerelease](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0-rc.5) · [Release and upgrade notes](doc/releases/v2.0.0-rc.5.md)
