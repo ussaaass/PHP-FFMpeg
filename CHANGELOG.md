@@ -4,6 +4,8 @@ All Notable changes to the library will be documented in this file
 
 ## [Unreleased]
 
+- Added [F03 seek previews](doc/specs/SDD-20261224-f03-storyboard.md): paged JPEG or WebP sheets, WebVTT and JSON indexes, and an opt-in player canvas with an application-provided loader.
+
 ## [2.0.0] - 2026-12-24
 
 [GitHub release](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0) · [Upgrade and rollback](doc/releases/v2.0.0.md) · [Approval and verification](doc/releases/v2.0.0-readiness.md)

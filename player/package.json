@@ -24,6 +24,7 @@
     "prepack": "npm run build",
     "test:ump-package": "node test/ump-package.mjs",
     "check": "node scripts/check.mjs",
+    "test:storyboard": "node test/storyboard.mjs",
     "test:ump-clear": "node test/ump-clear-browser.mjs",
     "test:vod-sdk": "node test/vod-sdk.mjs",
     "test:vod-long": "node test/vod-long.mjs",

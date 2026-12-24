@@ -116,6 +116,18 @@ Implement [DeliverySink](src/FFMpeg/Format/Hls/Vod/DeliverySink.php) for increme
 
 For [experimental UMP](doc/specs/SDD-20261222-ump-security.md), `runExperimentalProtected()` also returns `descriptorRef` and `descriptorRevision`. Keep these alongside the index. Render playlists from `MediaIndex`; deliver the version's encrypted `meta.bin` separately to the [experimental player](player/README.md). UMP requires PHP OpenSSL. Keep matching SDK, player and Worker versions together.
 
+## Seek previews (unreleased)
+
+```php
+$index = (new FFMpeg\Preview\Storyboard())->generate(
+    $localVideo, $newPrivateDirectory, intervalSeconds: 5, columns: 2, rows: 2
+);
+```
+
+Use a trusted immutable local input (up to 24 hours) and a new directory under an existing private parent. The first non-cover video track defines time zero. Its duration must be known or match the container duration. Output includes `index.vtt`, `index.json` (also returned as an array) and numbered JPEG sheets with 160×90 cells. Set `format: 'webp'` only where FFmpeg can encode and read back WebP. The call fails if the requested encoder is unavailable.
+
+Publish only after success. These are plaintext derivatives, including for protected VOD. Authorize indexes and sheets separately and keep each version together. See [player integration](player/README.md#seek-previews).
+
 ## Docker development environment
 
 This repository includes a Docker-based development environment with PHP, Composer, FFmpeg, and FFprobe. See the [Docker development guide](doc/DOCKER.md) for image build, dependency installation, and test commands.

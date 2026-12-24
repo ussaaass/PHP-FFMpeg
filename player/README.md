@@ -2,6 +2,27 @@
 
 The maintained player implements the repository's custom `phpffmpeg-ctr-hmac-v2` object profile. V1 is intentionally unsupported because it requires per-segment JSON sidecars. V2 is not RFC 8216 AES-128, SAMPLE-AES, or DRM; playback requires this player.
 
+## Seek previews
+
+Use the JSON index from [Storyboard](../README.md#seek-previews-unreleased) with an existing horizontal seek bar and a dedicated preview canvas. Position the canvas in your controls with `pointer-events: none` and set `touch-action: pan-y` on a custom seek bar for horizontal dragging. The helper only renders previews; the host retains seeking and keyboard behavior.
+
+```js
+import { attachStoryboard } from '@php-ffmpeg/hls-ctr-player';
+
+async function attachPreview(bar, canvas, versionId) {
+  const base = `/private/previews/${encodeURIComponent(versionId)}/`;
+  async function load(name, signal) {
+    const response = await fetch(base + name, { signal, cache: 'no-store', credentials: 'same-origin' });
+    if (!response.ok) throw Error('Preview unavailable');
+    return response;
+  }
+  const index = await (await load('index.json')).json();
+  return attachStoryboard(bar, canvas, index, async (name, signal) => (await load(name, signal)).blob(), 2);
+}
+```
+
+Enforce access on the server for every request. Each binding caches two decoded sheets by default (1–8 configurable). Call the returned disposer on expiry, logout, source change or unmount to cancel loading and release cached images. Failed requests hide the canvas and dispatch `storyboarderror` on the bar. Requires Pointer Events and `createImageBitmap`. Run `npm run build` then `npm run test:storyboard` with Chrome, PHP dependencies and FFmpeg installed.
+
 ## Build
 
 Use Node 24 in Docker from the repository root:

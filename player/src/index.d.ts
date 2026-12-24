@@ -1,3 +1,14 @@
+export interface StoryboardIndex {
+  durationMs: number;
+  width: number;
+  height: number;
+  cues: Array<{ startMs: number; endMs: number; sheet: string; x: number; y: number }>;
+}
+
+/** Dispose on source change or authorization expiry. */
+export function attachStoryboard(bar: HTMLElement, canvas: HTMLCanvasElement, index: StoryboardIndex,
+  loadSheet: (name: string, signal: AbortSignal) => Promise<Blob>, maxPages?: number): () => void;
+
 export interface VodAacTiming {
   sampleRate: number;
   primingSamples: number;
