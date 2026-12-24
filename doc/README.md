@@ -11,6 +11,8 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 
 - [RC.2 发行说明：升级、限制与回退](releases/v2.0.0-rc.2.md) · [复验与发行记录](evidence/R6-rc2.md)
 - [RC.2 release notes: upgrade, limits and rollback](releases/v2.0.0-rc.2.md) · [Verification and release record](evidence/R6-rc2.md)
+- [视频续转一致性：四组对照与复现步骤](evidence/recovery-consistency.md)
+- [Video recovery consistency: four controls and reproduction steps](evidence/recovery-consistency.md)
 
 ## SDD 文档管理
 
