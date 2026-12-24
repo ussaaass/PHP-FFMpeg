@@ -36,9 +36,9 @@ jobs:
             - name: Repeat fixed-input encoding
               if: ${{ !cancelled() }}
               run: node tests/diagnostics/recovery-encoder.mjs "$RUNNER_TEMP/recovery" 8
-            - name: Compare fresh x264 processes at 30000/1001
+            - name: Compare pre-encoder frames and concurrent H.264 streams
               if: ${{ !cancelled() }}
-              run: node tests/diagnostics/recovery-encoder.mjs "$RUNNER_TEMP/recovery" 160 --isolated
+              run: node tests/diagnostics/recovery-pipeline.mjs "$RUNNER_TEMP/recovery" 48
             - uses: actions/upload-artifact@v6
               if: ${{ !cancelled() }}
               with:

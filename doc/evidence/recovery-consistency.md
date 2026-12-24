@@ -17,6 +17,7 @@ node tests/diagnostics/recovery-inspect.mjs "$root/run"
 node tests/diagnostics/recovery-encoder.mjs "$root/run" 8
 node tests/diagnostics/recovery-encoder.mjs "$root/run" 160 --isolated
 node tests/diagnostics/recovery-stress.mjs "$root/run" 16
+node tests/diagnostics/recovery-pipeline.mjs "$root/run" 48
 ```
 
 PHP 参数为输出目录、各恢复组重复次数、线程数。用同一 8.36 秒、25 FPS 源转为 30000/1001 FPS 的两档 H.264。共享解码、逐轨解码和隔离最高档各自跑一次 A 连续编码，保留高档前六段、低档前四段。每次从相同前缀启动 B 从头重放、C 从头解码后重启、D 先定位再重启。要求 A=B、C=D、同组重复一致。A 与 C 的新片允许不同，详见[规格 O7～O10](../specs/SDD-20261222-vod-sdk-review.md)。
@@ -48,3 +49,6 @@ The other two calls were independent D trials 9 and 16, with low fragments 6 thr
 
 固定 YUV 的 50 FPS 双线程 H.264 在独立进程中出现不同裸码流。单进程八路并行实验中，两种输入长度和三种线程配置各 128 次输出在组内一致。独立进程与并行编码上下文应分别测量。上述结果不能单独归因于某个线程选项，禁止放宽已确认前缀校验。
 Fixed YUV at 50 FPS produced different raw H.264 streams in separate two-thread processes. In the eight-way single-process test, both input lengths and all three thread settings matched within their respective 128 trials. Measure fresh processes and concurrent encoder contexts separately. These results alone do not isolate a thread option. Keep strict checkpoint prefix checks.
+
+[第三轮](https://github.com/ussaaass/PHP-FFMpeg/actions/runs/51623831212/attempts/1)通过，源摘要以 `96d1950c` 开头。[重跑](https://github.com/ussaaass/PHP-FFMpeg/actions/runs/51623831212/attempts/2)与前两轮使用相同的 `ae43e1a7` 输入，出现三次 B 前缀拒绝、一次 B 后缀差异、一次 D 后缀差异。每轮固定 YUV 的 30000/1001 独立进程对照均稳定（四种配置各 160 次）。跨轮必须先核对源摘要。`recovery-pipeline.mjs` 在独立并发进程中记录同一轮缩放后逐帧时间戳、平面校验值及裸流摘要，覆盖完整视频和定位后缀。平面校验值仅用于诊断。
+The [third run](https://github.com/ussaaass/PHP-FFMpeg/actions/runs/51623831212/attempts/1) passed with input digest prefix `96d1950c`. The [rerun](https://github.com/ussaaass/PHP-FFMpeg/actions/runs/51623831212/attempts/2) used the same `ae43e1a7` input as the first two runs, with three B prefix rejections, one B suffix difference and one D suffix difference. Each run had stable fixed-YUV results at 30000/1001 in fresh processes (160 trials per setting, four settings). Check source digests before comparing runs. `recovery-pipeline.mjs` records scaled frame timestamps, plane checksums and raw stream digests during the same concurrent process trials for full and seeked inputs. Plane checksums are diagnostic only.
