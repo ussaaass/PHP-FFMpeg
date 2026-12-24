@@ -26,6 +26,7 @@
     "check": "node scripts/check.mjs",
     "test:ump-clear": "node test/ump-clear-browser.mjs",
     "test:vod-sdk": "node test/vod-sdk.mjs",
+    "test:subtitles": "node test/subtitles.mjs",
     "test:vod-long": "node test/vod-long.mjs",
     "test:vod-transcode": "node test/ump-clear-browser.mjs --switching --bframes --devices --mixed-aac --transcode --chrome-only",
     "test:vod-aac": "node test/vod-aac.mjs",

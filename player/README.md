@@ -12,6 +12,27 @@ docker run --rm -v "$PWD/player:/app" -w /app node:24-bookworm-slim sh -lc 'npm 
 
 Serve `dist/index.js` and `dist/v2-record-worker.js` together as JavaScript from the application's HTTPS origin, for example under `/player/`. Allow the module Worker in your Content Security Policy. The npm package is private; the example imports the built module directly. For a local package installation, import from `@php-ffmpeg/hls-ctr-player` and ensure your bundler also publishes the Worker.
 
+## External subtitles
+
+Bind the authorized [F11 track metadata](../README.md#external-subtitles-unreleased) to the video. The host provides the language menu and decides whether the selected audio calls for a forced track. `sdh` tracks use the browser's `captions` kind. Start with subtitles off.
+
+```js
+import { attachSubtitles } from '@php-ffmpeg/hls-ctr-player';
+
+const subtitles = attachSubtitles(video, tracks, async (id, signal) => {
+  const response = await fetch(authorizedUrls.get(id), { signal, credentials: 'same-origin', cache: 'no-store' });
+  if (!response.ok) throw new Error('Subtitle unavailable');
+  return response.text();
+});
+await subtitles.select('zh');
+// On switching off:
+await subtitles.select(null);
+// On logout, version change or unmount:
+subtitles.dispose();
+```
+
+Serve only the converter's WebVTT for that ID and version. Allow `blob:` in `media-src`. Selecting a new track immediately clears this binding's previous track. A denied load or cue count mismatch rejects the selection and leaves video playback intact. Cancelled selections resolve without displaying stale text. Run `npm run build` and `npm run test:subtitles` with PHP, FFmpeg and Chrome installed.
+
 ## Experimental VOD playback
 
 Run `npm pack` in `player/` after `npm ci`. Install the resulting local archive in the consumer with `npm install ./php-ffmpeg-hls-ctr-player-0.1.0.tgz hls.js@1.7.3`. The private package keeps V2 at the root. The experimental profile awaits independent review and has no production compatibility guarantee.

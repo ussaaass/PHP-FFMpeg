@@ -4,6 +4,8 @@ All Notable changes to the library will be documented in this file
 
 ## [Unreleased]
 
+- Added [F11 external subtitles](doc/specs/SDD-20261224-f11-subtitles.md): SRT and WebVTT conversion, signed offsets, forced and SDH metadata, and authorized browser track switching.
+
 ## [2.0.0] - 2026-12-24
 
 [GitHub release](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0) · [Upgrade and rollback](doc/releases/v2.0.0.md) · [Approval and verification](doc/releases/v2.0.0-readiness.md)

@@ -13,6 +13,8 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 - [v2.0.0 release and upgrade notes](releases/v2.0.0.md)
 - [v2.0.0 发行审批与验收](releases/v2.0.0-readiness.md)
 - [v2.0.0 release approval and verification](releases/v2.0.0-readiness.md)
+- [F11 外置字幕与转换](specs/SDD-20261224-f11-subtitles.md)
+- [F11 external subtitles and conversion](specs/SDD-20261224-f11-subtitles.md)
 - [RC.5 发行说明：安全反馈与 RustFS 发布验收](releases/v2.0.0-rc.5.md) · [安全政策](../SECURITY.md)
 - [RC.5 release notes: security reporting and RustFS publication checks](releases/v2.0.0-rc.5.md) · [Security policy](../SECURITY.md)
 - [RC.3 后 F01～F33 台账](evidence/features-after-rc3.md) · [F23 运行报告](specs/SDD-20261224-f23-run-reports.md)
@@ -71,6 +73,7 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 | 文档 | 状态 | 创建日期 | 简述 |
 | --- | --- | --- | --- |
 | [SDD-20261224-f05-planning.md](specs/SDD-20261224-f05-planning.md) | Review | 2026-12-24 | 逐轨转码建议。<br>Per-track transcoding advice. |
+| [F11](specs/SDD-20261224-f11-subtitles.md) | Implementing | 2026-12-24 | 外置字幕与转换 / External subtitles and conversion |
 | [SDD-20261224-f23-run-reports.md](specs/SDD-20261224-f23-run-reports.md) | Review | 2026-12-24 | F23 可选运行报告与脱敏。<br>Opt-in F23 run reports and redaction. |
 | [SDD-20261222-vod-sdk-review.md](specs/SDD-20261222-vod-sdk-review.md) | Implementing | 2026-12-22 | 点播 SDK 分阶段施工。<br>Staged VOD SDK implementation. |
 | [SDD-20261222-unified-media-protection.md](specs/SDD-20261222-unified-media-protection.md) | Review | 2026-12-22 | 统一保护与播放器。<br>Unified protection and playback. |
