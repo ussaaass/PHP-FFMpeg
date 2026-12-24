@@ -1,0 +1,36 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FFMpeg\Preview;
+
+use FFMpeg\Capabilities\FFMpegCapabilities;
+use FFMpeg\Inspection\MediaInspector;
+
+/** @internal Shared source and output checks for previews. */
+final class PreviewInput
+{
+    /** @return array{int, int, string} Absolute stream index, duration in milliseconds and file extension. */
+    public static function inspect(string $path, string $directory, string $format, string $ffprobe, string $ffmpeg, float $timeout): array
+    {
+        if (!in_array($format, ['jpeg', 'webp'], true) || $directory === '' || str_contains($directory, '://')
+            || !is_dir(dirname($directory)) || file_exists($directory) || is_link($directory)) {
+            throw new \InvalidArgumentException('Expected a new local directory and jpeg or webp.');
+        }
+        $info = (new MediaInspector($ffprobe, $ffmpeg, $timeout))->inspect($path);
+        foreach ($info['streams'] as $stream) {
+            if (($stream['codec_type'] ?? '') === 'video' && empty($stream['disposition']['attached_pic'])) {
+                $video = $stream;
+                break;
+            }
+        }
+        $seconds = $video['durationSeconds'] ?? $info['format']['duration'] ?? null;
+        if (!isset($video) || !is_numeric($seconds) || !is_finite((float) $seconds) || $seconds < 0.001 || $seconds > 86400) {
+            throw new \UnexpectedValueException('Expected a timed video up to 24 hours.');
+        }
+        if ($format === 'webp' && (new FFMpegCapabilities([$ffmpeg]))->inspect(true)['trials']['libwebp']['status'] !== 'passed') {
+            throw new \RuntimeException('WebP encoding and readback required.');
+        }
+        return [$video['index'], (int) round($seconds * 1000), $format === 'jpeg' ? 'jpg' : 'webp'];
+    }
+}

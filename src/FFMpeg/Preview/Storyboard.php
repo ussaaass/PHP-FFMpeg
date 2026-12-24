@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace FFMpeg\Preview;
 
-use FFMpeg\Capabilities\FFMpegCapabilities;
-use FFMpeg\Inspection\MediaInspector;
 use Symfony\Component\Process\Process;
 
 final class Storyboard
@@ -18,33 +16,16 @@ final class Storyboard
     public function generate(string $path, string $directory, int $intervalSeconds = 5, int $columns = 2,
         int $rows = 2, string $format = 'jpeg'): array
     {
-        if ($intervalSeconds < 1 || $intervalSeconds > 86400 || min($columns, $rows) < 1 || max($columns, $rows) > 16
-            || !in_array($format, ['jpeg', 'webp'], true) || $directory === '' || str_contains($directory, '://')
-            || !is_dir(dirname($directory)) || file_exists($directory) || is_link($directory)) {
-            throw new \InvalidArgumentException('Expected a new directory, 1–86400 seconds, 1–16 cells per axis and jpeg or webp.');
+        if ($intervalSeconds < 1 || $intervalSeconds > 86400 || min($columns, $rows) < 1 || max($columns, $rows) > 16) {
+            throw new \InvalidArgumentException('Expected 1–86400 seconds and 1–16 cells per axis.');
         }
-        $info = (new MediaInspector($this->ffprobe, $this->ffmpeg, $this->timeout))->inspect($path);
-        foreach ($info['streams'] as $stream) {
-            if ($stream['codec_type'] === 'video' && empty($stream['disposition']['attached_pic'])) {
-                $video = $stream;
-                break;
-            }
-        }
-        $seconds = $video['durationSeconds'] ?? $info['format']['duration'] ?? null;
-        if (!isset($video) || !is_numeric($seconds) || !is_finite((float) $seconds) || $seconds < 0.001 || $seconds > 86400) {
-            throw new \UnexpectedValueException('Expected a timed video up to 24 hours.');
-        }
-        $durationMs = (int) round($seconds * 1000);
+        [$index, $durationMs, $extension] = PreviewInput::inspect($path, $directory, $format, $this->ffprobe, $this->ffmpeg, $this->timeout);
         $step = $intervalSeconds * 1000;
         $count = intdiv($durationMs + $step - 1, $step);
-        $extension = $format === 'jpeg' ? 'jpg' : 'webp';
-        if ($format === 'webp' && (new FFMpegCapabilities([$this->ffmpeg]))->inspect(true)['trials']['libwebp']['status'] !== 'passed') {
-            throw new \RuntimeException('WebP encoding and readback required.');
-        }
         if (!mkdir($directory, 0700)) throw new \RuntimeException('Cannot create storyboard directory.');
         try {
             // Round timestamps up so even a short final interval gets a frame. Count frames before tile pads the last page.
-            $filter = "[0:{$video['index']}]setpts=PTS-STARTPTS,fps=1/$intervalSeconds:round=up,trim=end_frame=$count,"
+            $filter = "[0:$index]setpts=PTS-STARTPTS,fps=1/$intervalSeconds:round=up,trim=end_frame=$count,"
                 ."scale=w='min(160,90*dar)':h='min(90,160/dar)',setsar=1,pad=160:90:(ow-iw)/2:(oh-ih)/2,"
                 ."split[check][cells];[cells]tile={$columns}x{$rows}[pages]";
             $process = new Process([$this->ffmpeg, '-nostdin', '-v', 'error', '-xerror', '-protocol_whitelist', 'file',

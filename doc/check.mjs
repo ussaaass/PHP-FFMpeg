@@ -15,7 +15,7 @@ const files = ['README.md', '../README.md', 'specs/SDD-20261221-standards-eviden
   'specs/SDD-20261224-f04-quality.md',
   'specs/SDD-20261224-f23-run-reports.md'];
 for (const name of readdirSync(resolve(root, 'specs'))) {
-  if (/^SDD-20261224-f(01|02|03|05)-.*\.md$/.test(name)) files.push(`specs/${name}`);
+  if (/^SDD-20261224-f(01|02|03|05|06)-.*\.md$/.test(name)) files.push(`specs/${name}`);
   if (/^SDD-20261222-(ump-security|unified-media-protection|vod-sdk-review|vod-tracks-grouping-incremental)\.md$/.test(name)) files.push(`specs/${name}`);
 }
 for (const dir of ['standards', 'decisions', 'evidence', 'compliance', 'releases']) {

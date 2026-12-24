@@ -6,6 +6,7 @@ All Notable changes to the library will be documented in this file
 
 - Added [F03 seek previews](doc/specs/SDD-20261224-f03-storyboard.md): paged JPEG or WebP sheets, WebVTT and JSON indexes, and an opt-in player canvas with an application-provided loader.
 - Added opt-in [F04 media quality inspection](doc/specs/SDD-20261224-f04-quality.md) with per-stream intervals, timing checks and separate handling for incomplete scans and corrupt packets.
+- Added [F06 cover selection](doc/specs/SDD-20261224-f06-covers.md) with quality scores, duplicate suppression, manual timestamps and private JPEG or WebP output.
 
 ## [2.0.0] - 2026-12-24
 

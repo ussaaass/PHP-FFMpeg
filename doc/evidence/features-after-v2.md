@@ -13,6 +13,12 @@
 `feat/f04-quality`：[F04 质检](../specs/SDD-20261224-f04-quality.md) 在 `MediaQualityInspectorTest` 通过 7 项、37 个断言。三组正常对照无误阻断，隔行推测仍有误报，生产样本待验证。未发布。
 `feat/f04-quality`: [F04 QC](../specs/SDD-20261224-f04-quality.md) passed seven `MediaQualityInspectorTest` cases with 37 assertions. No false blocks on three controls. Interlace estimates had false positives; production samples remain unverified. Unreleased.
 
+`feat/f06-covers`：[F06 智能封面](../specs/SDD-20261224-f06-covers.md) 基于本地 F03/F04 集成提交。`CoverSelectorTest` 11 项、55 个断言通过。23 秒合成样片选出 5.8、18、20.2 秒三帧。JPEG 已实测，当前 FFmpeg 缺少 `libwebp`，仅验证拒绝路径。真实片源盲评待开展，尚未发行。
+`feat/f06-covers`: [F06 covers](../specs/SDD-20261224-f06-covers.md) builds on local F03/F04 integration. `CoverSelectorTest` passed 11 cases with 55 assertions. The 23-second synthetic clip yielded frames at 5.8, 18 and 20.2 seconds. JPEG verified; local FFmpeg lacks `libwebp`, so only rejection was tested. Blind evaluation on real titles remains open. Unreleased.
+
+F06 集成验证：PHPUnit 735 项、2537 个断言、8 项既有跳过；Chrome 雪碧图回归通过。分别用 23 秒定帧率样片和 8 秒变帧率样片（前 4 秒 10 fps，后 4 秒 6 fps）手动复取全部六张推荐帧，时间与评分指标均一致。
+F06 integration: 735 PHPUnit tests, 2537 assertions, eight known skips. Chrome storyboard regression passed. Manual selection reproduced timestamps and metrics for all six recommendations across the 23-second constant-rate clip and an eight-second variable-rate clip (four seconds each at 10 and 6 fps).
+
 ## 发行基线与后续计划
 ## Release baseline and next steps
 

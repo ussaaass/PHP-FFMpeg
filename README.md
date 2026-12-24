@@ -130,6 +130,22 @@ Implement [DeliverySink](src/FFMpeg/Format/Hls/Vod/DeliverySink.php) for increme
 
 For [experimental UMP](doc/specs/SDD-20261222-ump-security.md), `runExperimentalProtected()` also returns `descriptorRef` and `descriptorRevision`. Keep these alongside the index. Render playlists from `MediaIndex`; deliver the version's encrypted `meta.bin` separately to the [experimental player](player/README.md). UMP requires PHP OpenSSL. Keep matching SDK, player and Worker versions together.
 
+## Cover selection (unreleased)
+
+```php
+$selector = new FFMpeg\Preview\CoverSelector();
+$covers = $selector->generate($localVideo, $newPrivateDirectory, limit: 3, width: 640, height: 360);
+foreach ($covers as $cover) {
+    // File names are relative to the new directory. Times use the first video frame as zero.
+    $choices[$cover['file']] = [$cover['timeMs'], $cover['score'], $cover['reasons']];
+}
+$manual = $selector->generate($localVideo, $anotherNewDirectory, manualMs: 1250);
+```
+
+Use a trusted immutable local file up to 24 hours long. Both modes run [full quality checks](#media-quality-inspection-unreleased) before sampling, so allow for multiple file reads. Set a limit of 1–10, even dimensions of 16–4096 pixels and `format: 'jpeg'` or `'webp'` (requires the WebP trial). Output is fitted with padding. Use a separate new directory under a private parent for each call. Authorize these plaintext assets separately and publish only after success.
+
+Automatic selection returns up to the limit, possibly `[]`. Manual selection returns one frame at or after the target on the millisecond timeline, retaining `warnings`. An out-of-range request or a target after the last available frame throws. Inspect `metrics` and `warnings` alongside the 0–100 technical score. See [F06 criteria](doc/specs/SDD-20261224-f06-covers.md).
+
 ## Seek previews (unreleased)
 
 ```php
