@@ -1,3 +1,5 @@
+Do not submit undisclosed security fixes in a public PR. Follow the [private reporting policy](https://github.com/ussaaass/PHP-FFMpeg/blob/master/SECURITY.md).
+
 | Q                  | A
 | ------------------ | ---
 | Bug fix?           | no

@@ -15,6 +15,7 @@ First column keys the [register](../standards/SOURCES.md). Status applies only t
 | HLS | [V2 init sequence](../../player/src/v2-fragment-loader.js) | [ADR-0004](../decisions/README.md#adr-0004) | [E017](../evidence/README.md#e017), [E008](../evidence/README.md#e008) | Custom |
 | HTTP, STREAM | §§14, 15.3.7 [206, bounds and cancellation](../../player/src/v2-fragment-loader.js) | [ADR-0009](../decisions/README.md#adr-0009) | [E008](../evidence/README.md#e008) | Verified |
 | HTTP, RUST | §13.1.5 [If-Range guard](../../player/src/v2-fragment-loader.js) | [ADR-0009](../decisions/README.md#adr-0009) | [E009](../evidence/README.md#e009) | Deviation |
+| HTTP, S3, RUST, CACHE | [RustFS publication and recovery](../../player/test/ump-rustfs.mjs), [slice replay](../../player/test/ump-store-cdn.mjs) | [ADR-0002](../decisions/README.md#adr-0002) | [E019](../evidence/README.md#e019) | Verified |
 | HTTP, S3, RUST | §15.5.17 [416 and large offsets](../../experiments/hls-ctr-v2-acceptance/verify-rustfs.php) | [ADR-0003](../decisions/README.md#adr-0003) | [E010](../evidence/README.md#e010), [E011](../evidence/README.md#e011) | Verified |
 | CACHE, URI, FETCH | [production cache and CORS](../../player/README.md#http-delivery) | [ADR-0009](../decisions/README.md#adr-0009) | [E009](../evidence/README.md#e009) | Pending |
 | HJS, MSE | [progressive delivery](../../player/src/index.js) | [ADR-0006](../decisions/README.md#adr-0006) | [E001](../evidence/README.md#e001), [E002](../evidence/README.md#e002) | Specific |

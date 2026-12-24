@@ -15,6 +15,9 @@ Software versions do not determine the media protocol or private player package 
 ## 发布检查清单
 ## Release checklist
 
+按[安全政策](../../SECURITY.md)核对 GitHub 私密报告入口和报告处理负责人；入口不可用时记录缺口并通知管理员。社区评审在发行后持续进行。发行说明应分别列出已验证范围、未决风险与独立审计状态。发布源码不自动批准 UMP 正式协议。
+Follow the [security policy](../../SECURITY.md) to verify GitHub private reporting and identify the maintainer handling reports. Record any unavailable channel and notify the administrator. Community review continues after release. Distinguish verified scope, open risks and independent audit status in release notes. Source distribution does not automatically approve a production UMP profile.
+
 1. 核对上游标签和提交、合并历史、许可证边界与未提交变更。记录兼容性、已知限制和升级步骤到变更日志与双语发布说明。
    Verify the upstream tag and commit, merge history, license scope and uncommitted work. Document compatibility, limitations and upgrades in the changelog and bilingual notes.
 2. 验证 Composer、PHPUnit、文档检查、播放器构建及受影响的回归测试。检查归档内容，排除密钥、测试媒体、原始报告和依赖目录。

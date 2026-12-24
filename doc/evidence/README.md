@@ -87,3 +87,7 @@ Q6 replay: `node doc/evidence/vod-review.mjs` runs the bounded PHP, documentatio
 ### E018
 **桌面软件音画同步。** [E018 详细记录](E018-desktop-av-sync.md)在 `bd2dc79b`、Chrome 159、hls.js 1.7.3、FFmpeg 9.1 下测得 42.36 秒媒体时钟偏差 `-15 ms` 至 `+24 ms`，122.36 秒长样本结束点一致；通过切轨、拖动、ABR、H.264、HEVC、混合采样率和保护播放。浏览器输出延迟不是物理音画延迟，移动设备、真实扬声器、显示器和生产 CDN 仍待验收。
 **Desktop software A/V synchronization.** The [E018 detailed record](E018-desktop-av-sync.md) measured a `-15 ms` to `+24 ms` media-clock range on `bd2dc79b` with Chrome 159, hls.js 1.7.3 and FFmpeg 9.1; the 122.36-second long sample had matching end points. Switching, seeking, ABR, H.264, HEVC, mixed sample rates and protected playback passed. Browser output latency is not physical A/V latency; mobile devices, real speakers, displays and production CDN remain pending.
+
+### E019
+**RustFS 部署仿真。** [E019 详细记录](E019-rustfs-deployment-surrogate.md)在本地 RustFS Docker 环境通过了 SIGKILL 后续传、分片复用、20 次 Range、48 个 UMP 单元、孤儿对象清理和 bucket 删除。该结果关闭 RustFS surrogate 子项，并明确不等价于真实 CDN 的冷/热缓存、并发回源、跨域标头、签名服务或生产部署验收。
+**RustFS deployment surrogate.** The [E019 detailed record](E019-rustfs-deployment-surrogate.md) passed post-SIGKILL resume, part reuse, 20 Range reads, 48 UMP units, orphan cleanup and bucket deletion in local RustFS Docker. It closes the RustFS surrogate sub-item while explicitly remaining separate from real-CDN cold/warm cache, concurrent origin fetches, CORS headers, signing service and production deployment acceptance.

@@ -9,6 +9,8 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 - [来源与许可](standards/README.md) · [实验档案](evidence/README.md) · [架构决策](decisions/README.md) · [维护与检查](compliance/README.md)
 - [Sources and rights](standards/README.md) · [Experiment archive](evidence/README.md) · [Architecture decisions](decisions/README.md) · [Maintenance and checks](compliance/README.md)
 
+- [RC.5 发行说明：安全反馈与 RustFS 发布验收](releases/v2.0.0-rc.5.md) · [安全政策](../SECURITY.md)
+- [RC.5 release notes: security reporting and RustFS publication checks](releases/v2.0.0-rc.5.md) · [Security policy](../SECURITY.md)
 - [RC.3 后 F01～F33 台账](evidence/features-after-rc3.md) · [F23 运行报告](specs/SDD-20261224-f23-run-reports.md)
 - [F01–F33 after RC.3](evidence/features-after-rc3.md) · [F23 run reports](specs/SDD-20261224-f23-run-reports.md)
 - [RC.3 发行说明：多线程续转、兼容性与回退](releases/v2.0.0-rc.3.md)

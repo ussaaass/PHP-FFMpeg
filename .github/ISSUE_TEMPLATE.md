@@ -1,3 +1,5 @@
+Do not post security details here. Follow the [private reporting policy](https://github.com/ussaaass/PHP-FFMpeg/blob/master/SECURITY.md).
+
 | Q              | A
 | -------------- | ---
 | Bug?           | no

@@ -707,6 +707,51 @@ async function scenario(baseline, playback, worker, live = false) {
   for (const key of uploaded) await send('DeleteObject', { Key: key });
 }
 
+async function publication() {
+  const input = JSON.stringify(buildFixtures(root).indexes.get('single'));
+  const read = async Key => Buffer.from(await (await send('GetObject', { Key })).Body.transformToByteArray());
+  const current = async () => (await read('current')).toString();
+  function pack(version) {
+    const { objects, meta, index } = JSON.parse(execFileSync('php',
+      [path('./vod-sdk.php'), 'single', '1', 'stream', 'lab', '2', '', version],
+      { input, cwd: root, maxBuffer: 32 * 1024 * 1024 }));
+    assert.equal(index.versionId, version);
+    const media = Object.entries(objects).map(([Key, data]) => ({ Key, Body: Buffer.from(data, 'base64') }));
+    assert.ok(media.length && media.every(({ Key }) => Key.startsWith(`${version}/`)));
+    return { version, media, descriptor: { Key: `${version}/meta.bin`, Body: Buffer.from(meta, 'base64') } };
+  }
+  const stage = object => send('PutObject', { ...object, IfNoneMatch: '*' });
+  const missing = error => error.$metadata?.httpStatusCode === 404;
+  async function publish({ version, media, descriptor }) {
+    for (const { Key, Body } of [...media, descriptor]) assert.ok((await read(Key)).equals(Body));
+    await send('PutObject', { Key: 'current', Body: version });
+    assert.equal(await current(), version);
+  }
+  const a = pack('A'), b = pack('B');
+  for (const object of [...a.media, a.descriptor, ...b.media]) await stage(object);
+  await publish(a);
+  const old = await Promise.all(a.media.map(({ Key }) => sign(Key)));
+  await assert.rejects(publish(b), missing);
+  assert.equal(await current(), 'A');
+  await stage(b.descriptor);
+  await publish(b);
+  await Promise.all(old.map(async (url, i) => {
+    const response = await fetch(url, { headers: { Range: 'bytes=0-' }, signal: AbortSignal.timeout(15000) });
+    assert.equal(response.status, 206);
+    assert.ok(Buffer.from(await response.arrayBuffer()).equals(a.media[i].Body));
+  }));
+  await publish(a);
+  await publish(b);
+  for (const { Key } of [...a.media, a.descriptor]) {
+    await send('DeleteObject', { Key });
+    await assert.rejects(read(Key), missing);
+  }
+  assert.equal(await current(), 'B');
+  for (const { Key, Body } of [...b.media, b.descriptor]) assert.ok((await read(Key)).equals(Body));
+  for (const { Key } of [{ Key: 'current' }, ...b.media, b.descriptor]) await send('DeleteObject', { Key });
+  console.log('Publication A/B/A/B, incomplete B blocked, old media read concurrently:', old.length);
+}
+
 async function playbackTests() {
   const pipes = process.argv.includes('--pipes');
   const baseline = pipes ? { tracks: [{ trackId: 'zh' }, { trackId: 'en' }] } : buildFixtures(root).indexes.get('single');
@@ -754,6 +799,8 @@ try {
     }
     for (const height of test ? [2160] : [1080, 2160]) await liveUpload({ tracks: [], height, cs, play, worker, test,
       restart: hdMode === '--hd-resume', codec: process.argv.includes('--hevc') ? 'hevc' : 'h264' }, 'hd');
+  } else if (args.includes('--publication')) {
+    await publication();
   } else if (args.includes('--resume')) {
     await liveUpload({ tracks: [] }, 'reattach');
     await resumeStore();

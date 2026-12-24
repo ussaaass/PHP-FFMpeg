@@ -4,6 +4,14 @@ All Notable changes to the library will be documented in this file
 
 ## [Unreleased]
 
+## [2.0.0-rc.5] - 2026-12-24
+
+[GitHub prerelease](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0-rc.5) · [Release and upgrade notes](doc/releases/v2.0.0-rc.5.md)
+
+- Added a bilingual [security policy](SECURITY.md) and private reporting links.
+- Added a RustFS publication and rollback test and [deployment results](doc/evidence/E019-rustfs-deployment-surrogate.md).
+- Corrected the [desktop timing record](doc/evidence/E018-desktop-av-sync.md). PHP, player and Worker runtime code is unchanged from RC.4.
+
 ## [2.0.0-rc.4] - 2026-12-24
 
 [GitHub prerelease](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0-rc.4) · [Release and upgrade notes](doc/releases/v2.0.0-rc.4.md)

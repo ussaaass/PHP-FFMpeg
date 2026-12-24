@@ -17,6 +17,8 @@
 
 An Object-Oriented PHP library to convert video/audio files with FFmpeg / AVConv, extended in this fork with a Dockerized development environment, typed HLS VOD workflows, **CTR-HMAC V2** (no-sidecar) encrypted streaming, and a browser player integration.
 
+**Security / 安全反馈:** [Report a vulnerability privately / 私密报告安全问题](https://github.com/ussaaass/PHP-FFMpeg/security/advisories/new) · [Security policy and community review / 安全政策与社区评审](SECURITY.md)
+
 > **License Notice (Fork Additions)**: Upstream `php-ffmpeg/php-ffmpeg` code, including changes merged after `41fa009`, remains under the original [MIT License](LICENSE). Additions and modifications authored in this fork (commit `b0f0a22` onward, including CTR-HLS V1/V2 features and docs) are governed by the custom **source-available** addendum in [LICENSE-ADDITIONS](LICENSE-ADDITIONS) (no crawling/training/use by Claude, Anthropic, Dario Amodei, or affiliates; downstream projects using these additions may not use Claude for coding assistance). See [CLAUDE.md](CLAUDE.md) for the compliance notice for Claude agents.
 
 ## What Changed vs. Upstream (`php-ffmpeg/php-ffmpeg`)
@@ -65,18 +67,20 @@ To install **this fork** via Composer, add it as a VCS repository in your projec
         }
     ],
     "require": {
-        "php-ffmpeg/php-ffmpeg": "2.0.0-rc.4"
+        "php-ffmpeg/php-ffmpeg": "2.0.0-rc.5"
     }
 }
 ```
 
-This exact constraint opts into the fork's [RC.4 prerelease](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0-rc.4) without lowering project-wide stability. Run `composer install` in a new project or `composer update php-ffmpeg/php-ffmpeg --with-dependencies` with an existing lockfile. Verify that `composer show php-ffmpeg/php-ffmpeg` lists `ussaaass/PHP-FFMpeg` as the source and commit the application lockfile. Use `dev-master` only for development, or a local `path` repository for a nearby checkout.
+This exact constraint opts into the fork's [RC.5 prerelease](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0-rc.5) without lowering project-wide stability. Run `composer install` in a new project or `composer update php-ffmpeg/php-ffmpeg --with-dependencies` with an existing lockfile. Verify that `composer show php-ffmpeg/php-ffmpeg` lists `ussaaass/PHP-FFMpeg` as the source and commit the application lockfile. Use `dev-master` only for development, or a local `path` repository for a nearby checkout.
 
 See the [changelog](CHANGELOG.md), [acceptance boundaries](doc/compliance/compatibility-matrix.md) and [release and rollback checklist](doc/specs/SDD-20261221-fork-releases.md).
 
 ## Incremental VOD SDK
 
-The installation example above includes the incremental VOD API. Existing CTR-HMAC V2 applications can keep their current packager, media and player. See the [RC.4 release and upgrade notes / RC.4 发行与升级说明](doc/releases/v2.0.0-rc.4.md).
+The project owner approved UMP and selected [RustFS for deployment acceptance](doc/evidence/E019-rustfs-deployment-surrogate.md). UMP retains its experimental API pending independent security review.
+
+The installation example above includes the incremental VOD API. Existing CTR-HMAC V2 applications can keep their current packager, media and player. See the [RC.5 release and upgrade notes / RC.5 发行与升级说明](doc/releases/v2.0.0-rc.5.md).
 
 This clear VOD example expects a trusted, continuous, zero-based local file of known duration, with video at FFprobe stream 0 and Chinese audio at stream 1. Use 64-bit PHP on POSIX with `proc_open`, FFmpeg (libx264 and AAC) and FFprobe on PATH. Supply a fresh immutable version ID, a `DeliverySink` and a URL resolver. The resolver receives `playlist` plus a track ID or `object` plus an object ID.
 

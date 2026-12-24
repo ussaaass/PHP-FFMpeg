@@ -1,8 +1,8 @@
 # E018：桌面软件音画同步测量
 # E018: Desktop software A/V synchronization measurement
 
-日期：2026-12-24。代码基线：`bd2dc79bfe6da924be334d6aed4a5bc4de8ce6fe`。环境：macOS ARM64、Chrome 159.0.8154.113、hls.js 1.7.3、FFmpeg 9.1、Node 24。
-Date: 2026-12-24. Code baseline: `bd2dc79bfe6da924be334d6aed4a5bc4de8ce6fe`. Environment: macOS ARM64, Chrome 159.0.8154.113, hls.js 1.7.3, FFmpeg 9.1 and Node 24.
+2026-12-24，`bd2dc79bfe6da924be334d6aed4a5bc4de8ce6fe`。macOS ARM64、Chrome 159.0.8154.113、hls.js 1.7.3、FFmpeg 9.1。同步运行未单独记录 Node 版本，Q6 回放为 26.15.0。
+2026-12-24, `bd2dc79bfe6da924be334d6aed4a5bc4de8ce6fe`. macOS ARM64, Chrome 159.0.8154.113, hls.js 1.7.3 and FFmpeg 9.1. The sync run did not record Node separately; Q6 recorded 26.15.0.
 
 问题：确认视频时间标记、音频脉冲、媒体时钟、切轨、拖动和 ABR 是否保持一致；区分媒体时钟同步与扬声器到屏幕的物理延迟。
 Question: Check whether video markers, audio pulses, media clocks, switching, seeking and ABR remain aligned, while distinguishing media-clock synchronization from physical speaker-to-screen latency.
@@ -19,8 +19,8 @@ Result: the 42.36-second media-clock synchronization range was `-15 ms` to `+24 
 直接时间轴验证通过：6 条轨道、26 个分片、2199 个包；H.264/HEVC 的 25 FPS 和 30000/1001 FPS、两种 `trun` 偏移格式均通过，AAC 48 kHz 和 44.1 kHz 的有效样本与尾部填充按索引核对。网络故障、授权绑定、保护失败和 CDN 生命周期场景也通过。
 Direct timeline validation passed for six tracks, 26 fragments and 2199 packets. H.264/HEVC at 25 FPS and 30000/1001 FPS with both `trun` offset forms passed; 48 kHz and 44.1 kHz AAC valid samples and tail padding matched the index. Network faults, authorization binding, protection failures and CDN lifecycle scenarios also passed.
 
-限制：浏览器报告的 `AudioContext.outputLatency` 约为 `168–190 ms`，它是浏览器输出路径估计值，不能证明扬声器到屏幕的物理延迟，也不能替代示波器、光电传感器或麦克风的外部测量。该证据不覆盖 Android、iOS、Safari 移动端、真实显示器、真实扬声器、蓝牙设备或生产 CDN。
-Limitations: the browser-reported `AudioContext.outputLatency` was about `168–190 ms`. It is an estimated browser output-path value and cannot establish physical speaker-to-screen latency or replace an oscilloscope, photodiode or microphone measurement. This evidence does not cover Android, iOS, mobile Safari, a physical display, a physical speaker, Bluetooth devices or a production CDN.
+限制：`graph` 为音频图时间相对预计显示时间的差值。`getOutputTimestamp()` 推算的输出偏差与 `AudioContext.outputLatency` 是不同指标。两者均不能证明真实显示器与扬声器或蓝牙设备的物理同步。
+Limits: `graph` compares audio graph time to expected video display time. The offset derived from `getOutputTimestamp()` differs from `AudioContext.outputLatency`. Neither establishes physical sync between the display and a speaker or Bluetooth device.
 
 结论：桌面软件媒体时钟、容器时间轴和实验播放器同步通过；D 类外部物理同步与移动设备验收仍保持未完成，不能据此批准正式生产版。
 Conclusion: desktop software media-clock, container-timeline and experimental-player synchronization passed. D-class external physical synchronization and mobile-device acceptance remain incomplete, so this evidence cannot approve a production release.
