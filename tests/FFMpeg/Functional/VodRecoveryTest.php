@@ -6,6 +6,7 @@ namespace Tests\FFMpeg\Functional;
 
 use FFMpeg\Format\Hls\Vod\{ClosedUnit, RecoveryJournal, ReleasePlan, SealedObjectSink, TranscodePlan, VodPackager, VodTranscoder};
 use PHPUnit\Framework\TestCase;
+use FFMpeg\Format\Hls\Vod\TranscodeCompiler;
 use Symfony\Component\Process\Process;
 
 final class VodRecoveryTest extends TestCase
@@ -55,6 +56,35 @@ final class VodRecoveryTest extends TestCase
             function ($json) { $this->records[] = $json; },
             fn ($id) => ['lengthBytes' => strlen($this->objects[$id]), 'sha256' => hash('sha256', $this->objects[$id])],
             fn ($id, $offset, $length) => substr($this->objects[$id], $offset, $length - (int) $short), resumeEncoding: $resume, seekVideo: $seek);
+    }
+
+    public function testRecoveryPinsLookaheadAndRejectsMixedBindings(): void
+    {
+        $plan = TranscodePlan::create('resume')->source($this->source)->segmentDuration(1)->video('v', 'h264', 90, 150000)->joinInit();
+        $runner = new VodTranscoder();
+        $spec = $plan->definition();
+        [$release, $jobs, $prefix] = (new TranscodeCompiler())->compile($spec, realpath($this->source),
+            $runner->probe($this->source)['streams'], 2, true, 33554432);
+        $binding = fn ($jobs) => hash('sha256', json_encode([hash_file('sha256', $this->source), $release->versionId(),
+            $release->tracks(), $release->layout(), $release->joinInit(), $release->limit(),
+            [true, true, 'clear', 1, [], [$spec, $prefix, $jobs, 'ffmpeg']]], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
+        $old = $binding($jobs);
+        array_push($jobs['v']['arguments'], '-x264-params', 'sync-lookahead=0');
+        $runner->run($plan, $this->sink(), journal: $this->journal());
+        $row = json_decode($this->records[0], true, 8, JSON_THROW_ON_ERROR);
+        self::assertSame($binding($jobs), $row[1]);
+        $row[1] = $old;
+        $this->records[0] = json_encode($row, JSON_THROW_ON_ERROR);
+        $mixed = $this->records;
+        $this->records = [$mixed[0]];
+        $this->objects = [$row[3] => $this->objects[$row[3]]];
+        $runner->run($plan, $this->sink(), journal: $journal = $this->journal(resume: true));
+        self::assertTrue($journal->usesLegacyEncoding());
+        self::assertSame($old, json_decode($this->records[1], true, 8, JSON_THROW_ON_ERROR)[1]);
+        $this->records = $mixed;
+        $this->expectException(\UnexpectedValueException::class);
+        $this->expectExceptionMessage('Invalid recovery binding');
+        $runner->run($plan, $this->sink(), journal: $this->journal());
     }
 
     public function testVideoSeekPreservesFractionalFpsGrid(): void

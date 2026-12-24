@@ -29,16 +29,16 @@ jobs:
                   ffmpeg -version | grep '^ffmpeg version 6\.1\.1'
                   composer update --prefer-stable --prefer-dist --no-interaction
             - name: Compare recovery receipts
-              run: php tests/diagnostics/recovery.php "$RUNNER_TEMP/recovery" 16 2
+              run: time php tests/diagnostics/recovery.php "$RUNNER_TEMP/recovery" 32 2
             - name: Compare frames, packets and boxes
               if: ${{ !cancelled() }}
               run: node tests/diagnostics/recovery-inspect.mjs "$RUNNER_TEMP/recovery"
-            - name: Repeat fixed-input encoding
+            - name: Compare single-thread recovery on the same input
               if: ${{ !cancelled() }}
-              run: node tests/diagnostics/recovery-encoder.mjs "$RUNNER_TEMP/recovery" 8
-            - name: Compare pre-encoder frames and concurrent H.264 streams
+              run: time php tests/diagnostics/recovery.php "$RUNNER_TEMP/recovery/single" 32 1 "$RUNNER_TEMP/recovery/input.mp4"
+            - name: Inspect single-thread output
               if: ${{ !cancelled() }}
-              run: node tests/diagnostics/recovery-pipeline.mjs "$RUNNER_TEMP/recovery" 48
+              run: node tests/diagnostics/recovery-inspect.mjs "$RUNNER_TEMP/recovery/single"
             - uses: actions/upload-artifact@v6
               if: ${{ !cancelled() }}
               with:

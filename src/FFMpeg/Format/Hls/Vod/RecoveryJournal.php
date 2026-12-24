@@ -8,6 +8,7 @@ namespace FFMpeg\Format\Hls\Vod;
 final class RecoveryJournal
 {
     private ?string $binding = null;
+    private bool $legacyEncoding = false;
     private int $position = 0;
     private \Closure $append;
     private \Closure $receipt;
@@ -59,15 +60,25 @@ final class RecoveryJournal
     }
 
     /** @internal */
-    public function open(ReleasePlan $plan, array $settings): \Generator
+    public function usesLegacyEncoding(): bool { return $this->legacyEncoding; }
+
+    /** @internal */
+    public function open(ReleasePlan $plan, array $settings, ?array $legacySettings = null): \Generator
     {
         if ($this->binding !== null) throw new \LogicException('Recovery journal already opened.');
-        $this->binding = hash('sha256', json_encode([$this->sourceSha256, $plan->versionId(), $plan->tracks(),
-            $plan->layout(), $plan->joinInit(), $plan->limit(), $settings], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
+        $bind = fn (array $values) => hash('sha256', json_encode([$this->sourceSha256, $plan->versionId(), $plan->tracks(),
+            $plan->layout(), $plan->joinInit(), $plan->limit(), $values], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
+        $this->binding = $bind($settings);
         foreach ($this->records as $json) {
             if ($this->position >= $this->expectedRecords) throw new \UnexpectedValueException('Extra checkpoint record.');
             if (!is_string($json) || strlen($json) > $this->maxRecordBytes) throw new \LengthException('Invalid checkpoint size.');
             $row = json_decode($json, true, 8, JSON_THROW_ON_ERROR);
+            // Only the first committed record can select the pre-upgrade encoder settings.
+            if (!$this->position && $legacySettings !== null && ($row[1] ?? null) !== $this->binding
+                && ($row[1] ?? null) === $bind($legacySettings)) {
+                $this->binding = $row[1];
+                $this->legacyEncoding = true;
+            }
             if (!is_array($row) || array_keys($row) !== [0, 1, 2, 3, 4, 5] || $row[0] !== 1
                 || $row[1] !== $this->binding || $row[2] !== $this->position++ || !is_string($row[3])
                 || !is_array($row[4]) || !is_array($row[5]) || !$row[5]) {

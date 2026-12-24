@@ -27,7 +27,7 @@ final class PackagingSession
     public function __construct(private ReleasePlan $plan, private DeliverySink $sink, private FragmentProbe $probe,
         private ?KeyMaterial $key = null, private array $custom = [], private int $revision = 1, private bool $nativeTiming = false,
         private bool $resolveVideoCodec = false, private array $hardware = [], private ?RecoveryJournal $journal = null,
-        array $encoding = [], ?callable $cancelled = null)
+        array $encoding = [], ?callable $cancelled = null, ?array $legacyEncoding = null)
     {
         if (!in_array($revision, [1, 2], true) || ($revision === 2 && !$key)) {
             throw new \InvalidArgumentException('Unknown descriptor revision or missing key.');
@@ -39,9 +39,10 @@ final class PackagingSession
             $this->open[$id] = ['group' => 0, 'size' => 0, 'count' => 0];
         }
         if ($journal) {
-            $settings = [$nativeTiming, $resolveVideoCodec, $key ? UnitProtector::PROFILE : 'clear', $revision, $custom, $encoding];
+            $settings = [$nativeTiming, $resolveVideoCodec, $key ? UnitProtector::PROFILE : 'clear', $revision, $custom];
             $this->restoring = true;
-            foreach ($journal->open($plan, $settings) as [$object, $receipt, $units]) {
+            $legacy = $legacyEncoding === null ? null : [...$settings, $legacyEncoding];
+            foreach ($journal->open($plan, [...$settings, $encoding], $legacy) as [$object, $receipt, $units]) {
                 $this->restore($object, $receipt, $units, $cancelled);
             }
             $this->restoring = false;

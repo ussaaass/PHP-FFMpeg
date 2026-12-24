@@ -66,8 +66,12 @@ $threads = (int) ($argv[3] ?? 2);
 if ($iterations < 2 || empty($argv[1]) || !mkdir($argv[1], 0700) || !chdir($argv[1])) {
     throw new InvalidArgumentException('Usage: php recovery.php NEW_DIRECTORY [iterations >= 2] [threads]');
 }
-(new Process(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=25',
-    '-t', '8.36', '-c:v', 'libx264', '-g', '25', 'input.mp4']))->mustRun();
+if (isset($argv[4])) {
+    if (!copy($argv[4], 'input.mp4')) throw new RuntimeException('Cannot reuse synthetic source.');
+} else {
+    (new Process(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=25',
+        '-t', '8.36', '-c:v', 'libx264', '-g', '25', 'input.mp4']))->mustRun();
+}
 echo PHP_VERSION, ' ', php_uname('m'), ' ', strtok((new Process(['ffmpeg', '-version']))->mustRun()->getOutput(), "\n"),
     ' source=', hash_file('sha256', 'input.mp4'), " threads=$threads\n";
 $plan = TranscodePlan::create('seek')->source(realpath('input.mp4'))->frameRate(30000, 1001)

@@ -261,11 +261,22 @@ final class VodTranscoder
             if (!$passed) throw new \RuntimeException('VideoToolbox trial failed for '.implode(', ', array_keys($group)).'.');
         }
         $resume = $journal?->resumeEncoding();
+        $encoding = [$spec, $prefix, $jobs, $this->ffmpeg];
+        $legacy = null;
+        if ($journal) {
+            $jobs = self::recoveryJobs($jobs, $resources['encoderThreads']);
+            if ($jobs !== $encoding[2]) {
+                $legacy = $encoding;
+                $encoding[2] = $jobs;
+            }
+        }
         $session = new PackagingSession($release, $sink, new FragmentProbe($this->ffprobe), $key, $custom, $revision, true, true,
-            $prepared['hardware'], $journal, [$spec, $prefix, $jobs, $this->ffmpeg], $check);
+            $prepared['hardware'], $journal, $encoding, $check, $legacy);
+        if ($journal?->usesLegacyEncoding()) $jobs = $legacy[2];
         $isolated = $resources['isolatedTrack'];
         if ($resume) {
             [, $jobs, $prefix, $restartInfo] = (new TranscodeCompiler())->compile(...array_merge($prepared['compileArgs'], [$session, $journal->seekVideo()]));
+            if (!$journal->usesLegacyEncoding()) $jobs = self::recoveryJobs($jobs, $resources['encoderThreads']);
             if ($journal->seekVideo()) $resources['videoSeekSeconds'] = $restartInfo['videoSeekSeconds'];
             if ($isolated !== null && !isset($jobs[$isolated])) $isolated = null;
             if ($isolated !== null && count($jobs) === 1) $prefix = null;
@@ -276,5 +287,16 @@ final class VodTranscoder
             $this->memoryStagingBytes, $padding, $prepared['gate']);
         return $session->finish(0, true) + ['peakStagingBytes' => $peak, 'encoderProcesses' => $resources['encoderProcesses']]
             + array_intersect_key($resources, ['copyFallbacks' => true, 'videoSeekSeconds' => true]);
+    }
+
+    private static function recoveryJobs(array $jobs, array $threads): array
+    {
+        foreach ($jobs as $id => $job) {
+            if ($threads[$id] > 1 && in_array('libx264', $job['arguments'], true)) {
+                // Avoid asynchronous lookahead variance while retaining frame threading.
+                array_push($jobs[$id]['arguments'], '-x264-params', 'sync-lookahead=0');
+            }
+        }
+        return $jobs;
     }
 }
