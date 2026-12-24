@@ -15,6 +15,8 @@ root=$(mktemp -d)
 php tests/diagnostics/recovery.php "$root/run" 8 2
 node tests/diagnostics/recovery-inspect.mjs "$root/run"
 node tests/diagnostics/recovery-encoder.mjs "$root/run" 8
+node tests/diagnostics/recovery-encoder.mjs "$root/run" 160 --isolated
+node tests/diagnostics/recovery-stress.mjs "$root/run" 16
 ```
 
 PHP 参数为输出目录、各恢复组重复次数、线程数。用同一 8.36 秒、25 FPS 源转为 30000/1001 FPS 的两档 H.264。共享解码、逐轨解码和隔离最高档各自跑一次 A 连续编码，保留高档前六段、低档前四段。每次从相同前缀启动 B 从头重放、C 从头解码后重启、D 先定位再重启。要求 A=B、C=D、同组重复一致。A 与 C 的新片允许不同，详见[规格 O7～O10](../specs/SDD-20261222-vod-sdk-review.md)。
@@ -31,3 +33,18 @@ macOS ARM64, PHP 8.5.13, FFmpeg 9.1: eight repeats per recovery group at two thr
 
 固定 131 帧低档 YUV，13 种配置各重复 8 次：H.264 目标码率下 1、2、4、8 线程，另测 CRF、H.265 和七种替代输入帧率。同配置输出稳定，线程数变化可改变输出。该实验只改变固定帧的输入时钟，不验证各帧率的 Seek。原转码与恢复专项通过 39 项、388 个断言。
 With 131 fixed low YUV frames, 13 configurations ran eight times each: target-bitrate H.264 with one, two, four or eight threads, plus CRF, H.265 and seven alternate input rates. Results were stable within configurations; changing thread count could change output. This varies the clock on fixed frames and does not test seek at each rate. Existing transcoder and recovery suites passed 39 tests with 388 assertions.
+
+## Linux 复现
+## Linux reproduction
+
+Ubuntu 24.04 ARM64、PHP 8.3.6、系统 Symfony Process、FFmpeg 6.1.1：双线程每组重复五次，48 次 SDK 调用通过。以下 x86-64 结果使用 Ubuntu 24.04、PHP 8.5、稳定依赖和 FFmpeg 6.1.1。不同环境的编码字节不做横向相等要求。
+Ubuntu 24.04 ARM64, PHP 8.3.6, system Symfony Process and FFmpeg 6.1.1 passed 48 SDK calls with five repeats per recovery group at two threads. The x86-64 results below use Ubuntu 24.04, PHP 8.5, stable dependencies and FFmpeg 6.1.1. Byte equality across environments is not required.
+
+[首轮](https://github.com/ussaaass/PHP-FFMpeg/actions/runs/51620803409)隔离最高档的 B 组第 13 次因重放前缀不匹配中止。[第二轮](https://github.com/ussaaass/PHP-FFMpeg/actions/runs/51622904865)保留失败并继续，147 次调用有 6 次异常。失败计数 10 包含重复基准比较。隔离最高档 B 组两次前缀校验失败；独立解码 B 组两次仅低档片 7 不同，首个不同显示帧 210。两者均未使用 Seek。
+The [first run](https://github.com/ussaaass/PHP-FFMpeg/actions/runs/51620803409) stopped on the thirteenth isolated-highest B replay due to a prefix mismatch. The [second run](https://github.com/ussaaass/PHP-FFMpeg/actions/runs/51622904865) retained failures and continued, with six anomalous calls out of 147. The failure counter of ten includes duplicate baseline comparisons. Two isolated-highest B calls failed prefix checks. Two independent B calls differed only in low fragment 7, starting at presentation frame 210. Neither path used seek.
+
+另外两次为逐轨 D 组第 9、16 次，低档片 6～8 长度为 19201、20318、7857。C 组三片与原 CI 基准的 SHA-256 全部一致，D 组片 6、8 与原 CI 异常摘要一致，片 7 比原异常少 7 字节。首个不同包与显示帧索引均为 205，30 个包和 35 个解码帧不同，时间轴相同。仅容器字段差异无法解释这一结果。
+The other two calls were independent D trials 9 and 16, with low fragments 6 through 8 measuring 19201, 20318 and 7857 bytes. All three C digests matched the original CI baseline. D fragments 6 and 8 matched the original anomalous digests; fragment 7 was seven bytes shorter than the original anomaly. The first differing packet and presentation frame were both at index 205, with 30 packets and 35 decoded frames differing and matching timelines. Container fields alone cannot explain this result.
+
+固定 YUV 的 50 FPS 双线程 H.264 在独立进程中出现不同裸码流。单进程八路并行实验中，两种输入长度和三种线程配置各 128 次输出在组内一致。独立进程与并行编码上下文应分别测量。上述结果不能单独归因于某个线程选项，禁止放宽已确认前缀校验。
+Fixed YUV at 50 FPS produced different raw H.264 streams in separate two-thread processes. In the eight-way single-process test, both input lengths and all three thread settings matched within their respective 128 trials. Measure fresh processes and concurrent encoder contexts separately. These results alone do not isolate a thread option. Keep strict checkpoint prefix checks.
