@@ -20,6 +20,21 @@ export interface VodAacTiming {
   lastSequence: number;
 }
 
+export interface ExternalSubtitleTrack {
+  id: string;
+  language: string;
+  label: string;
+  forced: boolean;
+  sdh: boolean;
+  cueCount: number;
+}
+
+export function attachSubtitles(video: HTMLVideoElement, tracks: readonly ExternalSubtitleTrack[],
+  load: (id: string, signal: AbortSignal) => Promise<string>): {
+    select(id: string | null): Promise<void>;
+    dispose(): void;
+  };
+
 export function vodAacConfig(Hls: typeof import('hls.js').default, selection: {
   tracks: readonly VodAacTiming[];
   audioOnly?: boolean;

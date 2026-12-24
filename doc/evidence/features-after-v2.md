@@ -22,6 +22,9 @@ F06 integration: 735 PHPUnit tests, 2537 assertions, eight known skips. Chrome s
 `feat/f07-motion`：[F07 动态预览](../specs/SDD-20261224-f07-motion.md) 用上述三帧生成 6 秒无音轨 MP4（320×180，15 fps，91,479 字节）。`MotionPreviewTest` 验证首帧、顺序、禁区、尾界、体积和损坏输入。`ffmpeg-full` 下三项预览套件共 21 项、122 个断言。默认版本全量 741 项、2592 个断言、8 项既有跳过。Chrome `npm run test:motion` 验证播放像素、触摸、模拟拒绝自动播放、授权失败和资源释放。真机待验，未发行。
 `feat/f07-motion`: [F07 motion previews](../specs/SDD-20261224-f07-motion.md) produced a six-second video-only MP4 from those times (320×180, 15 fps, 91,479 bytes). `MotionPreviewTest` checks first frame, order, exclusions, tail, size and damaged input. The three preview suites passed 21 tests and 122 assertions under `ffmpeg-full`. Default build: 741 tests, 2592 assertions, eight known skips. Chrome `npm run test:motion` checked playback pixels, touch, simulated autoplay denial, authorization failure and disposal. Physical devices pending. Unreleased.
 
+`feat/f11-subtitles`：[F11 外置字幕](../specs/SDD-20261224-f11-subtitles.md) 支持 UTF-8 SRT 和 WebVTT。`SubtitleConverterTest` 5 项、27 个断言通过。Chrome `npm run test:subtitles` 在三段各 2 秒的明文 HLS 上验证中文跨段、偏移、强制与听障标记、切换、关闭、拒绝加载、迟到响应和销毁。内嵌提取、图形字幕、真机和部署鉴权未验；尚未发行。
+`feat/f11-subtitles`: [F11 external subtitles](../specs/SDD-20261224-f11-subtitles.md) supports UTF-8 SRT and WebVTT. `SubtitleConverterTest` passed five tests with 27 assertions. Chrome `npm run test:subtitles` checked spanning Chinese cues, offsets, forced and SDH flags, switching, disabling, denial, stale responses and disposal on three two-second clear HLS segments. Embedded extraction, bitmap subtitles, devices and deployment authorization remain unverified. Unreleased.
+
 ## 发行基线与后续计划
 ## Release baseline and next steps
 

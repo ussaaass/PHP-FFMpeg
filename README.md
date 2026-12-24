@@ -90,6 +90,21 @@ Run separately on trusted immutable local inputs and clear outputs. This scans p
 
 See [F04 thresholds and limitations](doc/specs/SDD-20261224-f04-quality.md) before using the advisory signals.
 
+## External subtitles (unreleased)
+
+```php
+$result = (new FFMpeg\Subtitle\SubtitleConverter())->convert(
+    $subtitleText, 'srt', id: 'zh', language: 'zh-Hans', label: '中文',
+    durationMs: 120000, offsetMs: 250, forced: false, sdh: false
+);
+$tracks[] = $result['track'];
+$webvtt = $result['webvtt'];
+```
+
+Convert each authorized UTF-8 `srt` or `webvtt` resource separately (4 MiB input, 50,000 cues, up to 24 hours of video). Use unique IDs and a continuous zero-based timeline. Positive offsets delay display. Keep overlapping and segment-spanning cues intact. Check `warnings`, `clipped` and `dropped` before publishing. Empty results or malformed timing throw. This text subset removes common markup, styling, positioning and cue identifiers. It does not extract embedded subtitles or process timestamp-mapped HLS subtitle fragments.
+
+Deliver `track` metadata to the [player](player/README.md#external-subtitles). Store the returned plaintext `webvtt` separately with the correct video version and authorize every request. See [F11](doc/specs/SDD-20261224-f11-subtitles.md).
+
 ## Incremental VOD SDK
 
 Version 2.0.0 includes UMP packaging, player and Worker source. UMP is opt-in; its API and format remain experimental. Independent security review is pending. See [RustFS deployment acceptance](doc/evidence/E019-rustfs-deployment-surrogate.md).
