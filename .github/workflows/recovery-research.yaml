@@ -28,20 +28,5 @@ jobs:
                   sudo apt-get -o Acquire::Retries=3 install -y ffmpeg
                   ffmpeg -version | grep '^ffmpeg version 6\.1\.1'
                   composer update --prefer-stable --prefer-dist --no-interaction
-            - name: Compare recovery receipts
-              run: time php tests/diagnostics/recovery.php "$RUNNER_TEMP/recovery" 32 2
-            - name: Compare frames, packets and boxes
-              if: ${{ !cancelled() }}
-              run: node tests/diagnostics/recovery-inspect.mjs "$RUNNER_TEMP/recovery"
-            - name: Compare single-thread recovery on the same input
-              if: ${{ !cancelled() }}
-              run: time php tests/diagnostics/recovery.php "$RUNNER_TEMP/recovery/single" 32 1 "$RUNNER_TEMP/recovery/input.mp4"
-            - name: Inspect single-thread output
-              if: ${{ !cancelled() }}
-              run: node tests/diagnostics/recovery-inspect.mjs "$RUNNER_TEMP/recovery/single"
-            - uses: actions/upload-artifact@v6
-              if: ${{ !cancelled() }}
-              with:
-                  name: recovery-synthetic
-                  path: ${{ runner.temp }}/recovery
-                  retention-days: 5
+            - name: Check two interruptions per thread setting
+              run: php tests/diagnostics/recovery-long.php "$RUNNER_TEMP/long.mp4"
