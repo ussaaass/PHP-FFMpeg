@@ -22,7 +22,10 @@ final class CoverSelector
         if ($limit < 1 || $limit > 10 || min($width, $height) < 16 || max($width, $height) > 4096 || $width % 2 || $height % 2) {
             throw new \InvalidArgumentException('Expected 1–10 covers and even dimensions from 16 to 4096.');
         }
-        [$index, $durationMs, $extension] = PreviewInput::inspect($path, $directory, $format, $this->ffprobe, $this->ffmpeg, $this->timeout);
+        [$index, $durationMs, $extension] = PreviewInput::inspect($path, $directory, $format, $this->ffprobe, $this->ffmpeg,
+            $this->timeout, allowJpegFallback: true);
+        $fallback = $format === 'webp' && $extension === 'jpg';
+        if ($fallback) $format = 'jpeg';
         if ($manualMs !== null && ($manualMs < 0 || $manualMs >= $durationMs)) {
             throw new \InvalidArgumentException('Manual time outside the video.');
         }
@@ -55,6 +58,7 @@ final class CoverSelector
                 $frame = substr($pixels, $i * self::FRAME_BYTES, self::FRAME_BYTES);
                 $candidate = self::assess($frame, $timeMs, $durationMs, $video['intervals']);
                 if ($manualMs === null && $candidate['warnings']) continue;
+                if ($fallback) $candidate['warnings'][] = 'webp_unavailable';
                 if ($manualMs !== null) $candidate['reasons'][] = 'manual';
                 $ranked[] = compact('file', 'timeMs') + $candidate;
             }

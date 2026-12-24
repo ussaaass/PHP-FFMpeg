@@ -146,6 +146,8 @@ Use a trusted immutable local file up to 24 hours long. Both modes run [full qua
 
 Automatic selection returns up to the limit, possibly `[]`. Manual selection returns one frame at or after the target on the millisecond timeline, retaining `warnings`. An out-of-range request or a target after the last available frame throws. Inspect `metrics` and `warnings` alongside the 0–100 technical score. See [F06 criteria](doc/specs/SDD-20261224-f06-covers.md).
 
+For WebP covers, FFmpeg must be built with `libwebp`. On Homebrew, install `ffmpeg-full` and pass its binaries to `new FFMpeg\Preview\CoverSelector('/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg', '/opt/homebrew/opt/ffmpeg-full/bin/ffprobe')` (adjust the prefix with `brew --prefix ffmpeg-full`). When the encoder is missing or its trial fails, a WebP request emits one `E_USER_WARNING` and falls back to JPEG. Use the returned `.jpg` filenames and check `warnings` for `webp_unavailable`. JPEG requests do not probe WebP.
+
 ## Seek previews (unreleased)
 
 ```php

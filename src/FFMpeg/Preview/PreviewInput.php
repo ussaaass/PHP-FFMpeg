@@ -11,7 +11,8 @@ use FFMpeg\Inspection\MediaInspector;
 final class PreviewInput
 {
     /** @return array{int, int, string} Absolute stream index, duration in milliseconds and file extension. */
-    public static function inspect(string $path, string $directory, string $format, string $ffprobe, string $ffmpeg, float $timeout): array
+    public static function inspect(string $path, string $directory, string $format, string $ffprobe, string $ffmpeg, float $timeout,
+        bool $allowJpegFallback = false): array
     {
         if (!in_array($format, ['jpeg', 'webp'], true) || $directory === '' || str_contains($directory, '://')
             || !is_dir(dirname($directory)) || file_exists($directory) || is_link($directory)) {
@@ -29,7 +30,9 @@ final class PreviewInput
             throw new \UnexpectedValueException('Expected a timed video up to 24 hours.');
         }
         if ($format === 'webp' && (new FFMpegCapabilities([$ffmpeg]))->inspect(true)['trials']['libwebp']['status'] !== 'passed') {
-            throw new \RuntimeException('WebP encoding and readback required.');
+            if (!$allowJpegFallback) throw new \RuntimeException('WebP encoding and readback required.');
+            trigger_error('FFmpeg libwebp unavailable or WebP trial failed; generating JPEG covers instead.', E_USER_WARNING);
+            $format = 'jpeg';
         }
         return [$video['index'], (int) round($seconds * 1000), $format === 'jpeg' ? 'jpg' : 'webp'];
     }

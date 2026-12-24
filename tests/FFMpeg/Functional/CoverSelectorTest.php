@@ -164,11 +164,44 @@ final class CoverSelectorTest extends TestCase
     public function testWebpCapability(): void
     {
         $path = $this->clip('testsrc2=s=160x90:r=10:d=2');
-        if ((new FFMpegCapabilities())->inspect(true)['trials']['libwebp']['status'] !== 'passed') {
-            $this->expectException(\RuntimeException::class);
-            $this->expectExceptionMessage('WebP encoding and readback required');
+        $available = (new FFMpegCapabilities())->inspect(true)['trials']['libwebp']['status'] === 'passed';
+        $this->checkWebp(new CoverSelector(), $path, $available);
+    }
+
+    public function testMissingWebpWarnsOnceAndKeepsAutomaticCandidates(): void
+    {
+        $path = $this->clip('testsrc2=s=160x90:r=10:d=4');
+        $tool = $this->root.'/encoder';
+        file_put_contents($tool, <<<'SH'
+#!/bin/sh
+case "$*" in
+  *-encoders*) ffmpeg "$@" | grep -v libwebp ;;
+  *) exec ffmpeg "$@" ;;
+esac
+SH);
+        chmod($tool, 0700);
+        $this->checkWebp(new CoverSelector($tool), $path, false, null);
+    }
+
+    private function checkWebp(CoverSelector $selector, string $path, bool $available, ?int $manualMs = 500): void
+    {
+        $warnings = [];
+        set_error_handler(static function ($level, $message) use (&$warnings) {
+            $warnings[] = $message;
+            return true;
+        }, E_USER_WARNING);
+        try {
+            $covers = $selector->generate($path, $this->root.'/webp', format: 'webp', manualMs: $manualMs);
+        } finally {
+            restore_error_handler();
         }
-        $covers = (new CoverSelector())->generate($path, $this->root.'/webp', format: 'webp', manualMs: 500);
-        self::assertSame('cover-000000500.webp', $covers[0]['file']);
+        self::assertCount($available ? 0 : 1, $warnings);
+        if (!$available) self::assertStringContainsString('libwebp', $warnings[0]);
+        self::assertNotEmpty($covers);
+        foreach ($covers as $cover) {
+            self::assertStringEndsWith($available ? '.webp' : '.jpg', $cover['file']);
+            self::assertSame($available ? 'image/webp' : 'image/jpeg', getimagesize($this->root.'/webp/'.$cover['file'])['mime']);
+            self::assertSame(!$available, in_array('webp_unavailable', $cover['warnings'], true));
+        }
     }
 }
