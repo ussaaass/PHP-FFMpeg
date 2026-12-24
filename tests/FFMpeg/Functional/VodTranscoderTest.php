@@ -81,6 +81,39 @@ final class VodTranscoderTest extends TestCase
         self::assertSame([144000, 100800, 64000, 800000], array_column($plan->definition()['outputs'], 'bitrate'));
     }
 
+    public function testExplainUsesActualBoundariesAndNeverMutatesThePlan(): void
+    {
+        $runner = new VodTranscoder(autoThreads: true, maxEncoderThreads: 3);
+        $plan = TranscodePlan::create('rev')->source($this->path)->segmentDuration(3.2)
+            ->video('top', 'h264', 360, 5000000)->video('low', 'h264', 180, 400000)
+            ->audio('en', 1, 'en', channels: 1);
+        $before = $plan->definition();
+        $advice = $runner->explain($plan, ['aac'], ['encoders' => []]);
+        self::assertSame('partial', $advice['strategy']);
+        self::assertSame(['gop_or_rate', 'video_format', 'copy_verified'], array_column($advice['tracks'], 'reason'));
+        self::assertSame([2, 1, 0], array_column($advice['tracks'], 'threads'));
+        self::assertSame(['target_codec', 'encoder_missing'], $advice['tracks']['top']['blockers']);
+        self::assertSame([], $advice['tracks']['en']['blockers']);
+        self::assertSame(['encoderThreads', 'encoderProcesses', 'isolatedTrack', 'copyFallbackReasons'], array_keys($advice['resources']));
+        self::assertArrayNotHasKey('compileArgs', $advice['resources']);
+        self::assertArrayNotHasKey('copyFallbacks', $advice['resources']);
+        self::assertSame($before, $plan->definition());
+        self::assertSame(1, $runner->resources($plan)['encoderThreads']['en']);
+    }
+
+    public function testExplainAudioMismatchAndStrictCopy(): void
+    {
+        $runner = new VodTranscoder();
+        $plan = TranscodePlan::create('rev')->source($this->path)->audio('a', 1, 'en', channels: 2);
+        $advice = $runner->explain($plan);
+        self::assertSame('transcode', $advice['strategy']);
+        self::assertSame('audio_format', $advice['tracks']['a']['reason']);
+        self::assertNull($advice['tracks']['a']['targetSupported']);
+        self::assertNull($advice['tracks']['a']['encoderListed']);
+        $this->expectException(\UnexpectedValueException::class);
+        $runner->explain($plan->video('strict', 'hevc', 360, 5000000, copy: true));
+    }
+
     public function testPreferredCopyReschedulesBeforeProtectedDelivery(): void
     {
         $runner = new VodTranscoder(isolateHighest: true, autoThreads: true, maxEncoderThreads: 3);
@@ -206,6 +239,7 @@ final class VodTranscoderTest extends TestCase
                 ->video('v', $codec, 180, 600000, copy: true)->audio('a', 1, 'en', channels: 1, copy: true)
                 ->singleFile()->joinInit();
             $runner = new VodTranscoder(maxEncoderThreads: 1, autoThreads: true);
+            self::assertSame('remux', $runner->explain($plan)['strategy']);
             self::assertSame(['v' => 0, 'a' => 0], $runner->resources($plan)['encoderThreads']);
             $sink = new class(8388608) extends SealedObjectSink {
                 public array $bytes = [];
