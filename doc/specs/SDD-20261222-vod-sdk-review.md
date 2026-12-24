@@ -367,6 +367,9 @@ $queue->runNext(static function ($execution) use ($runner, $plan, $sink, &$resul
 ### O1～O6. 未发布版本的对象恢复
 ### O1–O6. Object recovery for unpublished versions
 
+RC.2 后的变更：新建带日志的任务时，`VodTranscoder` 仅对实际分配多于一个编码线程的 `libx264` 输出加 `-x264-params sync-lookahead=0`，保留帧并行。此设置可增加耗时，不能保证所有编码环境逐字节一致。首条记录完整匹配旧绑定时，整次恢复沿用旧参数，仍可能发生重放差异。严格拒绝混合绑定或前缀不符；无法恢复时以新版本重启。见[实验记录](../evidence/recovery-consistency.md)。
+After RC.2, new journaled `VodTranscoder` jobs apply `-x264-params sync-lookahead=0` only to `libx264` outputs allocated more than one encoder thread. Frame threading remains enabled. Encoding can take longer and byte equality across all encoder environments is not guaranteed. An exact legacy binding on the first record retains the original settings throughout recovery, including the risk of replay differences. Mixed bindings and prefix mismatches still fail. Restart with a new version if recovery cannot proceed. See [experiments](../evidence/recovery-consistency.md).
+
 O1：第 2 节的默认重启策略仍适用。仅在显式传入 [RecoveryJournal](../../src/FFMpeg/Format/Hls/Vod/RecoveryJournal.php) 时允许继续同一未发布版本。每次尝试新建日志和接收端，调用方持有独占写权限，保证源、编码环境、参数、密钥和已确认对象不可变。高层分块核对整个本地文件的 SHA-256；低层由生产者验证有序源清单。记录绑定源摘要、版本、轨道、布局、时间模式、保护标识、描述修订、自定义值和高层编码参数。
 O1: The default restart policy in section 2 still applies. Only an explicit [RecoveryJournal](../../src/FFMpeg/Format/Hls/Vod/RecoveryJournal.php) permits continuing the same unpublished version. Create a fresh journal and sink per attempt. The caller holds exclusive write access and keeps the source, encoder environment, settings, key and confirmed objects immutable. The high-level API hashes the entire local file in chunks with SHA-256; low-level producers verify the ordered source manifest. Records bind the source digest, version, tracks, layout, timing mode, protection profile, descriptor revision, custom values and high-level encoding arguments.
 

@@ -64,3 +64,24 @@ Paired FFmpeg 6.1.1 processes using libx264 core 164 r3108 bypassed the SDK and 
 
 裸流对照定位到编码环节，未证明具体内部竞争原因。裸流后缀两个变体从局部帧 90 开始不同，SDK 的异常从局部帧 85 开始，不能将两者视为同一份输出。下一步应对新任务显式固定编码配置，验证完整 SDK 的多次恢复、长片、质量和吞吐后再决定是否采用。已有前缀不匹配继续拒绝，不覆盖已交付对象。
 Raw streams isolate variance at encoding without identifying a specific internal race. Raw suffix variants diverged at local frame 90 while the SDK anomaly started at local frame 85; the outputs are distinct. Evaluate explicitly pinned settings for new jobs through repeated SDK recovery, long inputs, quality and throughput before adoption. Keep rejecting mismatched prefixes and never overwrite delivered objects.
+
+## 修复验证
+## Fix validation
+
+`433b218e`：新建带恢复日志的软件 H.264 多线程任务使用 `sync-lookahead=0`。本地 macOS ARM64、FFmpeg 9.1 使用原失败输入 `ae43e1a7`，双线程三种模式共 30 次 SDK 调用通过。另用 `fa0f45d4` 生成逐轨双线程检查点，保留 10 个对象，升级后 B 与 A、D 与 C 回执分别相同。专项 40 项、393 个断言通过。`node player/test/vod-long.mjs --seek --compare` 的 32.36 秒四轨重复恢复通过，该预算每轨只分配一个线程。
+`433b218e` uses `sync-lookahead=0` for new journaled multithreaded software H.264 encodes. On macOS ARM64 with FFmpeg 9.1, input `ae43e1a7` passed 30 SDK calls across three modes at two threads. A separate independent two-thread checkpoint from `fa0f45d4` retained ten objects; after upgrade B receipts matched A and D matched C. Focused suites passed 40 tests and 393 assertions. `node player/test/vod-long.mjs --seek --compare` passed repeated recovery on four tracks over 32.36 seconds, with just one thread allocated per track.
+
+本机独立 FFmpeg 实验：20 秒 `testsrc2`，1280×720、30000/1001、libx264 fast、2 Mbps、闭合 GOP 30、场景切换阈值 0、2 个 B 帧。三种配置轮换顺序各跑三次，表中为墙钟和 CPU 时间（用户加系统）中位数，SSIM 与源比较。关闭异步前瞻在此样本耗时增加约 35%，不能外推到其他平台和内容。
+Local standalone FFmpeg benchmark: 20 seconds of `testsrc2`, 1280×720, 30000/1001, libx264 fast, 2 Mbps, closed GOP 30, scene threshold 0 and two B frames. Three runs per configuration in rotating order. Median elapsed and CPU (user plus system) times; SSIM against the source. Disabling asynchronous lookahead increased elapsed time by about 35% on this sample. Other platforms and content may differ.
+
+| Threads / lookahead | Elapsed (s) | CPU (s) | MP4 bytes | SSIM |
+|---|---:|---:|---:|---:|
+| 2 / default | 2.939 | 6.942 | 5058630 | 0.990554 |
+| 2 / sync-lookahead=0 | 3.974 | 6.805 | 5058630 | 0.990554 |
+| 1 / default | 6.253 | 6.503 | 5061670 | 0.990532 |
+
+本地临时双档实验：120.36 秒 `testsrc2`，320×180、25 FPS、源 GOP 25，逐轨转为 30000/1001，输出同短片。每轨 2、4、8 线程各自测试，在累计提交 75、155 个对象后中断，首次用 Seek 恢复，第二次分别用从头解码和 Seek 恢复。三种线程数各自的两次最终结果均为 242 个相同回执。此项未纳入 CI。
+Local ad hoc two-rendition test: 120.36 seconds of `testsrc2`, 320×180, 25 FPS, source GOP 25, independent decoding at 30000/1001 with the short test's output settings. With 2, 4 and 8 threads per rendition, interrupt after 75 and 155 cumulative commits. Seek after the first interruption, then compare full decoding and seek from the second checkpoint. Both final outputs had 242 identical receipts within each thread setting. This test is outside CI.
+
+[Ubuntu 24.04 x86-64 修复专项](https://github.com/ussaaass/PHP-FFMpeg/actions/runs/51628054585)使用 FFmpeg 6.1.1。双线程和单线程输入的 SHA-256 均为 `ae43e1a7b77b0aaee4b66bda761847ef94091a25f1e8126283c97cc4603b3905`，与之前复现故障的样本相同。各组三种模式、每种模式一次 A 和各 32 次 B/C/D，共 291 次调用，回执、帧、包和容器检查均通过。两组 SDK 步骤分别耗时 162、195 秒，包含解码和滤镜，单轮结果不能推算核心扩展效率。此环境未观察到必须强制单线程的情况。
+The [Ubuntu 24.04 x86-64 fix trial](https://github.com/ussaaass/PHP-FFMpeg/actions/runs/51628054585) used FFmpeg 6.1.1. Both runs matched the earlier failing source digest above. At two threads and one thread respectively, all three modes passed one A and 32 each of B/C/D per mode (291 calls per setting), including receipt, frame, packet and container checks. SDK steps took 162 and 195 seconds including decoding and filtering. A single trial does not establish core scaling. No forced single-thread fallback was needed in this environment.
