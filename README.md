@@ -76,6 +76,20 @@ This pins the fork's [v2.0.0 stable release](https://github.com/ussaaass/PHP-FFM
 
 See the [changelog](CHANGELOG.md), [acceptance boundaries](doc/compliance/compatibility-matrix.md) and [release and rollback checklist](doc/specs/SDD-20261221-fork-releases.md).
 
+## Media quality inspection (unreleased)
+
+```php
+$report = (new FFMpeg\Inspection\MediaQualityInspector())->inspect(
+    $localPath, expectedSeconds: 120.0, toleranceSeconds: 0.5
+);
+```
+
+Run separately on trusted immutable local inputs and clear outputs. This scans packets and decodes each audio and video track in its own FFmpeg process, so budget for multiple reads. The timeout applies per process. Omit `expectedSeconds` to skip duration comparison.
+
+`complete` means the checks ran. Review `durationMismatch` and the individual `streams` even then. `incomplete` means evidence is missing; check `failures` and retry as appropriate. `blocked` requires an explicit corrupt packet flag. The application decides whether to publish. No source path, metadata tags or command output are included in the report.
+
+See [F04 thresholds and limitations](doc/specs/SDD-20261224-f04-quality.md) before using the advisory signals.
+
 ## Incremental VOD SDK
 
 Version 2.0.0 includes UMP packaging, player and Worker source. UMP is opt-in; its API and format remain experimental. Independent security review is pending. See [RustFS deployment acceptance](doc/evidence/E019-rustfs-deployment-surrogate.md).

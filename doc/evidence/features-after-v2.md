@@ -10,6 +10,9 @@
 `feat/f03-storyboard`：`StoryboardTest` 与播放器 `npm run test:storyboard` 已通过。23 秒样例得到两页 JPEG、五段索引，尾段 3 秒。桌面 Chrome 验证像素、跨页、淘汰、迟到响应、拒绝加载、模拟触摸和销毁。未发布；真机和部署鉴权由接入方独立验收。
 `feat/f03-storyboard`: `StoryboardTest` and player `npm run test:storyboard` passed. A 23-second clip produced two JPEG sheets and five cues with a three-second tail. Desktop Chrome checked pixels, transitions, eviction, stale responses, denial, simulated touch and disposal. Unreleased; verify devices and deployment authorization separately.
 
+`feat/f04-quality`：[F04 质检](../specs/SDD-20261224-f04-quality.md) 在 `MediaQualityInspectorTest` 通过 7 项、37 个断言。三组正常对照无误阻断，隔行推测仍有误报，生产样本待验证。未发布。
+`feat/f04-quality`: [F04 QC](../specs/SDD-20261224-f04-quality.md) passed seven `MediaQualityInspectorTest` cases with 37 assertions. No false blocks on three controls. Interlace estimates had false positives; production samples remain unverified. Unreleased.
+
 ## 发行基线与后续计划
 ## Release baseline and next steps
 
