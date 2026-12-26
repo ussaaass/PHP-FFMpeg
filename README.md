@@ -974,6 +974,12 @@ Music: "Siesta" by Jahzzar
 From the Free Music Archive
 [CC BY SA](https://creativecommons.org/licenses/by-sa/3.0/)
 
+## F21 编码器基准测试
+## F21 Encoder benchmarks
+
+使用 [PHP 示例](experiments/f21/example.php)或 [CLI](experiments/f21/benchmark.php) 测量同一参考的吞吐、资源和质量。先读[设备结果与限制](doc/evidence/F21.md)，再比较实际码率、质量和并发。不会自动更改生产配置。
+Use the [PHP example](experiments/f21/example.php) or [CLI](experiments/f21/benchmark.php) to measure throughput, resources and quality against one reference. Read [device results and limits](doc/evidence/F21.md) before comparing measured rates, quality and concurrency. Production settings never change automatically.
+
 ## F20 硬编和软件重试
 ## F20 hardware and software retry
 

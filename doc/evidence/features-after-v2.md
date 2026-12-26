@@ -4,6 +4,9 @@
 2026-12-24，基线 [v2.0.0](../releases/v2.0.0-readiness.md) `c5fa7ac9`。按已发行接口统计，保留[原始验收问题](features-after-rc3.md)。以下批次为建议顺序，不承诺发行日期。
 2026-12-24, baseline [v2.0.0](../releases/v2.0.0-readiness.md) `c5fa7ac9`. Counts refer to shipped APIs. Keep the [original acceptance criteria](features-after-rc3.md). Batches indicate priorities, without release dates.
 
+[F21 编码器基准](F21.md)提供独立 PHP 入口、严格硬编试跑、有限校准和本地复核。下方发行日统计保留原口径。
+[F21 encoder benchmarks](F21.md) provide a separate PHP entry point, strict hardware trials, bounded calibration and local replay. Release-day counts below retain their original scope.
+
 ## 分支验证
 ## Branch verification
 

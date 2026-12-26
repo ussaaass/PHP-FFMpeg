@@ -4,6 +4,9 @@ All Notable changes to the library will be documented in this file
 
 ## [Unreleased]
 
+- 新增 [F21 编码基准](doc/evidence/F21.md)：受限计划、并发吞吐、质量和码率配对、可独立复核的 JSONL。
+- Added [F21 encoder benchmarks](doc/evidence/F21.md): bounded plans, concurrent throughput, quality and rate pairing, and independently replayable JSONL.
+
 - 新增可选 [F20 策略](doc/specs/SDD-20261227-f20-hardware-fallback.md)、严格 VideoToolbox 预检、交付前单次软件重新准入和位深回读。[设备验收](doc/evidence/F20.md)区分分片边界与严格 GOP、净码率与画质配对，以及素材时长与墙钟负载。
 - Added opt-in [F20 policies](doc/specs/SDD-20261227-f20-hardware-fallback.md), strict VideoToolbox trials, one budgeted software retry before delivery and depth readback. [Device acceptance](doc/evidence/F20.md) distinguishes segment boundaries from strict GOP, payload rate from quality pairing, and source duration from wall load.
 

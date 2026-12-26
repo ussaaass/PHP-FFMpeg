@@ -12,6 +12,7 @@ const records = new Set();
 const matrix = 'compliance/standards-matrix.md';
 const register = 'standards/SOURCES.md';
 const files = ['README.md', '../README.md', 'specs/SDD-20261221-standards-evidence-and-traceability.md',
+  'specs/SDD-20261228-f21-encoder-benchmarks.md',
   'specs/SDD-20261224-f04-quality.md',
   'specs/SDD-20261224-f11-subtitles.md',
   'specs/SDD-20261227-f20-hardware-fallback.md',
@@ -56,7 +57,7 @@ for (const file of files) {
   let code = false;
   for (const [i, line] of lines.entries()) {
     const where = `${file}:${i + 1}`;
-    if (file === '../README.md' && !line.includes('doc/compliance/') && !line.includes('doc/evidence/F20.md')) continue;
+    if (file === '../README.md' && !line.includes('doc/compliance/') && !line.includes('doc/evidence/F20.md') && !line.includes('doc/evidence/F21.md')) continue;
     if (file === 'README.md' && i >= navigationEnd && !/SDD-2026122[12]-/.test(line)) continue;
     if (line.startsWith('```')) code = !code;
     if (code || !line.trim() || line.startsWith('```')) continue;

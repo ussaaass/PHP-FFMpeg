@@ -64,4 +64,5 @@ Other vendors are probe-only; a trial is not a benchmark.
 ## 11. 实施记录
 ## 11. Implementation notes
 
-[设备证据](../evidence/F21.md) / [Device evidence](../evidence/F21.md)
+[设备证据](../evidence/F21.md)
+[Device evidence](../evidence/F21.md)
