@@ -124,7 +124,58 @@ final class WorkflowRunner
         }
     }
 
-    private function executePlan(WorkflowPlan $plan, ?RunReport $runReport): WorkflowResult
+    /** Opt-in local recovery at complete rendition boundaries. */
+    public function executeResumable(WorkflowPlan $plan, WorkflowCheckpoint $checkpoint, bool $resume = false, ?RunReport $runReport = null): WorkflowResult
+    {
+        $output = $plan->outputs()[0] ?? null;
+        if (count($plan->inputs()) !== 1 || count($plan->outputs()) !== 1 || $plan->steps() || !$output instanceof HlsOutput
+            || $output->mode()->value() !== 'master' || $output->container()->value() !== 'fmp4'
+            || $output->videoCodec()->value() !== 'h264' || $output->encryptionProfile()->value() !== 'none'
+            || $output->publicationMode()->value() !== 'directory' || count($output->renditions()) > 16) {
+            throw new \InvalidArgumentException('Recovery requires one clear AVC fMP4 master without steps.');
+        }
+        $inputs = $plan->inputs();
+        $source = reset($inputs)->value();
+        if (strtolower(pathinfo($source, PATHINFO_EXTENSION)) !== 'mp4' || !is_file($source) || is_link($source)) {
+            throw new \InvalidArgumentException('Recovery requires a regular MP4 input.');
+        }
+        $identity = $this->workflowIdentity($source, $output);
+        $checkpoint->begin($identity, $resume);
+        $success = false;
+        try {
+            $runReport?->begin('workflow');
+            $result = $this->executePlan($plan, $runReport, $checkpoint);
+            $success = true;
+            return $result;
+        } catch (\Throwable $error) {
+            $runReport?->fail($error);
+            throw new \RuntimeException('Resumable workflow failed; inspect checkpoint status.');
+        } finally {
+            $checkpoint->finish($success);
+        }
+    }
+
+    private function workflowIdentity(string $source, HlsOutput $output): array
+    {
+        $probe = new Process([$this->ffprobeBinary, '-v', 'error', '-show_entries',
+            'stream=index,codec_name,codec_type,width,height,pix_fmt,color_space,color_transfer,color_primaries,avg_frame_rate,time_base,duration,channel_layout,sample_rate',
+            '-of', 'json', $source]);
+        $probe->run();
+        WorkflowCheckpoint::check($probe->isSuccessful() && strlen($probe->getOutput()) < 65536);
+        $streams = json_decode($probe->getOutput(), true, 12, JSON_THROW_ON_ERROR)['streams'];
+        $target = $output->directory()->value();
+        WorkflowCheckpoint::check(realpath(dirname($target)) !== false && !is_link($target) && !file_exists($target));
+        $layout = [realpath(dirname($target)), basename($target), $output->assetId()?->value(), 'master/fmp4/none/directory'];
+        $tracks = [];
+        foreach ($output->renditions() as $r) {
+            $tracks[] = [$r->id()->value(), $r->width(), $r->height(), $r->videoBitrate(), $r->audioBitrate()];
+        }
+        return ['source' => RunReport::fingerprint($source), 'bytes' => filesize($source), 'streams' => $streams,
+            'tools' => [hash('sha256', $this->toolVersion($this->ffmpegBinary)), hash('sha256', $this->toolVersion($this->ffprobeBinary))],
+            'tracks' => $tracks, 'plan' => hash('sha256', json_encode([$layout, $tracks, 'libx264/aac/2s/v1'], JSON_THROW_ON_ERROR))];
+    }
+
+    private function executePlan(WorkflowPlan $plan, ?RunReport $runReport, ?WorkflowCheckpoint $checkpoint = null): WorkflowResult
     {
         $report = $this->verify($plan);
         if ($report->hasBlockingErrors()) {

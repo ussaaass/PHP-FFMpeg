@@ -1,0 +1,125 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FFMpeg\Format\Hls\Workflow;
+
+/** Local, single-writer workflow. Keep the authentication key outside the store. */
+final class WorkflowCheckpoint
+{
+    private string $directory;
+    private string $job;
+    private array $state = [];
+    private $lock;
+
+    public function __construct(string $root, string $jobId, private string $key)
+    {
+        if ($jobId === '' || strlen($jobId) > 256 || strlen($key) < 32 || is_link($root)
+            || !is_dir($root) || (fileperms($root) & 0077) !== 0 || !realpath($root)) {
+            throw new \InvalidArgumentException('Private local root, job identity and authentication key required.');
+        }
+        $this->job = hash('sha256', $jobId);
+        $this->directory = realpath($root).'/'.$this->job;
+    }
+
+    public function status(): ?array
+    {
+        clearstatcache();
+        $file = $this->directory.'/state.json';
+        self::check(!is_link($this->directory) && !is_link($file));
+        if (!file_exists($file)) return null;
+        self::check(is_file($file) && filetype($file) === 'file' && filesize($file) <= 1048576);
+        $data = file_get_contents($file, false, null, 0, 1048577);
+        self::check(is_string($data) && strlen($data) <= 1048576);
+        $parts = explode("\n", $data, 2);
+        self::check(count($parts) === 2 && hash_equals(hash_hmac('sha256', $parts[1], $this->key), $parts[0]));
+        $s = json_decode($parts[1], true, 24, JSON_THROW_ON_ERROR);
+        self::check(is_array($s) && ($s['schema'] ?? null) === 'f24/1' && ($s['job'] ?? null) === $this->job
+            && is_int($s['revision'] ?? null) && $s['revision'] > 0 && is_array($s['history'] ?? null)
+            && is_int($s['attempt'] ?? null) && $s['attempt'] === count($s['history']) + 1 && $s['attempt'] <= 128
+            && in_array($s['status'] ?? null, ['running', 'failed', 'publishing', 'completed'], true)
+            && is_string($s['run'] ?? null) && preg_match('/^[a-f0-9]{32}$/D', $s['run'])
+            && is_array($s['tracks'] ?? null) && count($s['tracks']) <= 16);
+        return $s;
+    }
+
+    /** @internal */
+    public static function check(bool $ok): void
+    {
+        if (!$ok) throw new \RuntimeException('Workflow checkpoint conflict or invalid evidence.');
+    }
+
+    /** @internal */
+    public function begin(array $identity, bool $resume): void
+    {
+        self::check(!$this->lock && !is_link($this->directory));
+        if (!is_dir($this->directory)) self::check(!$resume && mkdir($this->directory, 0700));
+        $path = $this->directory.'/lock';
+        self::check(!is_link($path) && (!file_exists($path) || is_file($path)));
+        $lock = fopen($path, 'c+b');
+        self::check($lock && flock($lock, LOCK_EX | LOCK_NB));
+        try {
+            $old = $this->status();
+            self::check($resume === ($old !== null));
+            $history = [];
+            if ($old) {
+                self::check(in_array($old['status'], ['failed', 'running'], true) && $old['identity'] === $identity && $old['attempt'] < 128);
+                $history = $old['history'];
+                $history[] = array_intersect_key($old, array_flip(['run', 'attempt', 'status', 'stage', 'reason', 'updated']));
+            }
+            $this->state = ['schema' => 'f24/1', 'job' => $this->job, 'identity' => $identity,
+                'created' => $old['created'] ?? time(), 'revision' => $old['revision'] ?? 0, 'history' => $history,
+                'run' => bin2hex(random_bytes(16)), 'attempt' => count($history) + 1, 'tracks' => $old['tracks'] ?? [], 'reused' => []];
+            $this->lock = $lock;
+            $this->save('running', 'verify');
+        } catch (\Throwable $e) {
+            fclose($lock);
+            $this->lock = null;
+            throw $e;
+        }
+    }
+
+    /** @internal */
+    public function finish(bool $success): void
+    {
+        try {
+            if ($success) {
+                self::check($this->state['status'] === 'publishing');
+                $this->save('completed', 'complete');
+            } elseif ($this->state['status'] === 'running') {
+                $this->save('failed', $this->state['stage']);
+            }
+        } finally {
+            fclose($this->lock);
+            $this->lock = null;
+        }
+    }
+
+    /** @internal */
+    public function stage(string $stage): void
+    {
+        self::check($this->lock && $this->state['status'] === 'running');
+        $this->save($stage === 'publish' ? 'publishing' : 'running', $stage);
+    }
+
+    private function save(string $status, string $stage): void
+    {
+        $next = ['status' => $status, 'stage' => $stage, 'updated' => time(), 'reason' => $status === 'failed' ? 'stage_failed' : null] + $this->state;
+        ++$next['revision'];
+        $json = json_encode($next, JSON_THROW_ON_ERROR, 24);
+        $bytes = hash_hmac('sha256', $json, $this->key)."\n".$json;
+        self::check(strlen($bytes) <= 1048576);
+        $tmp = $this->directory.'/write-'.bin2hex(random_bytes(12));
+        $stream = fopen($tmp, 'xb');
+        self::check((bool) $stream);
+        try {
+            self::check(fwrite($stream, $bytes) === strlen($bytes) && fflush($stream));
+            if (function_exists('fsync')) self::check(fsync($stream));
+            self::check(fclose($stream) && rename($tmp, $this->directory.'/state.json'));
+            $this->state = $next;
+        } finally {
+            if (is_resource($stream)) fclose($stream);
+            if (is_file($tmp)) unlink($tmp);
+        }
+    }
+}
