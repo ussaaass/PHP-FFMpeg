@@ -4,7 +4,8 @@ All Notable changes to the library will be documented in this file
 
 ## [Unreleased]
 
-- Added opt-in [F20 encoding policies](doc/specs/SDD-20261227-f20-hardware-fallback.md), strict VideoToolbox session diagnostics, a budgeted software retry before delivery, and independent video depth trials.
+- 新增可选 [F20 策略](doc/specs/SDD-20261227-f20-hardware-fallback.md)、严格 VideoToolbox 预检、交付前单次软件重新准入和位深回读。[设备验收](doc/evidence/F20.md)区分分片边界与严格 GOP、净码率与画质配对，以及素材时长与墙钟负载。
+- Added opt-in [F20 policies](doc/specs/SDD-20261227-f20-hardware-fallback.md), strict VideoToolbox trials, one budgeted software retry before delivery and depth readback. [Device acceptance](doc/evidence/F20.md) distinguishes segment boundaries from strict GOP, payload rate from quality pairing, and source duration from wall load.
 
 - Added [F03 seek previews](doc/specs/SDD-20261224-f03-storyboard.md): paged JPEG or WebP sheets, WebVTT and JSON indexes, and an opt-in player canvas with an application-provided loader.
 - Added opt-in [F04 media quality inspection](doc/specs/SDD-20261224-f04-quality.md) with per-stream intervals, timing checks and separate handling for incomplete scans and corrupt packets.

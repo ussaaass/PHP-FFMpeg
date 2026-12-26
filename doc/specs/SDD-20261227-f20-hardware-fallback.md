@@ -1,8 +1,8 @@
 # F20 硬件编码与降级
 # F20 hardware encoding and fallback
 
-状态：实现中。基线为集成提交 2de3764c。仅在可信不可变本地输入、独占未发布对象空间、独占计划和恢复记录上调用。默认 run 和受保护布局沿用 v2 行为。
-Status: Implementing. Integration base 2de3764c. Use immutable trusted local inputs, an exclusive unpublished namespace, exclusive plans and journals. Existing run and protected layouts retain v2 behavior.
+状态：完成。首版范围为 VideoToolbox 清晰 VOD。基线为集成提交 2de3764c。仅在可信不可变本地输入、独占未发布对象空间、独占计划和恢复记录上调用。默认 run 和受保护布局沿用 v2 行为。
+Status: Complete. The first scope covers clear VideoToolbox VOD. Integration base 2de3764c. Use immutable trusted local inputs, an exclusive unpublished namespace, exclusive plans and journals. Existing run and protected layouts retain v2 behavior.
 
 ## 运行策略
 ## Execution policy
@@ -67,6 +67,15 @@ Trial VideoToolbox AVC at 8 bits, other AVC paths at both depths and HEVC and AV
 
 查看[验证记录](../evidence/F20.md)。使用现有 F17 比较器，保留格式、色彩和逐帧配对校验。回滚时继续使用原 run 入口。
 See [validation records](../evidence/F20.md). Use F17 with strict format, color and frame pairing. Roll back by using the original run entry point.
+
+## 验收判据
+## Acceptance criteria
+
+`device` 要求硬编任务实际使用 VideoToolbox。`compat` 可容忍指定的严格试跑不可用或缺少编码器，首选硬编仍须交付合格结果；降级另计。`paired` 还要求每组有有效 F17 对照。`passed` 表示任务通过各必需阶段；码率未配对的尝试可以通过媒体审核但不计入 `accepted`。`partial` 是保留未匹配尝试、设备缺失或回退的汇总，须同时核对 `modePassed`、`ratePairs` 和 `qualityPairs`。
+`device` requires actual VideoToolbox for hardware jobs. `compat` tolerates designated strict trial unavailability or missing encoders, but preferred jobs must still deliver valid media; count fallbacks separately. `paired` additionally requires an eligible F17 pair per group. A `passed` job met its required stages. A rate miss can pass media audit without counting as `accepted`. A `partial` summary retains unmatched attempts, missing devices or fallbacks. Inspect `modePassed`, `ratePairs` and `qualityPairs` together.
+
+双档以实际初始化区和每片视频数据独立解码，检查时间戳、首帧 IDR、分片长度、档间切点和音频终点。普通模式允许片内额外 IDR；`--strict-gop` 还要求完整关键帧序列相同。反序、分离与最高档隔离只选择实验布局，不改变公共策略。`--verify` 根据记录重算，不证明原始文件真实或报告未经整体伪造。
+Decode every rendition fragment independently with its actual initialization bytes. Check timestamps, leading IDRs, durations, common cuts and audio endpoints. Ordinary acceptance permits extra inner IDRs; `--strict-gop` also requires the exact keyframe sequence. Reverse, separate and isolated layouts are experimental choices only. `--verify` recomputes consistency from records; it cannot authenticate source bytes or detect a wholly fabricated report.
 
 ## 运行约束
 ## Operating limits

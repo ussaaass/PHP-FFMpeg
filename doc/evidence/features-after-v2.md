@@ -28,16 +28,16 @@ F06 integration: 735 PHPUnit tests, 2537 assertions, eight known skips. Chrome s
 `feat/f17-quality-metrics`：[F17 参考画质对照](../specs/SDD-20261226-f17-quality-metrics.md) 在默认 FFmpeg 9.1 和 `ffmpeg-full` 下均通过 `VideoQualityComparatorTest` 6 项、36 个断言。5 秒 125 帧合成片同源 VMAF 均值 99.98，模糊并重新编码后 34.19，分段均值 p05 为 33.02（`vmaf_v0.6.1`，2 秒窗口）。拒绝重置时间后错开一帧的样片。缺滤镜或模型时保留 SSIM、PSNR。真实片源误判率待验，尚未发行。
 `feat/f17-quality-metrics`: [F17 reference metrics](../specs/SDD-20261226-f17-quality-metrics.md) passed six `VideoQualityComparatorTest` cases and 36 assertions on both default FFmpeg 9.1 and `ffmpeg-full`. The five-second, 125-frame synthetic control averaged 99.98 VMAF against itself and 34.19 after blur and re-encoding, with segment mean p05 of 33.02 (`vmaf_v0.6.1`, two-second windows). A retimed one-frame shift was rejected. Missing filters or models for VMAF retained SSIM and PSNR. Real-title error rates remain unverified. Unreleased.
 
-[F20 策略](../specs/SDD-20261227-f20-hardware-fallback.md)已实现准入、会话拒绝和单次软件重试。跨厂商设备与持续负载仍在[验证中](F20.md)。
-[F20 policies](../specs/SDD-20261227-f20-hardware-fallback.md) implement admission, session rejection and one software retry. Cross-vendor and sustained-load [validation](F20.md) remains open.
+[F20 策略](../specs/SDD-20261227-f20-hardware-fallback.md)在 Apple M2 Max 完成[首版复验](F20.md)：115 条媒体通过，12/18 组可对照画质，600 秒素材 10/10，墙钟任务 386/386。硬件双档额外 IDR 仍会触发严格 GOP 拒绝。其他厂商仅有探测入口，尚未发布。
+[F20 policies](../specs/SDD-20261227-f20-hardware-fallback.md) completed [first-scope trials](F20.md) on Apple M2 Max: 115 media passes, 12/18 eligible quality groups, 10/10 on a 600-second input and 386/386 wall jobs. Extra hardware ladder IDRs still fail strict GOP. Other vendors have probes only. Unreleased.
 
 ## 发行基线与后续计划
 ## Release baseline and next steps
 
 - 已交付 4 项：F01 能力、F02 检查、F05 规划建议、F23 报告。自动决策和跨任务调度不在承诺内。
   Four shipped: F01 capabilities, F02 inspection, F05 advice and F23 reports. Automated decisions and cross-job scheduling are outside this scope.
-- 部分覆盖 7 项：F10 移动及多声道、F17 质量对照、[F20 硬编降级](F20.md)、F21 并发基准、F24 阶段进度、F25 续传异常、F28 重启接缝待验。F25 已通过 [RustFS 指定范围](E019-rustfs-deployment-surrogate.md)。
-  Seven partial: F10 mobile and multichannel, F17 quality controls, [F20 hardware fallback](F20.md), F21 concurrency, F24 stage progress, F25 upload faults and F28 restart seams need evidence. F25 passed the [RustFS subset](E019-rustfs-deployment-surrogate.md).
+- 发行时部分覆盖 7 项：F10 移动及多声道、F17 质量对照、[F20 硬编降级](F20.md)、F21 并发基准、F24 阶段进度、F25 续传异常、F28 重启接缝。F25 已通过 [RustFS 指定范围](E019-rustfs-deployment-surrogate.md)。
+  Seven partial at release: F10 mobile and multichannel, F17 quality controls, [F20 hardware fallback](F20.md), F21 concurrency, F24 stage progress, F25 upload faults and F28 restart seams. F25 passed the [RustFS subset](E019-rustfs-deployment-surrogate.md).
 - 基线待建 22 项：首批 [F03 雪碧图](../specs/SDD-20261224-f03-storyboard.md)（分支开发中）、F04 质检、F06 封面、F07 动态预览、F11 字幕。F06 依赖 F03/F04，F07 依赖 F06。
   22 missing at baseline. First: [F03 storyboards](../specs/SDD-20261224-f03-storyboard.md) (in development), F04 QC, F06 covers, F07 motion previews and F11 subtitles. F06 follows F03/F04; F07 follows F06.
 - 后续：F08 波形、F09 元数据、F12 响度、F13 精剪、F14 章节、F18 按片优化、F19 场景分片、F22 HDR、F29 遥测、F30 DASH/CMAF。

@@ -56,7 +56,7 @@ for (const file of files) {
   let code = false;
   for (const [i, line] of lines.entries()) {
     const where = `${file}:${i + 1}`;
-    if (file === '../README.md' && !line.includes('doc/compliance/')) continue;
+    if (file === '../README.md' && !line.includes('doc/compliance/') && !line.includes('doc/evidence/F20.md')) continue;
     if (file === 'README.md' && i >= navigationEnd && !/SDD-2026122[12]-/.test(line)) continue;
     if (line.startsWith('```')) code = !code;
     if (code || !line.trim() || line.startsWith('```')) continue;
