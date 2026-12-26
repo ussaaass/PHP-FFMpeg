@@ -41,7 +41,7 @@ final class BenchmarkReport implements \IteratorAggregate, \JsonSerializable
 
     public static function verify(string $path): self
     {
-        if (!stream_is_local($path) || !is_file($path) || filesize($path) > self::MAX_BYTES) throw new \UnexpectedValueException('Invalid input.');
+        if (str_contains($path, '://') || str_contains($path, "\0") || !stream_is_local($path) || !is_file($path) || filesize($path) > self::MAX_BYTES) throw new \UnexpectedValueException('Invalid input.');
         $stream = fopen($path, 'rb');
         if (!$stream) throw new \UnexpectedValueException('Unreadable report.');
         set_error_handler(static function () { throw new \UnexpectedValueException('Missing report field.'); }, E_WARNING | E_NOTICE);

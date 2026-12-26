@@ -17,6 +17,14 @@ final class EncoderBenchmarkTest extends TestCase
         return array_map(static fn ($line) => json_decode($line, true, 32, JSON_THROW_ON_ERROR), file(self::FILE));
     }
 
+    public function testTrialOrderPreservesDiagnostics(): void
+    {
+        $inventory = ['libx264' => [8 => ['status' => 'passed']], 'libx265' => [8 => ['status' => 'failed']]];
+        self::assertSame(array_reverse($inventory, true), BenchmarkHost::orderedTrials(['libx265', 'libx264'], $inventory));
+        $this->expectException(\UnexpectedValueException::class);
+        BenchmarkHost::orderedTrials(['hevc_videotoolbox'], $inventory);
+    }
+
     public function testPlanLimitsAndSourcePrivacy(): void
     {
         $plan = new BenchmarkPlan(['source' => __FILE__, 'concurrency' => [1, 2, 4]]);
@@ -71,6 +79,21 @@ final class EncoderBenchmarkTest extends TestCase
         self::assertNotContains('libx264', $args);
     }
 
+    public function testCliReplaysWithoutMediaToolsAndRejectsConflictingOptions(): void
+    {
+        $entry = dirname(__DIR__, 3).'/experiments/f21/benchmark.php';
+        $verify = '--verify='.self::FILE;
+        $cli = new \Symfony\Component\Process\Process([PHP_BINARY, $entry, $verify, '--format=json'], null, ['PATH' => '']);
+        self::assertSame(0, $cli->run());
+        $summary = json_decode($cli->getOutput(), true, 32, JSON_THROW_ON_ERROR)['summary'];
+        self::assertSame(BenchmarkReport::verify(self::FILE)->summary(), $summary);
+        foreach ([[$verify, '--quick'], ['--repeat=2', '--repeat=1'], ['--mode=quality', '--no-quality'], ['--concurrency=3']] as $args) {
+            $invalid = new \Symfony\Component\Process\Process([PHP_BINARY, $entry, ...$args], null, ['PATH' => '']);
+            self::assertSame(2, $invalid->run());
+            self::assertSame('', $invalid->getOutput());
+        }
+    }
+
     public function testOfflineReplayExcludesWarmups(): void
     {
         $rows = iterator_to_array(BenchmarkReport::verify(self::FILE));
@@ -82,6 +105,11 @@ final class EncoderBenchmarkTest extends TestCase
 
     public static function contradictions(): iterable
     {
+        yield 'trial bytes' => [0, 'environment.trials.libx264.8.bytes', 0];
+        yield 'trial readback' => [0, 'environment.trials.libx264.8.readback', false];
+        yield 'trial device' => [0, 'environment.trials.libx264.8.deviceSelection', 'other'];
+        yield 'contradictory inspection' => [2, 'raw.tasks.@.error', 'inspection'];
+        yield 'nonzero successful exit' => [2, 'raw.tasks.@.exit', 7];
         yield 'schema' => [0, 'schema', 'f21/2'];
         yield 'source' => [0, 'sample.sha256', str_repeat('a', 64)];
         yield 'backend' => [2, 'settings.backend', 'videotoolbox'];
@@ -109,7 +137,7 @@ final class EncoderBenchmarkTest extends TestCase
         yield 'accepted' => [4, 'accepted', 4];
     }
 
-    #[\PHPUnit\Framework\Attributes\DataProvider('contradictions')]
+    /** @dataProvider contradictions */
     public function testRejectsTamperingEvenWithNewDigest(int $index, string $path, mixed $value): void
     {
         $rows = self::fixture();

@@ -89,6 +89,16 @@ final class BenchmarkHost
         return json_decode($output, true, 32, JSON_THROW_ON_ERROR);
     }
 
+    public static function orderedTrials(array $encoders, array $depths): array
+    {
+        $trials = [];
+        foreach ($encoders as $encoder) {
+            if (!isset($depths[$encoder])) throw new \UnexpectedValueException('Missing encoder trial.');
+            $trials[$encoder] = $depths[$encoder];
+        }
+        return $trials;
+    }
+
     public function environment(): array
     {
         $capacity = (new CpuCapacity())->inspect();
@@ -106,11 +116,14 @@ final class BenchmarkHost
         $flags = preg_split('/\s+/', implode(' ', $build));
         $features = array_values(preg_grep('/^--(?:enable|disable)-[a-z0-9_-]+$/D', $flags));
         $memory = is_readable('/sys/fs/cgroup/memory.max') ? trim(file_get_contents('/sys/fs/cgroup/memory.max')) : '';
+        // F01 enumerates its own inventory order. Keep the caller's execution order in evidence.
+        $depths = $this->worker('trial', $this->plan['encoders'])['video'];
+        $trials = self::orderedTrials($this->plan['encoders'], $depths);
         return ['php' => PHP_VERSION, 'os' => PHP_OS_FAMILY, 'release' => php_uname('r'), 'arch' => php_uname('m'),
             'cpu' => $cpu, 'capacity' => $capacity, 'memoryLimit' => ctype_digit($memory) ? (int) $memory : null,
             'ffmpeg' => $build[0], 'features' => $features, 'buildHash' => hash('sha256', implode("\n", $build)),
             'ffprobe' => explode("\n", $this->command(['ffprobe', '-version']))[0],
-            'trials' => $this->worker('trial', $this->plan['encoders'])['video']];
+            'trials' => $trials];
     }
 
     public static function recipe(array $p): array

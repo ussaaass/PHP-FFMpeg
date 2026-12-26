@@ -65,9 +65,17 @@ final class BenchmarkSchedule
             }
             BatchEvidence::demand($env['capacity']['quota'] === null || QualityEvidence::number($env['capacity']['quota'], 1e-9, 1048576));
             BatchEvidence::demand($env['memoryLimit'] === null || is_int($env['memoryLimit']) && $env['memoryLimit'] > 0);
-            foreach ($env['trials'] as $depths) {
+            foreach ($env['trials'] as $name => $depths) {
                 foreach ([8, 10] as $depth) {
                     $t = $depths[$depth];
+                    $passed = $t['status'] === 'passed';
+                    $unsupported = $t['listed'] && $depth === 10 && $name === 'h264_videotoolbox';
+                    BatchEvidence::demand($t['vodVerified'] === false && $t['deviceSelection'] === 'default'
+                        && is_bool($t['encoded']) && $t['readback'] === $passed
+                        && ($t['parameters'] === 'verified') === $passed
+                        && ($t['status'] === 'unsupported') === $unsupported
+                        && (!$passed || (is_int($t['bytes']) && $t['bytes'] > 0 && !isset($t['reason'])))
+                        && ($t['status'] !== 'failed' || in_array($t['stage'], ['encode', 'readback'], true)));
                     BatchEvidence::demand($t['depth'] === $depth && is_bool($t['listed']) && ($t['status'] === 'missing') === !$t['listed']
                         && in_array($t['status'], ['passed', 'missing', 'failed', 'unsupported'], true)
                         && ($t['status'] !== 'passed' || ($t['encoded'] === true && $t['readback'] === true && $t['parameters'] === 'verified')));

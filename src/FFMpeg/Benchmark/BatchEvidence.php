@@ -21,6 +21,7 @@ final class BatchEvidence
 
     public function analyze(array $batch, array $ids, array $settings, int $previous, int $until): array
     {
+        self::demand(array_keys($batch) === ['queued', 'tasks', 'samples', 'closed', 'stop']);
         $queued = $batch['queued'];
         $closed = $batch['closed'];
         self::instant($queued, $previous, $until);
@@ -99,20 +100,24 @@ final class BatchEvidence
     private function observation(array $t, array $settings, ?int $sampled, int &$inspection, int $closed, ?string $stop): array
     {
         $p = $this->p;
+        $allowed = ['start', 'queueNs', 'lastLive', 'end', 'exit', 'error', 'usage', 'checkStart', 'media', 'checked', 'quality', 'finished'];
+        self::demand(!array_diff(array_keys($t), $allowed));
         $error = $t['error'];
         $encodeNs = $t['end'] - $t['start'];
         $queueNs = $t['queueNs'];
         $limit = $p['timeout'] * 1000000000;
         self::demand(in_array($error, [null, 'timeout', 'cancelled', 'deadline', 'disk_limit', 'encode', 'inspection', 'quality', 'launch'], true));
         if ($error === 'launch') {
-            self::demand(!array_key_exists('exit', $t) && !isset($t['usage'], $t['media'], $t['quality']) && $sampled === null);
+            self::demand(!array_key_exists('exit', $t) && count($t) === 6 && $sampled === null);
             return ['status' => 'failed', 'reason' => $error] + compact('queueNs', 'encodeNs');
         }
         self::demand(is_int($t['exit']) && $t['exit'] >= -1 && $t['exit'] <= 255);
         if ($error === 'encode') self::demand($t['exit'] !== 0);
         if (isset($t['checkStart'])) self::demand($t['exit'] === 0);
         if (!isset($t['checkStart'])) self::demand(!isset($t['checked']) && !isset($t['finished']) && !isset($t['media']) && !isset($t['quality']));
-        if (isset($t['media'])) self::demand(isset($t['checked']));
+        self::demand(isset($t['media']) === isset($t['checked']));
+        if ($error === 'inspection') self::demand(!isset($t['media']));
+        if ($error === 'disk_limit') self::demand(!isset($t['checkStart']));
         if (isset($t['quality'])) self::demand($error === null);
         $u = $t['usage'];
         self::demand(is_int($t['exit']) && ($t['exit'] !== 0 || $error !== 'encode') && $u['sampledRssBytes'] === $sampled
@@ -125,6 +130,7 @@ final class BatchEvidence
                 && $u['cpuPercent'] === ($u['userSeconds'] + $u['systemSeconds']) * 1e11 / $encodeNs);
         }
         $wallNs = ($t['finished'] ?? $t['end']) - $t['start'];
+        self::demand($wallNs <= $limit || $error !== null);
         if ($error === 'timeout') self::demand($wallNs >= $limit);
         if (in_array($error, ['deadline', 'cancelled'], true)) self::demand($error === $stop);
         if (isset($t['checkStart'])) {
