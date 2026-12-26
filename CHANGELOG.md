@@ -4,6 +4,8 @@ All Notable changes to the library will be documented in this file
 
 ## [Unreleased]
 
+- Added [F17 reference video metrics](doc/specs/SDD-20261226-f17-quality-metrics.md) with alignment checks, SSIM, PSNR, optional VMAF and segment percentiles.
+
 ## [2.0.0] - 2026-12-24
 
 [GitHub release](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0) · [Upgrade and rollback](doc/releases/v2.0.0.md) · [Approval and verification](doc/releases/v2.0.0-readiness.md)
