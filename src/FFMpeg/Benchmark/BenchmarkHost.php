@@ -44,6 +44,14 @@ final class BenchmarkHost
         if (is_file($file)) unlink($file);
     }
 
+    public function bytes(): int
+    {
+        clearstatcache();
+        $total = 0;
+        foreach (new \FilesystemIterator($this->dir) as $file) $total += $file->getSize();
+        return $total;
+    }
+
     public function close(): void
     {
         foreach (new \FilesystemIterator($this->dir) as $file) {
