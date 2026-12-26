@@ -25,7 +25,7 @@ final class BenchmarkPlan
         $this->file = null;
         if (array_key_exists('source', $options)) {
             if (isset($options['sample']) || !is_string($source) || str_contains($source, "\0")
-                || !stream_is_local($source) || !is_file($source) || !is_readable($source) || !realpath($source)) {
+                || str_contains($source, '://') || !stream_is_local($source) || !is_file($source) || !is_readable($source) || !realpath($source)) {
                 throw new \InvalidArgumentException('Expected a readable local file.');
             }
             $this->file = realpath($source);
@@ -67,7 +67,7 @@ final class BenchmarkPlan
                 $seen[] = $item;
             }
         }
-        self::require(is_bool($p['quality']) && is_array($p['presets']) && !array_diff_key($p['presets'], array_flip($p['encoders'])));
+        self::require(($p['mode'] === 'quality' || $p['metric'] === 'ssim') && is_bool($p['quality']) && is_array($p['presets']) && !array_diff_key($p['presets'], array_flip($p['encoders'])));
         foreach ($p['encoders'] as $encoder) {
             if (self::hardware($encoder)) {
                 self::require(!array_key_exists($encoder, $p['presets']));
@@ -87,7 +87,7 @@ final class BenchmarkPlan
         } else {
             self::require($p['target'] === null && $p['tolerance'] === null);
         }
-        self::require(self::jobs($p) <= 384);
+        self::require(self::jobs($p) <= 320);
         return $p;
     }
 

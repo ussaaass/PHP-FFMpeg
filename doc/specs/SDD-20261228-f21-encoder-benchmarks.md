@@ -22,8 +22,8 @@ Run software AVC, HEVC and strict Apple hardware groups serially on one machine.
 ## 4. 需求与预期行为
 ## 4. Requirements and expected behavior
 
-每份报告一个本地或合成参考，静态、运动、高运动或固定种子纹理。720/1080/2160p，25 或 30 fps，1–60 秒，8 位 SDR。最多 4 种编码器、并发 1/2/4、2 次预热、10 次测量、6 个不同候选码率、384 个任务、16 GiB 暂存和 3600 秒。拒绝无效计划。
-One local or generated reference per report: still, motion, fast or seeded texture. 720/1080/2160p, 25 or 30 fps, 1–60 seconds, eight-bit SDR. At most four encoders, widths 1/2/4, two warm-ups, ten repetitions, six distinct candidate rates, 384 jobs, 16 GiB staging and 3600 seconds. Reject invalid plans.
+每份报告一个本地或合成参考，静态、运动、高运动或固定种子纹理。720/1080/2160p，25 或 30 fps，1–60 秒，8 位 SDR。最多 4 种编码器、并发 1/2/4、2 次预热、10 次测量、6 个不同候选码率、320 个任务、16 GiB 暂存和 3600 秒。拒绝无效计划。
+One local or generated reference per report: still, motion, fast or seeded texture. 720/1080/2160p, 25 or 30 fps, 1–60 seconds, eight-bit SDR. At most four encoders, widths 1/2/4, two warm-ups, ten repetitions, six distinct candidate rates, 320 jobs, 16 GiB staging and 3600 seconds. Reject invalid plans.
 
 ## 5. API 与兼容性
 ## 5. API and compatibility

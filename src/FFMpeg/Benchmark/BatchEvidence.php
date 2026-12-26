@@ -105,9 +105,15 @@ final class BatchEvidence
         $limit = $p['timeout'] * 1000000000;
         self::demand(in_array($error, [null, 'timeout', 'cancelled', 'deadline', 'disk_limit', 'encode', 'inspection', 'quality', 'launch'], true));
         if ($error === 'launch') {
-            self::demand(!isset($t['exit'], $t['usage']) && $sampled === null);
+            self::demand(!array_key_exists('exit', $t) && !isset($t['usage'], $t['media'], $t['quality']) && $sampled === null);
             return ['status' => 'failed', 'reason' => $error] + compact('queueNs', 'encodeNs');
         }
+        self::demand(is_int($t['exit']) && $t['exit'] >= -1 && $t['exit'] <= 255);
+        if ($error === 'encode') self::demand($t['exit'] !== 0);
+        if (isset($t['checkStart'])) self::demand($t['exit'] === 0);
+        if (!isset($t['checkStart'])) self::demand(!isset($t['checked']) && !isset($t['finished']) && !isset($t['media']) && !isset($t['quality']));
+        if (isset($t['media'])) self::demand(isset($t['checked']));
+        if (isset($t['quality'])) self::demand($error === null);
         $u = $t['usage'];
         self::demand(is_int($t['exit']) && ($t['exit'] !== 0 || $error !== 'encode') && $u['sampledRssBytes'] === $sampled
             && $u['deviceSessions'] === null && $u['diskReadBytes'] === null && $u['diskWriteBytes'] === null);
@@ -129,6 +135,7 @@ final class BatchEvidence
         }
         $base = compact('queueNs', 'encodeNs', 'wallNs') + $u;
         if ($error !== null) {
+            if (isset($t['media'])) BenchmarkHost::checkMedia($t['media'], $p, $settings['codec']);
             self::demand($error !== 'quality' || ($p['quality'] && isset($t['media'])));
             self::demand($error !== 'inspection' || isset($t['checkStart']));
             return ['status' => 'failed', 'reason' => $error] + $base;

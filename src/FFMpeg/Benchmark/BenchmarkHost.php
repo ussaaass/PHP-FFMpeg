@@ -75,6 +75,7 @@ final class BenchmarkHost
                 usleep(5000);
             }
             if (!$process->isSuccessful() || strlen($process->getOutput()) > 2097152) throw new \RuntimeException('Tool failed.');
+            if ($this->stopReason() || $this->now() >= $until) throw new \RuntimeException($this->stop ?? 'timeout');
             return $process->getOutput();
         } finally {
             if ($process->isRunning()) $process->stop(0.5);
@@ -146,6 +147,9 @@ final class BenchmarkHost
                 '-i', $file, '-map', '0:v:0', '-vf', $recipe['filter']];
         }
         $ref = $this->path('ref');
+        if ($p['diskMiB'] < 16 || disk_free_space($this->dir) < $p['diskMiB'] * 1048576) {
+            throw new \RuntimeException('Insufficient workspace.');
+        }
         $limit = min(1073741824, $p['diskMiB'] * 1048576);
         $this->command(['ffmpeg', '-nostdin', '-v', 'error', '-n', '-filter_threads', '1', ...$input,
             '-an', '-sn', '-dn', '-map_metadata', '-1', '-frames:v', (string) $recipe['frames'], '-threads', '1',
