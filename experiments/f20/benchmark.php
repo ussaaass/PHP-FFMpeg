@@ -10,16 +10,24 @@ require_once dirname(__DIR__, 2).'/vendor/autoload.php';
 
 function command(array $args): string
 {
-    $process = new Process($args);
-    $process->setTimeout(3600)->start();
+    $process = new Process($args, timeout: 3600);
+    executeAudit($process);
+    return $process->getOutput();
+}
+
+function executeAudit(Process $process, ?int $deadline = null): void
+{
+    if (!empty($GLOBALS['stopRequested'])) throw new UnexpectedValueException('cancelled');
+    if ($deadline !== null && hrtime(true) >= $deadline) throw new UnexpectedValueException('wall_job_timeout');
+    $process->start();
     try {
         while ($process->isRunning()) {
-            if (!empty($GLOBALS['stopRequested'])) throw new RuntimeException('cancelled');
+            if (!empty($GLOBALS['stopRequested'])) throw new UnexpectedValueException('cancelled');
+            if ($deadline !== null && hrtime(true) >= $deadline) throw new UnexpectedValueException('wall_job_timeout');
             $process->checkTimeout();
             usleep(20000);
         }
-        if (!$process->isSuccessful()) throw new RuntimeException('tool_exit');
-        return $process->getOutput();
+        if (!$process->isSuccessful()) throw new Symfony\Component\Process\Exception\ProcessFailedException($process);
     } finally {
         if ($process->isRunning()) $process->stop(1);
     }
@@ -51,7 +59,7 @@ function evidenceError(Throwable $error): string
     };
 }
 
-function auditTracks(array $tracks, array &$row, int $frames, bool $hardware): void
+function auditTracks(array $tracks, array &$row, int $frames, bool $hardware, ?int $deadline = null): void
 {
     $cuts = [];
     foreach ($tracks as $id => $track) {
@@ -80,7 +88,8 @@ function auditTracks(array $tracks, array &$row, int $frames, bool $hardware): v
         $row['checks'][$id] = ['rendition' => $id, 'gop' => 80, 'expectedFrames' => $frames,
             'expectedKeyframes' => range(0, $frames - 1, 80), 'indexedSegments' => count($segments)];
         try {
-            SegmentAudit::inspect($id.'.mp4', $track, $frames, $hardware, $row['checks'][$id]);
+            SegmentAudit::inspect($id.'.mp4', $track, $frames, $hardware, $row['checks'][$id],
+                static fn (Process $process) => executeAudit($process, $deadline));
             $cuts[$id] = $row['checks'][$id]['segmentFrames'];
         } catch (Exception $error) {
             $row['issues'][] = $id.'.'.evidenceError($error);
@@ -128,7 +137,8 @@ function quality(string $source, array &$row, int $frames): void
     }
 }
 
-function measure(string $source, int $height, string $codec, string $policy, int $rate, int $frames, bool $ladder, string $layout = 'shared', ?callable $cancelled = null): array
+function measure(string $source, int $height, string $codec, string $policy, int $rate, int $frames, bool $ladder,
+    string $layout = 'shared', ?callable $cancelled = null, ?int $deadline = null): array
 {
     $plan = TranscodePlan::create('bench')->source($source)->segmentDuration(3.2);
     if ($ladder && $layout === 'reversed') $plan->video('low', $codec, 360, 700000);
@@ -147,7 +157,8 @@ function measure(string $source, int $height, string $codec, string $policy, int
     };
     $report = new EncodingReport();
     $budget = new TranscodeBudget(1, 4, 16, 3, 0, 268435456, 134217728);
-    $worker = new VodTranscoder(sharedDecode: $layout !== 'separate', isolateHighest: $layout === 'isolated',
+    $timeout = $deadline === null ? 3600 : max(0.001, ($deadline - hrtime(true)) / 1e9);
+    $worker = new VodTranscoder(timeoutSeconds: $timeout, sharedDecode: $layout !== 'separate', isolateHighest: $layout === 'isolated',
         videoBackend: 'videotoolbox');
     $row = ['issues' => [], 'expectedFrames' => $frames, 'inputSeconds' => $frames / 25, 'layout' => $layout];
     $start = hrtime(true);
@@ -172,8 +183,8 @@ function measure(string $source, int $height, string $codec, string $policy, int
         $bytes = filesize('top.mp4');
         $row += ['bytes' => $bytes, 'bps' => 8 * $bytes * 25 / $frames, 'fps' => $frames / $seconds,
             'speed' => $frames / 25 / $seconds, 'packagedSha256' => hash_file('sha256', 'top.mp4')];
-        auditTracks($result['index']->tracks(), $row, $frames, $data['actualBackend'] === 'videotoolbox');
-        if (!$ladder) quality($source, $row, $frames);
+        auditTracks($result['index']->tracks(), $row, $frames, $data['actualBackend'] === 'videotoolbox', $deadline);
+        if (!$ladder && $deadline === null && !($cancelled && $cancelled())) quality($source, $row, $frames);
     } catch (Exception $error) {
         $row['rejected'] = get_class($error);
         $row['errorCode'] = evidenceError($error);
@@ -207,21 +218,6 @@ function sourceClip(int $height, string $scene, int $frames): string
     return hash_file('sha256', 'source.mp4');
 }
 
-function workload(string $mode): array
-{
-    $ladder = str_ends_with($mode, 'ladder');
-    $policy = match ($mode) {
-        'ladder', 'reverse_ladder', 'separate_ladder', 'isolated_ladder', 'hardware_rate_adjusted' => 'hardware_required',
-        'software_ladder' => 'software',
-        default => $mode,
-    };
-    $layout = match ($mode) {
-        'reverse_ladder' => 'reversed', 'separate_ladder' => 'separate',
-        'isolated_ladder' => 'isolated', default => 'shared',
-    };
-    return [$policy, $ladder, $layout];
-}
-
 function observation(array $case, int $target, int $frames, string $profile, bool $strict, ?array $reference,
     ?callable $cancelled = null): array
 {
@@ -233,71 +229,21 @@ function observation(array $case, int $target, int $frames, string $profile, boo
         && $reference['timeline']['top'] === ($row['timeline']['top'] ?? null)
         && $reference['timeline']['en'] === ($row['timeline']['en'] ?? null));
     if ($mode !== 'software' && isset($row['timeline']) && !$reference) $row['issues'][] = 'no_valid_reference';
-    if (isset($row['checks']['top']['payloadBps']) && in_array($mode, ['hardware_required', 'hardware_rate_adjusted'], true)
-        && isset($reference['checks']['top']['payloadBps'])) {
-        $bps = $row['checks']['top']['payloadBps'];
-        $base = $reference['checks']['top']['payloadBps'];
-        $row['payloadRateDelta'] = $bps / $base - 1;
-        $row['withinFivePercent'] = abs($bps - $base) * 100 <= $base * 5;
-        $row['packagedRateDelta'] = $row['bps'] / $reference['bps'] - 1;
-        $row['referencePayloadBps'] = $base;
-    }
+    $row += Acceptance::rates($row, $reference);
     if (isset($row['checks']['top']['strictGopMatched'])) {
         $row['strictGopMatched'] = !array_filter($row['checks'], static fn ($check) => empty($check['strictGopMatched']));
     }
     $row += Acceptance::classify($row, $profile, $strict);
-    if (isset($row['quality'], $reference['quality'], $row['withinFivePercent'])) {
-        $ref = $reference['quality'];
-        $quality = &$row['quality'];
-        $same = ($ref['format'] === $quality['format'] && $ref['vmaf'] === $quality['vmaf']
-            && $ref['ffmpeg'] === $quality['ffmpeg'] && $reference['referenceSha256'] === $row['referenceSha256']);
-        $quality['eligiblePair'] = $same && $row['accepted'] && $reference['accepted']
-            && $ref['alignment'] === 'neighbor_check' && $quality['alignment'] === 'neighbor_check'
-            && $quality['vmaf']['status'] === 'measured' && $row['execution']['actualBackend'] === 'videotoolbox';
-        if (!$same) $row['comparisonRejected'] = 'model_or_reference_changed';
-        $row['pairStatus'] = match (true) {
-            !$row['withinFivePercent'] => 'rate_unmatched',
-            !$same => 'model_or_reference_changed',
-            !$quality['eligiblePair'] => 'alignment_or_model_unverified',
-            default => 'paired',
-        };
-        if ($quality['eligiblePair']) {
-            foreach (['ssim', 'psnrDb', 'vmaf'] as $metric) {
-                $a = $quality['overall'][$metric]['mean'];
-                $b = $ref['overall'][$metric]['mean'];
-                if (is_numeric($a) && is_numeric($b)) $row['difference'][$metric] = $a - $b;
-            }
-        }
-    }
+    $row += Acceptance::pairing($row, $reference);
+    if (isset($row['quality'])) $row['quality']['eligiblePair'] = ($row['pairStatus'] ?? null) === 'paired';
     return $row;
-}
-
-function scenarioIds(array $groups, array $modes): array
-{
-    $ids = [];
-    foreach ($groups as $key => $_) foreach ($modes as $mode) $ids[] = $key.'/'.$mode;
-    return $ids;
-}
-
-function scenarios(bool $matrix, int $repeat, bool $texture): array
-{
-    $jobs = [];
-    $sizes = $texture ? [2160 => 16000000] : ($matrix ? [720 => 2500000, 1080 => 5000000, 2160 => 16000000] : [720 => 2500000]);
-    $scenes = $texture ? ['texture'] : ($matrix ? ['static', 'motion', 'texture'] : ['motion']);
-    foreach ($sizes as $height => $rate) foreach ($scenes as $scene) {
-        foreach ($texture ? ['h264'] : ['h264', 'hevc'] as $codec) {
-            for ($i = 1; $i <= $repeat; ++$i) {
-                $jobs["$height/$scene/$codec/$i"] = compact('height', 'rate', 'scene', 'codec') + ['repeat' => $i];
-            }
-        }
-    }
-    return $jobs;
 }
 
 function sequence(array $groups, array $modes, int $frames, string $profile, bool $strict, bool $adjust): Generator
 {
     $previous = null;
     foreach ($groups as $key => $case) {
+        if ($GLOBALS['stopRequested']) break;
         ['height' => $height, 'scene' => $scene, 'rate' => $rate] = $case;
         if ($previous !== [$height, $scene]) {
             $previous = [$height, $scene];
@@ -310,16 +256,13 @@ function sequence(array $groups, array $modes, int $frames, string $profile, boo
             $target = $rate;
             $samples = [];
             do {
+                if ($GLOBALS['stopRequested']) return;
                 $caseId = "$key/$mode".($samples ? '/'.count($samples) : '');
-                $row = observation($case + compact('mode', 'caseId'), $target, $frames, $profile, $strict, $reference);
+                $row = observation($case + compact('mode', 'caseId'), $target, $frames, $profile, $strict, $reference,
+                    static fn () => $GLOBALS['stopRequested']);
                 if ($mode === 'software' && $row['mediaAccepted']) $reference = $row;
-                $next = null;
-                if (isset($row['payloadRateDelta']) && $row['mediaAccepted']) {
-                    $samples[] = ['target' => $target, 'payloadBps' => $row['checks']['top']['payloadBps']];
-                    if ($adjust) $next = Acceptance::nextTarget($rate, $row['referencePayloadBps'], $samples);
-                    $row['search'] = ['attempt' => count($samples), 'limit' => $adjust ? 5 : 1, 'nextTarget' => $next,
-                        'final' => $next === null, 'reference' => $key.'/software'];
-                }
+                $row += Acceptance::search($row, $samples, $key, $adjust);
+                $next = $row['search']['nextTarget'] ?? null;
                 yield $row;
                 if ($next !== null) {
                     $target = $next;
@@ -334,19 +277,21 @@ function wallLoad(int $seconds, int $frames): int
 {
     $began = hrtime(true);
     $end = $began + $seconds * 1000000000;
-    $report = new WallReport($seconds, $frames);
+    $report = new WallReport($seconds, $frames, true);
     for ($count = 0; $count < $report->limit() && !$GLOBALS['stopRequested'] && !$report->mustStop(); ++$count) {
         $start = hrtime(true);
         if ($start >= $end) break;
         $codec = intdiv($count, 2) % 2 ? 'hevc' : 'h264';
         $ladder = (bool) ($count % 2);
+        // Drain one admitted job, with a bounded allowance for encoding and full fragment audit.
+        $deadline = min($start + 15000000000, $end + 5000000000);
         $row = measure('source.mp4', 720, $codec, 'hardware_required', 2500000, $frames, $ladder, 'shared',
-            static fn () => $GLOBALS['stopRequested']);
+            static fn () => $GLOBALS['stopRequested'] || hrtime(true) >= $deadline, $deadline);
         $finished = hrtime(true);
         $row = ['type' => 'load', 'iteration' => $count + 1, 'startSeconds' => ($start - $began) / 1e9,
             'elapsedSeconds' => ($finished - $began) / 1e9, 'iterationSeconds' => ($finished - $start) / 1e9,
             'codec' => $codec, 'ladder' => $ladder] + $row;
-        $row['status'] = WallReport::passes($row, $frames) ? 'passed' : 'failed';
+        $row['status'] = WallReport::passes($row, $frames, true) ? 'passed' : 'failed';
         $report->add($row);
         emit($row);
     }
@@ -394,15 +339,14 @@ function replay(array $argv): int
     if ($seconds && $matrix) throw new InvalidArgumentException('Use --seconds only for single-scene trials.');
     if ($wall && ($seconds || $repeat !== 1 || $strict)) throw new InvalidArgumentException('Unsupported wall workload flags.');
     if (PHP_INT_SIZE < 8) throw new RuntimeException('A 64-bit runtime is required.');
-    $modes = $texture ? ['software', 'hardware_required'] : ['software', 'hardware_required', 'hardware_preferred', 'ladder', 'software_ladder'];
-    if ($diagnose) array_push($modes, 'reverse_ladder', 'separate_ladder', 'isolated_ladder');
+    $modes = scenarioModes($texture, $diagnose);
     $groups = scenarios($matrix, $repeat, $texture);
     $ids = scenarioIds($groups, $modes);
     $machine = php_uname('m');
     if (PHP_OS_FAMILY === 'Darwin' && preg_match('/Chip:\s*([^\r\n]+)/', command(['system_profiler', 'SPHardwareDataType']), $model)) {
         $machine = trim($model[1]);
     }
-    $header = ['type' => 'run', 'schema' => 2, 'depth' => 8, 'matrix' => $matrix,
+    $header = ['type' => 'run', 'schema' => $wall ? 2 : 3, 'depth' => 8, 'matrix' => $matrix,
         'diagnose' => $diagnose, 'texture' => $texture, 'repeat' => $repeat, 'stress' => $stress,
         'manifest' => ['software' => 'libx264/libx265', 'hardware' => 'videotoolbox', 'sharedDecode' => true,
             'lowHeight' => 360, 'lowRate' => 700000, 'color' => 'bt709/tv', 'strictSoftwareFallbackDisabled' => true], 'os' => php_uname('s').' '.php_uname('r'), 'cpu' => $machine, 'php' => PHP_VERSION,
@@ -410,6 +354,7 @@ function replay(array $argv): int
         'frames' => $frames, 'fps' => 25, 'segmentSeconds' => 3.2, 'threads' => 2,
         'expectedRows' => $wall ? null : count($ids), 'caseIds' => $wall ? [] : $ids,
         'strictGop' => $strict, 'profile' => $wall ? 'wall' : $profile, 'wallTarget' => $load];
+    if ($wall) $header['wallAudit'] = 'media_with_packet_timing';
     emit($header);
     $directory = sys_get_temp_dir().'/f20-'.bin2hex(random_bytes(12));
     $cwd = getcwd();
@@ -432,8 +377,7 @@ function replay(array $argv): int
                 'strictHardware' => $row['execution']['actualBackend'] === 'videotoolbox',
                 'threads' => 2, 'target' => $row['target'], 'timeBase' => $row['checks']['top']['timeBase'] ?? null];
             emit($row);
-            $rows[] = array_intersect_key($row, array_flip(['mode', 'height', 'scene', 'codec', 'repeat', 'status', 'accepted',
-                'rateStatus', 'caseId', 'errorCode', 'strictGopMatched'])) + ['execution' => ['fallback' => $row['execution']['fallback']]];
+            $rows[] = Acceptance::summaryRow($row);
             if ($GLOBALS['stopRequested']) break;
         }
         $summary = Acceptance::summary($rows, $profile, count($ids), !$GLOBALS['stopRequested']);

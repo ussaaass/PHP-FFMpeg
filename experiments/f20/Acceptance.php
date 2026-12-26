@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace F20;
 
 require_once __DIR__.'/WallReport.php';
+require_once __DIR__.'/Schedule.php';
+require_once __DIR__.'/ObservationEvidence.php';
 
 /** The trial result, media verdict, quality measurement and rate pairing have distinct scopes. */
 final class Acceptance
@@ -121,20 +123,83 @@ final class Acceptance
         return $frames > 18000 ? 'f17_frame_limit' : null;
     }
 
-    public static function summary(array $rows, string $profile, int $expected, bool $complete): array
+    public static function rates(array $row, ?array $reference): array
+    {
+        if (!in_array($row['mode'], ['hardware_required', 'hardware_rate_adjusted'], true)
+            || !isset($row['checks']['top']['payloadBps'], $reference['checks']['top']['payloadBps'])) return [];
+        $bps = $row['checks']['top']['payloadBps'];
+        $base = $reference['checks']['top']['payloadBps'];
+        if ($base <= 0 || $bps <= 0 || ($reference['bps'] ?? 0) <= 0 || ($row['bps'] ?? 0) <= 0) return [];
+        return ['payloadRateDelta' => $bps / $base - 1, 'withinFivePercent' => abs($bps - $base) * 100 <= $base * 5,
+            'packagedRateDelta' => $row['bps'] / $reference['bps'] - 1, 'referencePayloadBps' => $base];
+    }
+
+    public static function search(array $row, array &$samples, string $base, bool $adjust): array
+    {
+        if (!in_array($row['mode'], ['hardware_required', 'hardware_rate_adjusted'], true)) return [];
+        $usable = isset($row['payloadRateDelta']) && $row['mediaAccepted'] && $row['stages']['backend'] === 'passed';
+        if (!$usable && !$samples) return [];
+        $attempt = count($samples) + 1;
+        $next = null;
+        if ($usable) {
+            $samples[] = ['target' => $row['target'], 'payloadBps' => $row['checks']['top']['payloadBps']];
+            if ($adjust) $next = self::nextTarget($row['rate'], $row['referencePayloadBps'], $samples);
+        }
+        return ['search' => ['attempt' => $attempt, 'limit' => $adjust ? 5 : 1, 'nextTarget' => $next,
+            'final' => $next === null, 'reference' => $base.'/software']];
+    }
+
+    public static function pairing(array $row, ?array $reference): array
+    {
+        if (!isset($row['withinFivePercent'])) return [];
+        $a = $row['quality'] ?? [];
+        $b = $reference['quality'] ?? [];
+        $comparable = isset($a['format'], $a['vmaf'], $a['ffmpeg'], $b['format'], $b['vmaf'], $b['ffmpeg']);
+        $same = $comparable && $a['format'] === $b['format'] && $a['vmaf'] === $b['vmaf'] && $a['ffmpeg'] === $b['ffmpeg']
+            && isset($row['referenceSha256'], $reference['referenceSha256']) && $reference['referenceSha256'] === $row['referenceSha256'];
+        $difference = [];
+        foreach (['ssim', 'psnrDb', 'vmaf'] as $metric) {
+            $left = $a['overall'][$metric]['mean'] ?? null;
+            $right = $b['overall'][$metric]['mean'] ?? null;
+            if (is_numeric($left) && is_numeric($right)) $difference[$metric] = $left - $right;
+        }
+        $paired = $same && $row['withinFivePercent'] && $row['accepted'] && $reference['accepted']
+            && ($a['alignment'] ?? null) === 'neighbor_check' && ($b['alignment'] ?? null) === 'neighbor_check'
+            && ($a['vmaf']['status'] ?? null) === 'measured' && !empty($a['vmaf']['model'])
+            && $a['frames'] === $b['frames'] && ($a['startUs'] ?? null) === ($b['startUs'] ?? null)
+            && ($a['durationUs'] ?? null) === ($b['durationUs'] ?? null) && isset($difference['vmaf'])
+            && ($row['execution']['actualBackend'] ?? null) === 'videotoolbox';
+        $fields = ['pairStatus' => match (true) {
+            !$row['withinFivePercent'] => 'rate_unmatched',
+            $comparable && !$same => 'model_or_reference_changed',
+            !$paired => 'alignment_or_model_unverified',
+            default => 'paired',
+        }];
+        if ($comparable && !$same) $fields['comparisonRejected'] = 'model_or_reference_changed';
+        if ($paired) $fields['difference'] = $difference;
+        return $fields;
+    }
+
+    public static function summary(array $rows, string $profile, int $expected, bool $complete, bool $legacy = false): array
     {
         $counts = ['passed' => 0, 'failed' => 0, 'skipped' => 0, 'unsupported' => 0, 'unavailable' => 0];
         $unmatched = $accepted = $adjustments = $fallbacks = $failures = 0;
-        $pairs = [];
+        $pairs = $qualityPairs = [];
+        $encodingPassed = $mediaPassed = 0;
         foreach ($rows as $row) {
             ++$counts[$row['status']];
             if ($row['accepted']) ++$accepted;
             if ($row['rateStatus'] === 'rate_unmatched') ++$unmatched;
             if ($row['execution']['fallback'] ?? false) ++$fallbacks;
             if ($row['mode'] === 'hardware_rate_adjusted') ++$adjustments;
+            if (($row['stages']['encoding'] ?? null) === 'passed') ++$encodingPassed;
+            if ($row['mediaAccepted'] ?? false) ++$mediaPassed;
             if (in_array($row['mode'], ['hardware_required', 'hardware_rate_adjusted'], true)) {
                 $key = implode('/', [$row['height'], $row['scene'], $row['codec'], $row['repeat'] ?? 1]);
-                $pairs[$key] = ($pairs[$key] ?? false) || ($row['accepted'] && $row['rateStatus'] === 'passed');
+                $rateEligible = $legacy ? $row['accepted'] : (($row['mediaAccepted'] ?? false)
+                    && ($row['stages']['backend'] ?? null) === 'passed');
+                $pairs[$key] = ($pairs[$key] ?? false) || ($rateEligible && $row['rateStatus'] === 'passed');
+                $qualityPairs[$key] = ($qualityPairs[$key] ?? false) || ($row['pairStatus'] ?? null) === 'paired';
             }
             if ($row['status'] === 'passed') continue;
             if ($profile === 'compat' && in_array($row['status'], ['unavailable', 'unsupported'], true)
@@ -149,45 +214,56 @@ final class Acceptance
         $strictCount = count(array_filter($gop, static fn ($row) => $row['strictGopMatched']));
         $admitted = 0;
         foreach ($rows as $entry) {
-            if ($entry['status'] === 'passed' && in_array($entry['mode'], ['hardware_required', 'ladder'], true)) ++$admitted;
+            if ($entry['status'] === 'passed' && ($legacy ? in_array($entry['mode'], ['hardware_required', 'ladder'], true)
+                : ($entry['execution']['actualBackend'] ?? null) === 'videotoolbox')) ++$admitted;
         }
-        $ok = $complete && !$failures && ($profile !== 'paired' || $paired === count($pairs));
+        $quality = count(array_filter($qualityPairs));
+        $ok = $complete && !$failures && ($profile !== 'paired' || ($legacy ? $paired : $quality) === count($pairs));
+        $details = $legacy ? [] : ['encodingPassed' => $encodingPassed, 'mediaPassed' => $mediaPassed,
+            'qualityPairs' => $quality, 'rateMatchedQualityUnverified' => $paired - $quality];
         return ['type' => 'summary', 'profile' => $profile, 'total' => count($rows), 'accepted' => $accepted,
             'incomplete' => $incomplete, 'complete' => $complete, 'expected' => $expected,
             'strictGopMatched' => $strictCount, 'gopChecked' => count($gop), 'rateUnmatchedAttempts' => $unmatched,
             'ratePairs' => $paired, 'rateGroups' => count($pairs), 'fallbacks' => $fallbacks,
             'hardwarePassed' => $admitted, 'modePassed' => $ok,
             'acceptanceStatus' => !$complete ? 'incomplete' : (!$ok ? 'failed' : ($unmatched || $counts['unavailable']
-                || $counts['unsupported'] || $fallbacks ? 'partial' : 'passed')), 'exitCode' => (int) !$ok] + $counts;
+                || $counts['unsupported'] || $fallbacks ? 'partial' : 'passed')), 'exitCode' => (int) !$ok] + $counts + $details;
     }
 
     /** Require a terminating newline, unique work identities, complete groups and a matching summary. */
     public static function verify(string $file): array
     {
-        $rows = $seen = [];
+        $rows = $seen = $pending = [];
         $header = $summary = null;
         $wall = null;
         $legacyWall = null;
+        $planned = 0;
+        $next = $reference = null;
+        $samples = [];
         foreach (self::read($file) as $data) {
             if ($summary !== null) throw new \UnexpectedValueException('incomplete_jsonl');
             if ($header === null) {
                 if (($data['type'] ?? '') !== 'run') throw new \UnexpectedValueException('missing_header');
                 $header = $data;
-                if (($data['schema'] ?? null) !== 2) throw new \UnexpectedValueException('invalid_schema');
+                if (!in_array($data['schema'] ?? null, [2, 3], true)) throw new \UnexpectedValueException('invalid_schema');
                 if (($data['profile'] ?? null) === 'wall') {
+                    if ($data['schema'] !== 2) throw new \UnexpectedValueException('invalid_schema');
                     $wall = WallReport::fromHeader($data);
                     continue;
                 }
-                if (function_exists('scenarioIds')) {
-                    $groups = scenarios($data['matrix'], $data['repeat'], $data['texture']);
-                    $modes = $data['texture'] ? ['software', 'hardware_required']
-                        : ['software', 'hardware_required', 'hardware_preferred', 'ladder', 'software_ladder'];
-                    if ($data['diagnose']) array_push($modes, 'reverse_ladder', 'separate_ladder', 'isolated_ladder');
-                    if ($data['caseIds'] !== scenarioIds($groups, $modes)) throw new \UnexpectedValueException('manifest_incomplete');
+                foreach (['matrix', 'diagnose', 'texture', 'stress', 'strictGop'] as $flag) {
+                    if (!is_bool($data[$flag] ?? null)) throw new \UnexpectedValueException('invalid_header');
                 }
+                if (!is_int($data['repeat'] ?? null) || $data['repeat'] < 1 || $data['repeat'] > 10
+                    || !is_int($data['frames'] ?? null) || $data['frames'] < 1 || $data['frames'] > 90000
+                    || count(array_filter([$data['matrix'], $data['diagnose'], $data['texture'], $data['stress']])) > 1) {
+                    throw new \UnexpectedValueException('invalid_header');
+                }
+                $groups = \scenarios($data['matrix'], $data['repeat'], $data['texture']);
+                $modes = \scenarioModes($data['texture'], $data['diagnose']);
+                $ids = \scenarioIds($groups, $modes);
                 if (!in_array($header['profile'] ?? '', ['device', 'compat', 'paired'], true)
-                    || !is_int($header['expectedRows']) || !is_array($header['caseIds'] ?? null)
-                    || count(array_unique($header['caseIds'])) !== $header['expectedRows']) {
+                    || ($header['expectedRows'] ?? null) !== count($ids) || ($header['caseIds'] ?? null) !== $ids) {
                     throw new \UnexpectedValueException('invalid_header');
                 }
             } elseif (($data['type'] ?? '') === 'summary') {
@@ -202,7 +278,32 @@ final class Acceptance
                 $id = $data['caseId'] ?? '';
                 if (!$id || isset($seen[$id])) throw new \UnexpectedValueException('duplicate_or_missing_case');
                 $base = implode('/', [$data['height'], $data['scene'], $data['codec'], $data['repeat']]);
-                if ($data['mode'] === 'hardware_rate_adjusted') {
+                if ($header['schema'] === 3) {
+                    $case = $groups[$base] ?? [];
+                    $adjusted = $next !== null;
+                    $expected = $adjusted ? $base.'/hardware_rate_adjusted/'.count($samples) : ($ids[$planned] ?? null);
+                    if (!$case || $id !== $expected || $id !== $base.'/'.$data['mode'].($adjusted ? '/'.count($samples) : '')
+                        || $data['rate'] !== $case['rate'] || $data['target'] !== ($next ?? $case['rate'])
+                        || ($adjusted && ($data['mode'] !== 'hardware_rate_adjusted' || $base !== $previousBase))) {
+                        throw new \UnexpectedValueException('search_or_case_order');
+                    }
+                    if (!$adjusted) {
+                        ++$planned;
+                        $samples = [];
+                    }
+                    if ($data['mode'] === 'software') $reference = null;
+                    ObservationEvidence::verify($data, $reference, $header['frames']);
+                    $search = self::search($data, $samples, $base, !$header['stress']);
+                    ObservationEvidence::fields($data, $search, ['search']);
+                    $next = $search['search']['nextTarget'] ?? null;
+                    $previousBase = $base;
+                    $pair = self::pairing($data, $reference);
+                    ObservationEvidence::fields($data, $pair, ['pairStatus', 'comparisonRejected', 'difference']);
+                    if (isset($data['quality']) && ($data['quality']['eligiblePair'] ?? null) !== (($pair['pairStatus'] ?? null) === 'paired')) {
+                        throw new \UnexpectedValueException('quality_pair_mismatch');
+                    }
+                    if ($data['mode'] === 'software' && $data['mediaAccepted']) $reference = $data;
+                } elseif ($data['mode'] === 'hardware_rate_adjusted') {
                     $i = $data['search']['attempt'] ?? 0;
                     $previous = $base.'/'.($i === 2 ? 'hardware_required' : 'hardware_rate_adjusted/'.($i - 2));
                     if (!is_int($i) || $i < 2 || $i > 5 || $id !== $base.'/hardware_rate_adjusted/'.($i - 1)
@@ -219,15 +320,24 @@ final class Acceptance
                 foreach ($verdict as $name => $value) {
                     if (($data[$name] ?? null) !== $value) throw new \UnexpectedValueException('verdict_mismatch');
                 }
-                $rows[] = $data;
+                $rows[] = self::summaryRow($data);
             }
         }
         if ($wall !== null && $summary !== null) return $wall->verify($summary, $legacyWall ?? false);
-        if (!empty($pending) || !$summary || empty($summary['complete']) || array_diff($header['caseIds'], array_keys($seen))
-            || $summary !== self::summary($rows, $header['profile'], $header['expectedRows'], true)) {
+        $legacy = ($header['schema'] ?? null) === 2;
+        $complete = $legacy ? !$pending && $header && !array_diff($header['caseIds'], array_keys($seen))
+            : $header && $planned === $header['expectedRows'] && $next === null;
+        if (!$summary || !$complete || $summary !== self::summary($rows, $header['profile'], $header['expectedRows'], true, $legacy)) {
             throw new \UnexpectedValueException('incomplete_run');
         }
         return $summary;
+    }
+
+    public static function summaryRow(array $row): array
+    {
+        return array_intersect_key($row, array_flip(['mode', 'height', 'scene', 'codec', 'repeat', 'status', 'accepted',
+            'rateStatus', 'caseId', 'errorCode', 'strictGopMatched', 'pairStatus', 'mediaAccepted', 'stages']))
+            + ['execution' => array_intersect_key($row['execution'], array_flip(['fallback', 'actualBackend']))];
     }
 
     private static function read(string $file): \Generator

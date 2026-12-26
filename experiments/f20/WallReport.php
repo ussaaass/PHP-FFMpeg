@@ -11,13 +11,14 @@ final class WallReport
     private int $passed = 0;
     private int $sessions = 0;
     private int $fallbacks = 0;
+    private int $auditedVideoFrames = 0;
     private bool $released = true;
     private float $elapsed = 0.0;
     private array $windows = [];
 
-    public function __construct(private int $seconds, private int $frames) {}
+    public function __construct(private int $seconds, private int $frames, private bool $packetEvidence = false) {}
 
-    public static function passes(array $row, int $frames): bool
+    public static function passes(array $row, int $frames, bool $packetEvidence = false): bool
     {
         $run = $row['execution'];
         $ids = $row['ladder'] ? ['top', 'low'] : ['top'];
@@ -56,6 +57,12 @@ final class WallReport
                 $previous = $key;
             }
             if ($max > 80 || ($check['maxGopFrames'] ?? null) !== $max) return false;
+            if ($packetEvidence) {
+                $packets = $check['packetTiming'] ?? [];
+                if (!is_array($packets) || count($packets) !== $frames || $idr !== $keys) return false;
+                $audit = SegmentAudit::evaluate($frames, $keys, $lengths, $packets, $check['boundaryIdr'], $check['decodedFrames'], true);
+                if ($audit['reasons']) return false;
+            }
             $timing = $row['timeline'][$id] ?? [];
             $scale = $timing[0] ?? null;
             $ticks = $timing[1] ?? null;
@@ -138,8 +145,15 @@ final class WallReport
         if ($row['budgetReleased']) {
             self::require(($row['remainingJobs'] ?? null) === 1 && ($row['remainingHardwareSlots'] ?? null) === 3);
         }
-        $valid = self::passes($row, $this->frames);
+        $valid = self::passes($row, $this->frames, $this->packetEvidence);
         self::require(($row['status'] ?? null) === ($valid ? 'passed' : 'failed'));
+        if ($this->packetEvidence) {
+            foreach ($row['checks'] ?? [] as $track) {
+                if (!isset($track['packetTiming'])) continue;
+                self::require(is_array($track['packetTiming']) && count($track['packetTiming']) === ($track['frames'] ?? null));
+                $this->auditedVideoFrames += $track['frames'];
+            }
+        }
         $bucket = (int) floor($start / 30);
         $this->windows[$bucket] ??= ['startSeconds' => $start, 'jobs' => 0, 'frames' => 0, 'errors' => 0,
             'sessionFailures' => 0, 'encodeFailures' => 0, 'encodeSeconds' => 0.0];
@@ -191,7 +205,8 @@ final class WallReport
             'requestedSeconds' => $this->seconds, 'elapsedSeconds' => $elapsed, 'frames' => $this->passed * $this->frames,
             'stopReason' => $reason, 'sessionFailures' => $this->sessions, 'windows' => $this->windows,
             'budgetReleased' => $this->released, 'fallbacks' => $this->fallbacks, 'thermalMeasured' => false,
-            'modePassed' => $ok, 'exitCode' => (int) !$ok];
+            'modePassed' => $ok, 'exitCode' => (int) !$ok]
+            + ($this->packetEvidence ? ['auditedVideoFrames' => $this->auditedVideoFrames] : []);
     }
 
     public static function fromHeader(array $header): self
@@ -210,17 +225,20 @@ final class WallReport
         }
         $target = $header['wallTarget'] ?? null;
         self::require(is_int($target) && $target >= 1 && $target <= 3600);
-        return new self($target, $header['frames']);
+        $audit = $header['wallAudit'] ?? null;
+        self::require($audit === null || $audit === 'media_with_packet_timing');
+        return new self($target, $header['frames'], $audit !== null);
     }
 
     public function verify(array $actual, bool $legacy): array
     {
+        self::require(!$legacy || !$this->packetEvidence);
         self::require(self::seconds($actual['elapsedSeconds'] ?? null));
         $expected = $this->summary($actual['elapsedSeconds'], ($actual['stopReason'] ?? null) === 'cancelled');
         if ($legacy && $expected['stopReason'] === 'cancelled') {
             $expected['incomplete'] = (int) ($expected['elapsedSeconds'] < $this->seconds);
         }
-        if ($legacy && array_keys($actual['windows'] ?? []) === array_keys($expected['windows'])) {
+        if ($legacy && is_array($actual['windows'] ?? null) && array_keys($actual['windows']) === array_keys($expected['windows'])) {
             foreach ($expected['windows'] as $id => &$window) {
                 $original = $actual['windows'][$id]['startSeconds'] ?? null;
                 self::require(self::seconds($original) && abs($original - $window['startSeconds']) < 0.001

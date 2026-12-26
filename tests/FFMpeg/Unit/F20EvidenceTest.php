@@ -118,7 +118,7 @@ final class F20EvidenceTest extends TestCase
             if ($i) $row['withinFivePercent'] = true;
             $rows[] = $row + Acceptance::classify($row, 'paired');
         }
-        $summary = Acceptance::summary($rows, 'paired', 2, true);
+        $summary = Acceptance::summary($rows, 'paired', 2, true, true);
         $valid = [$header, ...$rows, $summary];
         self::assertSame($summary, $this->verify($valid));
         $badSchema = $badPlan = $header;
@@ -135,7 +135,8 @@ final class F20EvidenceTest extends TestCase
 
     public function testWallReplayChecksEvidenceAndStopReason(): void
     {
-        $header = self::header() + ['profile' => 'wall', 'expectedRows' => null, 'caseIds' => [], 'wallTarget' => 4];
+        $header = self::header() + ['profile' => 'wall', 'expectedRows' => null, 'caseIds' => [], 'wallTarget' => 4,
+            'wallAudit' => 'media_with_packet_timing'];
         $state = WallReport::fromHeader($header);
         $rows = [];
         for ($i = 0; $i < 4; ++$i) {
@@ -144,6 +145,7 @@ final class F20EvidenceTest extends TestCase
         }
         $summary = $state->summary(4.1, false);
         self::assertTrue($this->verify([$header, ...$rows, $summary])['modePassed']);
+        self::assertSame(534, $summary['auditedVideoFrames']);
         foreach (['iteration', 'elapsedSeconds', 'status', 'budgetReleased'] as $field) {
             $invalid = $rows;
             $invalid[1][$field] = null;
@@ -170,6 +172,93 @@ final class F20EvidenceTest extends TestCase
             $state->add($failed[] = $row);
         }
         self::assertSame('safety_stop', $this->verify([$header, ...$failed, $state->summary(3.1, false)])['stopReason']);
+    }
+
+    public function testRateMatchesDoNotProveQualityPairing(): void
+    {
+        foreach (['paired', 'missing_model', 'uncertain_time', 'other_model', 'other_reference'] as $case) {
+            $soft = self::observed('software');
+            $soft += Acceptance::classify($soft, 'paired');
+            $hard = self::observed('hardware_required');
+            $hard += Acceptance::rates($hard, $soft);
+            if ($case === 'missing_model') $hard['quality']['vmaf']['status'] = 'skipped';
+            if ($case === 'uncertain_time') $hard['quality']['alignment'] = 'inconclusive';
+            if ($case === 'other_model') $hard['quality']['vmaf']['model'] = 'vmaf_other';
+            if ($case === 'other_reference') $hard['referenceSha256'] = str_repeat('f', 64);
+            $hard += Acceptance::classify($hard, 'paired');
+            $hard += Acceptance::pairing($hard, $soft);
+            $summary = Acceptance::summary([$soft, $hard], 'paired', 2, true);
+            self::assertSame(1, $summary['ratePairs']);
+            self::assertSame((int) ($case === 'paired'), $summary['qualityPairs']);
+            self::assertSame($case === 'paired', $summary['modePassed']);
+        }
+    }
+
+    public function testCurrentReportRechecksPacketsRatesPairingAndAdjustments(): void
+    {
+        $ids = ['2160/texture/h264/1/software', '2160/texture/h264/1/hardware_required'];
+        $header = self::header() + ['expectedRows' => 2, 'caseIds' => $ids, 'profile' => 'paired'];
+        $header['schema'] = 3;
+        $header['texture'] = true;
+        $soft = self::observed('software');
+        $soft += Acceptance::classify($soft, 'paired');
+        $hard = self::observed('hardware_required');
+        $hard['checks']['top']['payloadBytes'] *= 2;
+        $hard['checks']['top']['payloadBps'] *= 2;
+        $adjusted = self::observed('hardware_rate_adjusted', 8000000);
+        $samples = [];
+        foreach (['hard', 'adjusted'] as $name) {
+            $$name += Acceptance::rates($$name, $soft);
+            $$name += Acceptance::classify($$name, 'paired');
+            $$name += Acceptance::pairing($$name, $soft);
+            $$name['quality']['eligiblePair'] = $$name['pairStatus'] === 'paired';
+            $$name += Acceptance::search($$name, $samples, '2160/texture/h264/1', true);
+        }
+        $summary = Acceptance::summary([$soft, $hard, $adjusted], 'paired', 2, true);
+        self::assertTrue($this->verify([$header, $soft, $hard, $adjusted, $summary])['modePassed']);
+        $this->assertInvalid([$header, $soft, $hard, $summary]);
+        $this->assertInvalid([$header, $soft, $adjusted, $hard, $summary]);
+        foreach (['payloadBps', 'actualKeyframes', 'decodedFrames', 'packetTiming'] as $field) {
+            $bad = $adjusted;
+            $bad['checks']['top'][$field] = 123;
+            try {
+                $this->verify([$header, $soft, $hard, $bad, $summary]);
+                self::fail('Changed track evidence was accepted.');
+            } catch (\UnexpectedValueException | \TypeError $error) {
+                self::assertNotSame('', $error->getMessage());
+            }
+        }
+        $bad = $adjusted;
+        $bad['quality']['eligiblePair'] = false;
+        $this->assertInvalid([$header, $soft, $hard, $bad, $summary]);
+    }
+
+    private static function observed(string $mode, int $target = 16000000): array
+    {
+        $row = self::observation($mode);
+        $hash = str_repeat('a', 64);
+        $backend = $row['execution']['actualBackend'];
+        $suffix = $mode === 'hardware_rate_adjusted' ? '/1' : '';
+        $row += ['type' => 'observation', 'height' => 2160, 'scene' => 'texture', 'repeat' => 1, 'rate' => 16000000,
+            'target' => $target, 'caseId' => '2160/texture/h264/1/'.$mode.$suffix, 'bytes' => 890, 'bps' => 2000,
+            'packagedSha256' => $hash, 'referenceSha256' => $hash, 'layout' => 'shared', 'strictGopMatched' => true,
+            'remainingJobs' => 1, 'remainingHardwareSlots' => 3, 'receipts' => 4];
+        $row['audio'] = ['segments' => 2, 'ticks' => 170880, 'timescale' => 48000];
+        $row['execution'] += ['policy' => $row['policy'], 'requestedBackend' => $backend, 'encodeMs' => 400,
+            'attempts' => [['backend' => $backend, 'report' => ['status' => 'success', 'sourceSha256' => $hash,
+                'elapsedMs' => ['encode' => 400], 'settings' => ['backend' => $backend,
+                    'tracks' => array_map(static fn ($encoder) => compact('encoder'), $row['execution']['encoders'])],
+                'artifacts' => ['receipts' => array_fill(0, 4, [])]]]]];
+        $row['checks']['top'] += ['packetTiming' => self::packets(), 'timeBase' => '1/12800', 'firstDts' => 0,
+            'lastDts' => 45056, 'seconds' => '3.560000'];
+        $row['evidence'] = ['referenceHash' => $hash, 'codec' => 'h264', 'gop' => 80, 'fps' => 25,
+            'keyframeRule' => 'expr:gte(n,n_forced*80)', 'strictHardware' => $backend === 'videotoolbox', 'threads' => 2,
+            'target' => $target, 'timeBase' => '1/12800'];
+        $row['quality'] += ['durationUs' => 3560000, 'startUs' => 0, 'segmentMs' => 3200, 'scaling' => 'none',
+            'vmaf' => ['model' => 'vmaf_v0.6.1', 'status' => 'measured'], 'alignment' => 'neighbor_check',
+            'format' => ['pixelFormat' => 'yuv420p'], 'ffmpeg' => 'fixture', 'eligiblePair' => false];
+        $row['quality']['overall']['vmaf'] = ['mean' => 95];
+        return $row;
     }
 
     public function testLegacyAdjustmentRechecksMissingAlignmentWithoutRewritingHistory(): void
@@ -255,6 +344,8 @@ final class F20EvidenceTest extends TestCase
     {
         $ladder = (bool) ($i % 2);
         $observation = self::observation($ladder ? 'ladder' : 'hardware_required', $i >= 2 ? 'hevc' : 'h264');
+        foreach ($observation['checks'] as &$track) $track['packetTiming'] = self::packets();
+        unset($track);
         $receipts = $ladder ? 6 : 4;
         $observation['execution'] += ['policy' => 'hardware_required', 'requestedBackend' => 'videotoolbox', 'encodeMs' => 400,
             'attempts' => [['backend' => 'videotoolbox', 'report' => ['status' => 'success', 'elapsedMs' => ['encode' => 400],

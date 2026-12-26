@@ -75,15 +75,19 @@ final class SegmentAudit
     }
 
     /** Use the actual joined-init object ranges. Never infer cuts from key flags. */
-    public static function inspect(string $file, array $track, int $frames, bool $hardware, array &$evidence): array
+    public static function inspect(string $file, array $track, int $frames, bool $hardware, array &$evidence,
+        ?callable $execute = null): array
     {
+        $execute ??= static function (Process $process): void { $process->mustRun(); };
         $probe = new Process(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
             'stream=codec_name,time_base,duration:packet=pts,dts,duration,flags,size,pos', '-of', 'json', $file]);
-        $probe->setTimeout(3600)->mustRun();
+        $execute($probe->setTimeout(3600));
         $video = json_decode($probe->getOutput(), true, 64, JSON_THROW_ON_ERROR);
-        $stream = $video['streams'][0];
-        $scale = $track['timescale'] ?? (int) explode('/', $stream['time_base'])[1];
-        if ($stream['time_base'] !== '1/'.$scale || $scale % 25) throw new \UnexpectedValueException('time_base');
+        $stream = $video['streams'][0] ?? [];
+        if (!in_array($stream['codec_name'] ?? null, ['h264', 'hevc'], true) || empty($video['packets'])
+            || !preg_match('/^1\/(\d+)$/D', $stream['time_base'] ?? '', $timeBase)) throw new \UnexpectedValueException('video_track');
+        $scale = $track['timescale'] ?? (int) $timeBase[1];
+        if ($stream['time_base'] !== '1/'.$scale || $scale < 25 || $scale % 25) throw new \UnexpectedValueException('time_base');
         $step = intdiv($scale, 25);
         $hevc = $stream['codec_name'] === 'hevc';
         $packets = $keys = [];
@@ -97,6 +101,7 @@ final class SegmentAudit
             $bytes += $packet['size'];
             $pts = $packet['pts'] / $step;
             $packets[] = [$pts, $packet['dts'] / $step, $packet['duration'] / $step];
+            if (!is_string($packet['flags'] ?? null)) throw new \UnexpectedValueException('packet_fields');
             if (str_contains($packet['flags'], 'K')) $keys[] = $pts;
         }
         sort($keys, SORT_NUMERIC);
@@ -106,6 +111,8 @@ final class SegmentAudit
             'firstDts' => $video['packets'][0]['dts'] ?? null, 'lastDts' => $packet['dts'] ?? null];
         if (!$bytes || abs((float) $evidence['seconds'] - $frames / 25) > 0.000001) throw new \UnexpectedValueException('duration');
         $input = fopen($file, 'rb');
+        if ($input === false) throw new \UnexpectedValueException('unreadable_video');
+        try {
         $offsets = [];
         $init = self::range($input, $track['init'], $offsets);
         $parser = new Fmp4Timeline($init);
@@ -146,15 +153,18 @@ final class SegmentAudit
             $decoder = new Process(['ffmpeg', '-nostdin', '-v', 'error', '-xerror', '-err_detect', 'explode',
                 '-threads', '2', '-i', 'pipe:0', '-map', '0:v:0', '-fps_mode', 'passthrough', '-f', 'framemd5', 'pipe:1'],
                 null, null, $init.$data, 120);
-            $decoder->mustRun();
+            $execute($decoder);
             $decoded[] = preg_match_all('/^0,.*[a-f0-9]{32}$/m', $decoder->getOutput());
         }
         if (ftell($input) !== filesize($file)) throw new \UnexpectedValueException('unindexed_data');
-        fclose($input);
+        } finally {
+            fclose($input);
+        }
         $parser->presentation($spans, $frames * $step);
         unset($evidence['examiningSegment']);
         $evidence += self::evaluate($frames, $keys, $segments, $packets, $idr, $decoded, $hardware);
         $evidence['idrFrames'] = $sync;
+        $evidence['packetTiming'] = $packets;
         if ($sync !== $keys) $evidence['reasons'][] = 'sync_sample_mismatch';
         return $evidence;
     }
