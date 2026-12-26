@@ -64,6 +64,8 @@ final class WorkflowCheckpoint
             $history = [];
             if ($old) {
                 self::check(in_array($old['status'], ['failed', 'running'], true) && $old['identity'] === $identity && $old['attempt'] < 128);
+                $ids = array_map(static fn ($r) => 'v'.$r[0], $identity['tracks']);
+                self::check(array_keys($old['tracks']) === array_slice($ids, 0, count($old['tracks'])));
                 $history = $old['history'];
                 $history[] = array_intersect_key($old, array_flip(['run', 'attempt', 'status', 'stage', 'reason', 'updated']));
             }
@@ -100,6 +102,40 @@ final class WorkflowCheckpoint
     {
         self::check($this->lock && $this->state['status'] === 'running');
         $this->save($stage === 'publish' ? 'publishing' : 'running', $stage);
+    }
+
+    /** @internal Returns the signed variant line only after checking all local bytes. */
+    public function restore(string $id, string $stage): ?array
+    {
+        self::check($this->lock && preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/D', $id));
+        $entry = $this->state['tracks']['v'.$id] ?? null;
+        if (!$entry) return null;
+        self::check(is_string($entry['generation']) && preg_match('/^[a-f0-9]{32}$/D', $entry['generation']));
+        $base = $this->directory.'/'.$entry['generation'];
+        $inventory = RenditionFiles::inspect($base, $id);
+        self::check($entry['inventory'] === $inventory && $entry['validated'] === true);
+        RenditionFiles::transfer($base, $stage, $id, $inventory);
+        return $entry;
+    }
+
+    /** @internal */
+    public function accept(string $id, string $stage, string $variant, array $media, bool $reused): void
+    {
+        self::check($this->lock && $this->state['status'] === 'running' && preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/D', $id));
+        $inventory = RenditionFiles::inspect($stage, $id);
+        $index = 'v'.$id;
+        if ($reused) {
+            $entry = $this->state['tracks'][$index];
+            self::check($entry['media'] === $media && $entry['variant'] === $variant && $entry['inventory'] === $inventory);
+            $this->state['reused'][] = $id;
+        } else {
+            $generation = bin2hex(random_bytes(16));
+            $base = $this->directory.'/'.$generation;
+            self::check(mkdir($base, 0700));
+            RenditionFiles::transfer($stage, $base, $id, $inventory);
+            $this->state['tracks'][$index] = compact('generation', 'inventory', 'variant', 'media') + ['validated' => true, 'attempt' => $this->state['attempt']];
+        }
+        $this->save('running', 'validated:'.$id);
     }
 
     private function save(string $status, string $stage): void
