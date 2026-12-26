@@ -39,6 +39,11 @@ final class RecoveryJournal
         $this->read = \Closure::fromCallable($read);
     }
 
+    public function isFresh(): bool
+    {
+        return $this->binding === null && $this->expectedRecords === 0 && $this->records === [] && !$this->resumeEncoding;
+    }
+
     public function resumeEncoding(): bool { return $this->resumeEncoding; }
     public function seekVideo(): bool { return $this->seekVideo; }
 

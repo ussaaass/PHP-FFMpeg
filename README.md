@@ -973,3 +973,9 @@ From the Free Music Archive
 Music: "Siesta" by Jahzzar
 From the Free Music Archive
 [CC BY SA](https://creativecommons.org/licenses/by-sa/3.0/)
+
+## F20 硬编和软件重试
+## F20 hardware and software retry
+
+清晰 VOD 使用 [F20 调用示例](doc/specs/SDD-20261227-f20-hardware-fallback.md)选择强制软件、严格硬编或有限的软件重试。运行 [设备试跑和质量基准](doc/evidence/F20.md)确认节点能力。
+For clear VOD use the [F20 example](doc/specs/SDD-20261227-f20-hardware-fallback.md) to select software, strict hardware or bounded software retry. Run the [device trials and quality benchmark](doc/evidence/F20.md) on the target host.

@@ -18,3 +18,12 @@ Distinguish advertised and measured support for F03 and F20. `(new FFMpeg\Capabi
 
 运行 `vendor/bin/phpunit --filter 'FFMpegCapabilitiesTest|CpuCapacityTest'`。验收真实 JPEG 回读、模拟设备失败、超时、换版本、空帧、错误清单和小数配额。停止调用即可回滚。
 Run `vendor/bin/phpunit --filter 'FFMpegCapabilitiesTest|CpuCapacityTest'`. Check real JPEG readback, simulated device failure, timeout, version replacement, empty frames, malformed inventory and fractional quotas. Roll back by omitting the calls.
+
+## F20 试跑
+## F20 trials
+
+新增 H.264、HEVC、AV1 的 NVENC、AMF、QSV、VAAPI 和 CPU 软件编码试跑，以及 HEVC VideoToolbox。VAAPI 使用 Linux 默认节点 /dev/dri/renderD128。单帧回读只验证当前默认路径，设备归属、吞吐和 HLS 分片需单独验证。
+Trials cover H.264, HEVC and AV1 via NVENC, AMF, QSV, VAAPI and software (libx264, libx265, libsvtav1), plus HEVC VideoToolbox. VAAPI targets /dev/dri/renderD128. Verify device identity, throughput and HLS segmentation separately.
+
+受限 macOS 若 sysctl 退出失败，可用 getconf 查询在线逻辑核，物理核保持未知。F20 使用 videoTrials 单独报告 8 与 10 位编码和解码证据，原有 inspect 返回格式保持兼容。
+On restricted macOS a nonzero sysctl exit permits getconf to report online logical processors. Physical cores stay unknown. F20 videoTrials separates 8-bit and 10-bit encoding and readback while preserving the inspect result shape.

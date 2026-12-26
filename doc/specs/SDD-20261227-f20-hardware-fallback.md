@@ -1,0 +1,78 @@
+# F20 硬件编码与降级
+# F20 hardware encoding and fallback
+
+状态：实现中。基线为集成提交 2de3764c。仅在可信不可变本地输入、独占未发布对象空间、独占计划和恢复记录上调用。默认 run 和受保护布局沿用 v2 行为。
+Status: Implementing. Integration base 2de3764c. Use immutable trusted local inputs, an exclusive unpublished namespace, exclusive plans and journals. Existing run and protected layouts retain v2 behavior.
+
+## 运行策略
+## Execution policy
+
+software 强制软件编码。hardware_required 要求显式选择硬件后端，试跑失败抛错。hardware_preferred 仅对严格 VideoToolbox 编码预检首次会话失败 -12908 或 -12915 允许一次软件重试。共享硬解管线涉及输入解码，继续严格拒绝。禁止内部软件回退。硬件策略要求至少一条实际编码的视频轨。
+software forces software encoding. hardware_required needs an explicit hardware backend and propagates trial failures. hardware_preferred admits one software retry only for the primary strict VideoToolbox encode trial session error -12908 or -12915. Shared hardware decode pipelines remain strict because they involve source decoding. Disable internal software fallback. Hardware policies require an encoded video track.
+
+只有当前工作实例内部产生的试跑异常才能重试。试跑在恢复绑定、编码和交付之前。原尝试 finally 归还预算，下一尝试克隆配置、重编计划、按新成本重新申请，并沿用同一外层截止时间。调用方须提供独立任务 ID、准确工作集和额外 CPU 开销。预算不足直接拒绝。失败后不得复用已交付的命名空间。
+Only the exact trial exception created by this worker permits retry. Trials precede restore binding, encoding and delivery. Release capacity in finally, clone configuration, compile and admit again against the new cost under the same outer deadline. Supply a unique job ID, working set and CPU overhead. Reject insufficient capacity. Never reuse a namespace containing delivered objects for a new job.
+
+无日志或全新空数组日志可切换。首次试跑在打开日志前结束，只有实际尝试绑定编码设置。已有记录、可迭代但未知内容、恢复编码均禁止切换。取消、超时、输入损坏、参数、权限、文件、认证、校验、运行中断和交付失败向上抛出。保持严格关键帧和分片检查。加密入口沿用既有严格行为。
+Switch only with no journal or a fresh empty array journal. The failed trial ends before journal opening, so only the admitted execution binds settings. Existing records, unknown iterables and encoding restarts prevent switching. Propagate cancellation, timeout, input, parameter, access, filesystem, authentication, verification, execution and delivery failures. Preserve strict keyframe and segment validation. Protected entry points retain strict behavior.
+
+## 可运行示例
+## Runnable example
+
+在库根目录运行以下 PHP 文件，传入同目录可读的 input.mp4（25 fps、至少 720p 的 SDR）。每个版本使用全新的内存回执接收器。演示只计算校验值，业务系统需要持久存储并在成功后发布。
+Run the following PHP file from the library root with a readable input.mp4 (25 fps, at least 720p SDR). Each version uses a fresh receipt sink. This example computes checksums. Applications must persist objects and publish after success.
+
+```php
+<?php
+require 'vendor/autoload.php';
+
+use FFMpeg\Capabilities\FFMpegCapabilities;
+use FFMpeg\Format\Hls\Vod\{EncodingReport, SealedObjectSink, TranscodeBudget, TranscodePlan, VodTranscoder};
+
+$worker = new VodTranscoder(videoBackend: 'videotoolbox');
+$budget = new TranscodeBudget(1, 4, 16, 2, 0, 268435456, 134217728);
+foreach (['software', 'hardware_required', 'hardware_preferred'] as $policy) {
+    $plan = TranscodePlan::create(bin2hex(random_bytes(8)))->source('input.mp4')
+        ->segmentDuration(3.2)->video('top', 'h264', 720, 2500000);
+    $sink = new class(134217728) extends SealedObjectSink {
+        protected function submit(string $objectId, $stream): array
+        {
+            $hash = hash_init('sha256');
+            $length = hash_update_stream($hash, $stream);
+            return ['lengthBytes' => $length, 'sha256' => hash_final($hash)];
+        }
+        protected function discard(): void {}
+    };
+    $report = new EncodingReport();
+    try {
+        $result = $worker->runWithPolicy($plan, $sink, $policy, $budget, 'local', 67108864, 1, $report);
+    } catch (Exception $failure) {
+        fwrite(STDERR, get_class($failure).PHP_EOL);
+    }
+    $data = $report->jsonSerialize();
+    echo json_encode([$data['actualBackend'], $data['hardwareFailure'], $report], JSON_THROW_ON_ERROR), PHP_EOL;
+}
+$probe = new FFMpegCapabilities();
+echo json_encode($probe->videoTrials(['hevc_vaapi'], '/dev/dri/renderD129'), JSON_THROW_ON_ERROR), PHP_EOL;
+```
+
+每次使用新的 EncodingReport。attempts 包含独立的 F23 运行快照、预算和后端。encodeMs 为编码阶段墙钟时间，含封装与背压。retryCount 计已准入重试次数；准入失败见 admissionPending。诊断仅保留状态码、试跑轨道组和受控字段。业务方应使用公开轨道标识。
+Use a fresh EncodingReport per invocation. attempts contains independent F23 snapshots, budgets and backends. encodeMs measures wall time including packaging and backpressure. retryCount counts admitted retries. Check admissionPending for blocked admission. Diagnostics retain status codes, trial track groups and selected fields. Use public track identifiers.
+
+## 设备范围与复验
+## Device scope and replay
+
+VideoToolbox 的 H.264 仅试 8 位硬编。其他 H.264 后端也请求 10 位以验证实际回读。HEVC 和 AV1 试 8、10 位 4:2:0。软件覆盖 libx264、libx265 和 libsvtav1。VideoToolbox 仅 H.264 与 HEVC 进入 VOD。NVENC、AMF、QSV、VAAPI 仅探测。VAAPI 通过渲染节点选择设备，NVENC 可指定 GPU 序号，其他后端使用进程默认设备。按机器隔离运行，不推断物理卡身份。编码清单、参数、会话、回读和 VOD 验收独立记录。
+Trial VideoToolbox AVC at 8 bits, other AVC paths at both depths and HEVC and AV1 at 8 and 10 bits in 4:2:0. Software includes libx264, libx265 and libsvtav1. Only VideoToolbox AVC and HEVC enter hardware VOD. NVENC, AMF, QSV and VAAPI have probes only. VAAPI selects a render node. NVENC accepts a GPU ordinal. Other paths use process defaults. Isolate hosts and verify physical device identity independently. Separate inventory, parameters, session, readback and VOD evidence.
+
+查看[验证记录](../evidence/F20.md)。使用现有 F17 比较器，保留格式、色彩和逐帧配对校验。回滚时继续使用原 run 入口。
+See [validation records](../evidence/F20.md). Use F17 with strict format, color and frame pairing. Roll back by using the original run entry point.
+
+## 运行约束
+## Operating limits
+
+可信 FFmpeg、FFprobe 与本地设备由运维指定。进程默认设备可能随驱动改变。命令行告警独立写入标准错误。容量拒绝、用户取消和未知会话诊断均需调用方处理。保护布局和生产发布仍须使用原有认证、发布和恢复约束。短片质量分与可见 CPU 数量不等于并发保证。
+Operators select trusted FFmpeg, FFprobe and local devices. Driver updates can change defaults. CLI warnings use stderr. Callers handle capacity refusal, cancellation and unknown session diagnostics. Keep current authentication, publication and recovery requirements for protected layouts and production releases. Short-clip quality and visible CPU counts do not guarantee concurrency.
+
+试跑依据包括 [VideoToolbox 的 FFmpeg 参数](https://ffmpeg.org/doxygen/trunk/videotoolboxenc_8c_source.html)、[NVENC 选卡参数](https://ffmpeg.org/doxygen/trunk/nvenc__h264_8c_source.html)、[硬件设备选项](https://ffmpeg.org/ffmpeg.html)和 [AMF 指南](https://github.com/GPUOpen-LibrariesAndSDKs/AMF/wiki/FFmpeg-and-AMF-HW-Acceleration)。本地 SDK 的 VTErrors.h 将两个允许重试的状态分别定义为找不到编码器和编码器暂不可用。版本改变时先核对试跑诊断和回读结果。
+Trials use [VideoToolbox options](https://ffmpeg.org/doxygen/trunk/videotoolboxenc_8c_source.html), [NVENC adapter options](https://ffmpeg.org/doxygen/trunk/nvenc__h264_8c_source.html), [hardware device arguments](https://ffmpeg.org/ffmpeg.html) and the [AMF guide](https://github.com/GPUOpen-LibrariesAndSDKs/AMF/wiki/FFmpeg-and-AMF-HW-Acceleration). The local VTErrors.h identifies encoder absence and temporary unavailability. Recheck diagnostics and readback on version changes.

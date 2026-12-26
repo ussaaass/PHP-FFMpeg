@@ -5,7 +5,8 @@ declare(strict_types=1);
 namespace Tests\FFMpeg\Functional;
 
 use FFMpeg\Format\Hls\Encryption\UnifiedMediaProtection\{KeyMaterial, UnitProtector};
-use FFMpeg\Format\Hls\Vod\{MediaIndex, PlaylistRenderer, SealedObjectSink, TranscodeBudget, TranscodePlan, TranscodeScheduler, VideoToolbox, VodTranscoder};
+use FFMpeg\Format\Hls\Vod\{MediaIndex, PlaylistRenderer, SealedObjectSink, TranscodeBudget, TranscodePlan, TranscodeScheduler, VideoToolbox, VideoToolboxTrialFailed, VodTranscoder};
+use FFMpeg\Format\Hls\Vod\{EncodingReport, RecoveryJournal};
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Process\Process;
 
@@ -25,6 +26,7 @@ final class VodTranscoderTest extends TestCase
 
     protected function tearDown(): void
     {
+        if (isset($this->path) && is_file($this->path.'.ffmpeg')) unlink($this->path.'.ffmpeg');
         if (isset($this->path)) unlink($this->path);
     }
 
@@ -294,6 +296,232 @@ final class VodTranscoderTest extends TestCase
         }
     }
 
+    /** Simulate the hardware process boundary, retaining real software encoding and packaging. */
+    private function fixtureBackend(string $mode): VodTranscoder
+    {
+        $binary = $this->path.'.ffmpeg';
+        if (is_file($binary)) unlink($binary);
+        file_put_contents($binary, str_replace('MODE', $mode, <<<'SH'
+#!/bin/sh
+case " $* " in
+    *"_videotoolbox "*)
+        if [ MODE = emulate ]; then
+            # Software surrogate for the process contract. Never use for performance measurements.
+            skip=0
+            for arg do
+                shift
+                if [ "$skip" = 1 ]; then skip=0; continue; fi
+                case "$arg" in
+                    -allow_sw) skip=1 ;;
+                    h264_videotoolbox) set -- "$@" libx264 -sc_threshold 0 -threads 2 ;;
+                    hevc_videotoolbox) set -- "$@" libx265 -x265-params pools=none:open-gop=0:scenecut=0:log-level=error ;;
+                    *) set -- "$@" "$arg" ;;
+                esac
+            done
+            exec ffmpeg "$@"
+        fi
+        case " $* " in
+            *" -progress "*)
+                case MODE in
+                    slow) sleep 2; exit 1 ;;
+                    pass) echo 'frame=8'; echo 'progress=end'; exit 0 ;;
+                    busy) echo 'Cannot create compression session: -12915' >&2; exit 1 ;;
+                    deniedlater) echo 'Cannot create compression session: -12908' >&2; echo 'Permission denied' >&2; exit 1 ;;
+                    invalidstatus) echo 'Cannot create compression session: -129080' >&2; exit 1 ;;
+                    extra) echo 'Cannot create compression session: -12908' >&2; echo 'Invalid argument' >&2; exit 1 ;;
+                    denied) echo 'Permission denied' >&2; echo 'Cannot create compression session: -12908' >&2; exit 1 ;;
+                    unknown) echo 'invalid private input' >&2; exit 1 ;;
+                    *) echo 'Cannot create compression session: -12908' >&2; exit 1 ;;
+                esac ;;
+            *) exit 9 ;;
+        esac ;;
+    *" -c:v libx264 "*) if [ MODE = retryfail ]; then exit 10; fi ;;
+esac
+exec ffmpeg "$@"
+SH));
+        chmod($binary, 0700);
+        return new VodTranscoder(timeoutSeconds: $mode === 'slow' ? 0.7 : 3600, ffmpeg: $binary, videoBackend: 'videotoolbox');
+    }
+
+    public function testPreferredSimulatedSessionPreservesDeliveryBoundaries(): void
+    {
+        foreach (['success', 'delivery'] as $mode) {
+            $report = new EncodingReport();
+            $budget = new TranscodeBudget(1, 4, 8, 2, 0, 100000000, 100000000);
+            $progress = $mode === 'delivery' ? static function () { throw new VideoToolboxTrialFailed(['delivery'], -12908); } : null;
+            try {
+                $result = $this->fixtureBackend('emulate')->runWithPolicy($this->plan(), $this->sink(),
+                    'hardware_preferred', $budget, 'job', 1, 0, $report, progress: $progress, wait: static function () {});
+                self::assertSame('success', $mode);
+                self::assertSame([40960, 4608], array_column($result['index']->tracks()['low']['segments'], 'packetTicks'));
+            } catch (VideoToolboxTrialFailed $error) {
+                self::assertSame('delivery', $mode);
+                self::assertSame(['delivery'], $error->tracks);
+            }
+            $data = $report->jsonSerialize();
+            self::assertSame('videotoolbox', $data['actualBackend']);
+            self::assertSame('passed', $data['trial']);
+            self::assertSame(0, $data['retryCount']);
+            self::assertSame($budget->limits(), $budget->available());
+        }
+    }
+
+    public function testSharedTrialCannotRetryInputPipeline(): void
+    {
+        $this->fixtureBackend('missing');
+        $runner = new VodTranscoder(ffmpeg: $this->path.'.ffmpeg', videoBackend: 'videotoolbox-pipeline');
+        $report = new EncodingReport();
+        $budget = new TranscodeBudget(1, 4, 8, 2, 2, 100000000, 100000000);
+        try {
+            $runner->runWithPolicy($this->plan(), $this->sink(), 'hardware_preferred', $budget, 'group', 1, 0, $report);
+            self::fail('Expected pipeline trial failure.');
+        } catch (VideoToolboxTrialFailed $failure) {
+            self::assertSame(['low', 'high'], $failure->tracks);
+            self::assertSame(0, $report->jsonSerialize()['retryCount']);
+            self::assertSame($budget->limits(), $budget->available());
+        }
+    }
+
+    public function testPolicyRecognizesOnlyPrimarySessionDiagnostics(): void
+    {
+        foreach (['extra' => -12908, 'busy' => -12915] as $mode => $expected) {
+            $report = new EncodingReport();
+            $budget = new TranscodeBudget(1, 4, 8, 2, 0, 100000000, 100000000);
+            $this->fixtureBackend($mode)->runWithPolicy($this->plan(), $this->sink(), 'hardware_preferred',
+                $budget, 'trial', 1, 0, $report, wait: static function () {});
+            $data = $report->jsonSerialize();
+            self::assertSame($expected, $data['hardwareFailure']['sessionStatus']);
+            self::assertSame('software', $data['actualBackend']);
+            self::assertTrue($data['fallback']);
+            self::assertSame(1, $data['retryCount']);
+            self::assertSame($budget->limits(), $budget->available());
+        }
+    }
+
+    public function testCancellationBeforeAdmissionAndReplayedJournalNeverOpenSoftware(): void
+    {
+        foreach (['cancel', 'journal', 'fingerprint'] as $mode) {
+            $report = new EncodingReport();
+            $budget = new TranscodeBudget(1, 4, 8, 2, 0, 100000000, 100000000);
+            $runner = $this->fixtureBackend('missing');
+            $sink = $this->sink();
+            $expected = $mode === 'fingerprint' ? str_repeat('0', 64) : hash_file('sha256', $this->path);
+            $records = $mode === 'journal' ? new \ArrayIterator(['corrupt']) : [];
+            $journal = new RecoveryJournal($expected, $records, 0, static function () { self::fail('Append before delivery'); },
+                static fn () => [], static fn () => '');
+            $aborted = false;
+            try {
+                $runner->runWithPolicy($this->plan(), $sink, 'hardware_preferred', $budget, 'task', 1, 0, $report,
+                    static fn () => $mode === 'cancel' && $budget->available()['hardwareEncoders'] < 2, journal: $journal);
+                self::fail('Expected failure.');
+            } catch (\RuntimeException $error) {
+                $aborted = true;
+                if ($mode === 'cancel') self::assertStringContainsString('cancel', $error->getMessage());
+                if ($mode === 'journal') self::assertInstanceOf(VideoToolboxTrialFailed::class, $error);
+                if ($mode === 'fingerprint') self::assertInstanceOf(\UnexpectedValueException::class, $error);
+            }
+            self::assertTrue($aborted);
+            self::assertSame(0, $report->jsonSerialize()['retryCount']);
+            self::assertSame([], $sink->receipts());
+            self::assertSame($budget->limits(), $budget->available());
+        }
+    }
+
+    public function testPolicyRetryAndAdmission(): void
+    {
+        $worker = $this->fixtureBackend('missing');
+        $budget = new TranscodeBudget(1, 4, 8, 2, 0, 100000000, 100000000);
+        $report = new EncodingReport();
+        $records = [];
+        $sink = $this->sink();
+        $journal = new RecoveryJournal(hash_file('sha256', $this->path), [], 0,
+            static function ($record) use (&$records) { $records[] = $record; }, static fn ($id) => $sink->receipts()[$id], static fn () => '');
+        $result = $worker->runWithPolicy($this->plan(), $sink, 'hardware_preferred', $budget, 'job', 1, 0,
+            $report, wait: static function () {}, journal: $journal);
+        $data = json_decode(json_encode($report, JSON_THROW_ON_ERROR), true);
+        self::assertSame('software', $data['actualBackend']);
+        self::assertSame(-12908, $data['hardwareFailure']['sessionStatus']);
+        self::assertSame(1, $data['retryCount']);
+        self::assertSame([2, 0], array_column(array_column($data['attempts'], 'budget'), 'hardwareEncoders'));
+        self::assertSame(['failed', 'success'], array_column(array_column($data['attempts'], 'report'), 'status'));
+        self::assertNotEmpty($records);
+        self::assertNotEmpty($result['receipts']);
+        self::assertSame($budget->limits(), $budget->available());
+        self::assertStringNotContainsString($this->path, json_encode($report));
+        self::assertGreaterThan(0, $data['encodeMs']);
+    }
+
+    public function testPolicySoftwareBypassesHardware(): void
+    {
+        $report = new EncodingReport();
+        $this->fixtureBackend('missing')->runWithPolicy($this->plan(), $this->sink(), 'software',
+            new TranscodeBudget(1, 4, 8, 0, 0, 100000000, 100000000), 'job', 1, 0, $report, wait: static function () {});
+        self::assertSame('unattempted', $report->jsonSerialize()['trial']);
+        self::assertSame(0, $report->jsonSerialize()['retryCount']);
+    }
+
+    public function testPolicyFailuresAreTerminal(): void
+    {
+        foreach (['strict', 'unknown', 'cancel', 'budget', 'retryfail', 'pass', 'invalid', 'restore', 'slow', 'delivery', 'denied', 'deniedlater', 'invalidstatus'] as $mode) {
+            $report = new EncodingReport();
+            $budget = new TranscodeBudget(1, 4, $mode === 'budget' ? 2 : 8, 2, 0, 100000000, 100000000);
+            $plan = $mode === 'invalid' ? TranscodePlan::create('bad')->source($this->path.'.absent') : $this->plan();
+            $journal = $mode === 'restore' ? new RecoveryJournal(hash_file('sha256', $this->path), ['invalid'], 1,
+                static fn () => null, static fn () => [], static fn () => '') : null;
+            try {
+                $sink = $this->sink();
+                $this->fixtureBackend($mode)->runWithPolicy($plan, $sink,
+                    $mode === 'strict' ? 'hardware_required' : 'hardware_preferred', $budget, 'job', 1, 0,
+                    $report, static fn () => $mode === 'cancel',
+                    progress: $mode === 'delivery' ? static function () { throw new VideoToolboxTrialFailed(['fake'], -12908); } : null,
+                    wait: static function () {}, journal: $journal);
+                $error = null;
+            } catch (\Exception $error) {
+                self::assertStringNotContainsString('private input', json_encode($report, JSON_THROW_ON_ERROR));
+                $data = $report->jsonSerialize();
+                self::assertSame(in_array($mode, ['delivery', 'retryfail'], true) ? 1 : 0, $data['retryCount'], $mode);
+                self::assertSame($budget->limits(), $budget->available());
+                if ($mode === 'delivery') self::assertSame(['fake'], $error->tracks);
+                if ($mode === 'slow') self::assertStringContainsString('time', strtolower($error->getMessage()));
+                if ($mode === 'pass') self::assertSame('passed', $data['trial']);
+                if ($mode === 'budget') self::assertInstanceOf(\LengthException::class, $error);
+                if ($mode === 'strict') self::assertInstanceOf(VideoToolboxTrialFailed::class, $error);
+                if (in_array($mode, ['denied', 'deniedlater'], true)) self::assertNull($data['hardwareFailure']['sessionStatus']);
+                if ($mode === 'restore') self::assertInstanceOf(VideoToolboxTrialFailed::class, $error);
+                if ($mode === 'retryfail') self::assertNotInstanceOf(VideoToolboxTrialFailed::class, $error);
+            }
+            self::assertNotNull($error, $mode);
+        }
+    }
+
+    public function testHardwareTrialAllowsFreshSoftwareRetry(): void
+    {
+        $plan = $this->plan();
+        $binary = getenv('F20_EXPECT_UNAVAILABLE') === '1' ? 'ffmpeg' : PHP_BINARY;
+        $hardware = new VodTranscoder(ffmpeg: $binary, videoBackend: 'videotoolbox-pipeline');
+        $sink = $this->sink();
+        try {
+            $hardware->run($plan, $sink);
+            self::fail('Expected shared pipeline failure.');
+        } catch (VideoToolboxTrialFailed $failure) {
+            self::assertSame(['low', 'high'], $failure->tracks);
+            self::assertSame(2, $sink->blocked);
+            self::assertSame(0, $sink->aborts);
+        }
+
+        $software = new VodTranscoder(videoBackend: 'software');
+        $resources = $software->resources($plan, reuseForRun: true);
+        self::assertArrayNotHasKey('hardwareEncoders', $resources);
+        self::assertArrayNotHasKey('hardwareDecodeProcesses', $resources);
+        $result = $software->run($plan, $sink, wait: static function () {});
+        $tracks = $result['index']->tracks();
+        foreach (['low' => 'avc1.', 'high' => 'hvc1.'] as $id => $codec) {
+            self::assertStringStartsWith($codec, $tracks[$id]['codec']);
+            self::assertSame([40960, 4608], array_column($tracks[$id]['segments'], 'packetTicks'));
+        }
+        self::assertCount(4, $result['receipts']);
+    }
+
     public function testHardwareTrialFailsBeforeDelivery(): void
     {
         $runner = new VodTranscoder(ffmpeg: PHP_BINARY, maxEncoderThreads: 4, videoBackend: 'videotoolbox');
@@ -306,7 +534,8 @@ final class VodTranscoderTest extends TestCase
         try {
             $runner->run($plan, $sink);
             self::fail('Expected hardware trial failure.');
-        } catch (\RuntimeException $e) {
+        } catch (VideoToolboxTrialFailed $e) {
+            self::assertSame(['low'], $e->tracks);
             self::assertStringContainsString('VideoToolbox trial failed for low', $e->getMessage());
             self::assertSame(2, $sink->blocked);
             self::assertSame(0, $sink->aborts);

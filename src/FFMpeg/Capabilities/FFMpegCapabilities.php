@@ -15,6 +15,22 @@ final class FFMpegCapabilities
         'mjpeg' => ['-f', 'image2pipe'],
         'libwebp' => ['-f', 'image2pipe'],
         'h264_videotoolbox' => ['-allow_sw', '0', '-f', 'h264'],
+        'h264_nvenc' => ['-f', 'h264'],
+        'h264_amf' => ['-f', 'h264'],
+        'h264_qsv' => ['-pix_fmt', 'nv12', '-f', 'h264'],
+        'h264_vaapi' => ['-vf', 'format=nv12,hwupload', '-f', 'h264'],
+        'libx264' => ['-f', 'h264'],
+        'hevc_nvenc' => ['-f', 'hevc'],
+        'hevc_amf' => ['-f', 'hevc'],
+        'hevc_qsv' => ['-pix_fmt', 'nv12', '-f', 'hevc'],
+        'hevc_vaapi' => ['-vf', 'format=nv12,hwupload', '-f', 'hevc'],
+        'libx265' => ['-f', 'hevc'],
+        'hevc_videotoolbox' => ['-allow_sw', '0', '-f', 'hevc'],
+        'av1_nvenc' => ['-f', 'obu'],
+        'av1_amf' => ['-f', 'obu'],
+        'av1_qsv' => ['-pix_fmt', 'nv12', '-f', 'obu'],
+        'av1_vaapi' => ['-vf', 'format=nv12,hwupload', '-f', 'obu'],
+        'libsvtav1' => ['-f', 'obu'],
     ];
 
     public function __construct(private array $command = ['ffmpeg'], private float $timeout = 10.0)
@@ -27,8 +43,14 @@ final class FFMpegCapabilities
         }
     }
 
-    public function inspect(bool $trial = false): array
+    public function inspect(bool $trial = false, ?array $encoders = null, string $vaapiDevice = '/dev/dri/renderD128'): array
     {
+        if ($encoders !== null && array_diff($encoders, array_keys(self::TRIALS))) {
+            throw new \InvalidArgumentException('Unknown trial encoder.');
+        }
+        if ($vaapiDevice === '' || str_contains($vaapiDevice, "\0")) {
+            throw new \InvalidArgumentException('Invalid VAAPI device.');
+        }
         $version = $this->inventory('version');
         if (!preg_match('/^ffmpeg version (\S+)/', $version, $match)) {
             throw new \RuntimeException('version: unexpected output');
@@ -38,13 +60,44 @@ final class FFMpegCapabilities
             $report[$section] = $this->names($section, $this->inventory($section));
         }
         foreach (self::TRIALS as $name => $options) {
+            if ($encoders !== null && !in_array($name, $encoders, true)) continue;
             $listed = in_array($name, $report['encoders'], true);
-            $result = $listed && $trial ? $this->trial($name, $options)
+            $result = $listed && $trial ? $this->trial($name, $options, $vaapiDevice)
                 : ['status' => $listed ? 'untested' : 'missing'];
             $report['trials'][$name] = ['listed' => $listed] + $result;
         }
 
         return $report;
+    }
+
+    /** Actual 4:2:0 trials. The device path selects VAAPI only. */
+    public function videoTrials(?array $encoders = null, string $vaapiDevice = '/dev/dri/renderD128',
+        ?int $nvencGpu = null): array
+    {
+        if ($nvencGpu !== null && $nvencGpu < 0) throw new \InvalidArgumentException('Expected a GPU ordinal.');
+        $encoders ??= array_diff(array_keys(self::TRIALS), ['mjpeg', 'libwebp']);
+        if (array_intersect($encoders, ['mjpeg', 'libwebp'])) throw new \InvalidArgumentException('Expected video encoders.');
+        $inventory = $this->inspect(false, $encoders, $vaapiDevice);
+        $rows = [];
+        foreach ($inventory['trials'] as $name => $inventoryRow) {
+            foreach ([8, 10] as $depth) {
+                $row = ['listed' => $inventoryRow['listed'], 'depth' => $depth, 'vodVerified' => false,
+                    'deviceSelection' => str_ends_with($name, '_nvenc') && $nvencGpu !== null ? 'gpu:'.$nvencGpu
+                        : (str_ends_with($name, '_vaapi') ? 'vaapi_node' : 'default'),
+                    'parameters' => 'unknown', 'encoded' => false, 'readback' => false];
+                if (!$row['listed']) {
+                    $result = ['status' => 'missing', 'reason' => 'encoder_missing'];
+                } elseif ($depth === 10 && $name === 'h264_videotoolbox') {
+                    $result = ['status' => 'unsupported', 'reason' => 'unsupported_profile', 'parameters' => 'unsupported'];
+                } else {
+                    $options = self::TRIALS[$name];
+                    if ($nvencGpu !== null && str_ends_with($name, '_nvenc')) array_push($options, '-gpu', (string) $nvencGpu);
+                    $result = $this->trial($name, $options, $vaapiDevice, $depth);
+                }
+                $rows[$name][$depth] = $result + $row;
+            }
+        }
+        return ['version' => $inventory['version'], 'video' => $rows];
     }
 
     private function names(string $section, string $output): array
@@ -88,10 +141,27 @@ final class FFMpegCapabilities
         return $result['output'];
     }
 
-    private function trial(string $encoder, array $options): array
+    private function trial(string $encoder, array $options, string $vaapiDevice, ?int $depth = null): array
     {
+        $device = str_ends_with($encoder, '_vaapi') ? ['-vaapi_device', $vaapiDevice] : [];
+        $format = 'testsrc2=size=320x180:rate=10:duration=1';
+        if ($depth !== null) {
+            $format .= $depth === 10 ? ',format=yuv420p10le' : ',format=yuv420p';
+            $pixel = $depth === 10 ? 'p010le' : 'nv12';
+            if ($device) {
+                $options[1] = "format=$pixel,hwupload";
+            } elseif (str_starts_with($encoder, 'lib')) {
+                array_push($options, '-pix_fmt', $depth === 10 ? 'yuv420p10le' : 'yuv420p');
+            } elseif (str_ends_with($encoder, '_qsv')) {
+                $options[1] = $pixel;
+            } else {
+                array_push($options, '-pix_fmt', $pixel);
+            }
+            if ($encoder === 'hevc_videotoolbox' && $depth === 10) array_push($options, '-profile:v', 'main10');
+        }
         $encoded = $this->run([
-            '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=10:duration=1',
+            ...$device,
+            '-f', 'lavfi', '-i', $format,
             '-frames:v', '1', '-c:v', $encoder, ...$options, 'pipe:1',
         ]);
         if (isset($encoded['reason'])) {
@@ -104,7 +174,17 @@ final class FFMpegCapabilities
         // The muxer can emit headers even when no frame was decoded.
         if (!preg_match('/^#dimensions 0:\s*320x180\s*$/m', $decoded['output'])
             || !preg_match('/^0,\s*-?\d+,\s*-?\d+,\s*\d+,\s*[1-9]\d*,\s*[a-f0-9]{32}\s*$/m', $decoded['output'])) {
-            return ['status' => 'failed', 'stage' => 'readback', 'reason' => 'invalid_frame', 'exitCode' => 0];
+            return ['status' => 'failed', 'stage' => 'readback', 'encoded' => true, 'reason' => 'invalid_frame', 'exitCode' => 0];
+        }
+
+        if ($depth !== null) {
+            // Raw decoded yuv420 frames occupy 1.5 or 3 bytes per pixel. Never request a conversion on readback.
+            $bytes = $depth === 10 ? 172800 : 86400;
+            if (!preg_match('/^0,\s*-?\d+,\s*-?\d+,\s*\d+,\s*'.$bytes.',/m', $decoded['output'])) {
+                return ['status' => 'failed', 'encoded' => true, 'stage' => 'readback', 'reason' => 'unexpected_depth'];
+            }
+            return ['status' => 'passed', 'encoded' => true, 'readback' => true, 'parameters' => 'verified',
+                'bytes' => strlen($encoded['output'])];
         }
 
         return ['status' => 'passed', 'bytes' => strlen($encoded['output'])];
@@ -121,6 +201,11 @@ final class FFMpegCapabilities
             return ['reason' => 'process_error', 'exitCode' => null];
         }
         if ($code !== 0 || $process->getOutput() === '') {
+            $stderr = $process->getErrorOutput();
+            if ($code !== 0 && preg_match('/Cannot create compression session:\s*(-12908|-12915)\b|No capable devices found|No device available|Cannot load libcuda|No VA display found/i', $stderr, $match)) {
+                return ['reason' => 'device_unavailable', 'exitCode' => $code,
+                    'sessionStatus' => isset($match[1]) ? (int) $match[1] : null];
+            }
             return ['reason' => $code !== 0 ? 'nonzero_exit' : 'empty_output', 'exitCode' => $code];
         }
 

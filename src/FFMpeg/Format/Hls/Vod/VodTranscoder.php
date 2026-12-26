@@ -12,6 +12,7 @@ use Symfony\Component\Process\Process;
 final class VodTranscoder
 {
     private FragmentedMp4Encoder $encoder;
+    private ?VideoToolboxTrialFailed $failedTrial = null;
     private ?array $preview = null;
 
     public function __construct(private int $stagingBytes = 67108864, private float $timeoutSeconds = 3600,
@@ -34,10 +35,17 @@ final class VodTranscoder
     /** Actual eight-frame smoke tests; no capacity reservation. */
     public function probeVideoToolbox(): array
     {
+        return array_map(static fn (array $trial): bool => $trial['passed'], $this->probeVideoToolboxDetails());
+    }
+
+    /** @return array<string, array{passed: bool, sessionStatus: ?int}> */
+    public function probeVideoToolboxDetails(): array
+    {
         $result = [];
         foreach (['h264', 'hevc'] as $codec) {
             $trial = new VideoToolbox($codec.'_videotoolbox', 'testsrc2=size=320x180:rate=25', 80, 400000, 1, 8);
-            $result[$codec] = $trial->probe($this->ffmpeg, $this->timeoutSeconds);
+            $passed = $trial->probe($this->ffmpeg, $this->timeoutSeconds);
+            $result[$codec] = ['passed' => $passed, 'sessionStatus' => $trial->sessionStatus];
         }
         return $result;
     }
@@ -116,6 +124,60 @@ final class VodTranscoder
         return $this->execute($plan, $sink, null, [], 1, $cancelled, $progress, $wait, $journal, $report);
     }
 
+    /** Opt-in policy for clear VOD. Hardware policies use the explicitly configured video backend. */
+    public function runWithPolicy(TranscodePlan $plan, DeliverySink $sink, string $policy, TranscodeBudget $budget,
+        string $id, int $workingSetBytes, int $extraCpuSlots, EncodingReport $report, ?callable $cancelled = null,
+        ?callable $progress = null, ?callable $wait = null, ?RecoveryJournal $journal = null): array
+    {
+        if (!in_array($policy, ['software', 'hardware_required', 'hardware_preferred'], true)) {
+            throw new \InvalidArgumentException('Unknown encoding policy.');
+        }
+        $backend = $policy === 'software' ? 'software' : $this->videoBackend;
+        if ($backend === 'software' && $policy !== 'software') throw new \InvalidArgumentException('Select a hardware backend.');
+        $report->begin($policy, $backend);
+        $check = $this->deadline($cancelled);
+        $spec = $plan->definition();
+        $identity = $this->identity($spec['path']);
+        foreach (array_unique([$backend, 'software']) as $candidate) {
+            if ($check()) throw new \RuntimeException('Transcoding cancelled.');
+            if ($plan->definition() !== $spec || $identity !== $this->identity($spec['path'])) {
+                throw new \RuntimeException('Plan or source changed.');
+            }
+            $worker = clone $this;
+            $worker->videoBackend = $candidate;
+            $worker->failedTrial = null;
+            $worker->encoder = clone $this->encoder;
+            $resources = $worker->previewResources($plan, true, $check);
+            if ($check()) throw new \RuntimeException('Transcoding cancelled.');
+            if ($plan->definition() !== $spec || $identity !== $this->identity($spec['path'])) {
+                throw new \RuntimeException('Plan or source changed during preview.');
+            }
+            if ($candidate !== 'software' && empty($resources['hardwareEncoders'])) {
+                throw new \InvalidArgumentException('Hardware policy requires encoded video.');
+            }
+            $report->requestAdmission($candidate);
+            $cost = $budget->cost($id, $resources, $workingSetBytes, $extraCpuSlots);
+            if (!$budget->tryAcquire($id, $resources, $workingSetBytes, $extraCpuSlots)) {
+                throw new \RuntimeException('Encoding capacity unavailable.');
+            }
+            try {
+                $attempt = $report->attempt($candidate, $cost);
+                return $worker->run($plan, $sink, $check, $progress, $wait, $journal, $attempt);
+            } catch (VideoToolboxTrialFailed $error) {
+                // An exception from a callback cannot authorize replay, even with the same type.
+                if ($error !== $worker->failedTrial) throw $error;
+                $report->rejected($error);
+                if ($check()) throw new \RuntimeException('Transcoding cancelled.', 0, $error);
+                if ($policy !== 'hardware_preferred' || $candidate !== 'videotoolbox'
+                    || !in_array($error->sessionStatus, [-12908, -12915], true)
+                    || ($journal && !$journal->isFresh())) throw $error;
+            } finally {
+                $budget->release($id);
+            }
+        }
+        throw new \LogicException('Encoding attempts exhausted.');
+    }
+
     public function runExperimentalProtected(TranscodePlan $plan, DeliverySink $sink, KeyMaterial $key,
         array $custom = [], int $revision = 1, ?callable $cancelled = null, ?callable $progress = null,
         ?callable $wait = null, ?RecoveryJournal $journal = null, ?RunReport $report = null): array
@@ -131,10 +193,15 @@ final class VodTranscoder
      */
     public function resources(TranscodePlan $plan, bool $reuseForRun = false): array
     {
+        return $this->previewResources($plan, $reuseForRun, $this->deadline(null));
+    }
+
+    private function previewResources(TranscodePlan $plan, bool $reuseForRun, callable $check): array
+    {
         $this->preview = null;
         $spec = $plan->definition();
         $identity = $reuseForRun ? $this->identity($spec['path']) : null;
-        $prepared = $this->prepare($spec, $this->deadline(null));
+        $prepared = $this->prepare($spec, $check);
         if ($reuseForRun) {
             if ($identity !== $this->identity($spec['path'])) throw new \RuntimeException('Input changed during preview.');
             $this->preview = compact('spec', 'identity', 'prepared');
@@ -339,7 +406,11 @@ final class VodTranscoder
             $output = $prepared['hardware'][array_key_first($group)];
             $passed = $pipeline ? $output->probePipeline($this->ffmpeg, $this->timeoutSeconds, $keyId === '' ? $prefix : [], $group)
                 : $output->probe($this->ffmpeg, $this->timeoutSeconds);
-            if (!$passed) throw new \RuntimeException('VideoToolbox trial failed for '.implode(', ', array_keys($group)).'.');
+            if ($check()) throw new \RuntimeException('Transcoding cancelled.');
+            if (!$passed) {
+                $this->failedTrial = new VideoToolboxTrialFailed(array_keys($group), $output->sessionStatus);
+                throw $this->failedTrial;
+            }
         }
         $resume = $journal?->resumeEncoding();
         $encoding = [$spec, $prefix, $jobs, $this->ffmpeg];

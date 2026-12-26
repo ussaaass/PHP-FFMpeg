@@ -25,6 +25,8 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 - [F07 motion previews](specs/SDD-20261224-f07-motion.md)
 - [F11 外置字幕与转换](specs/SDD-20261224-f11-subtitles.md)
 - [F11 external subtitles and conversion](specs/SDD-20261224-f11-subtitles.md)
+- [F20 硬编和自动降级](specs/SDD-20261227-f20-hardware-fallback.md)
+- [F20 hardware and automatic fallback](specs/SDD-20261227-f20-hardware-fallback.md)
 - [F17 参考视频画质对照](specs/SDD-20261226-f17-quality-metrics.md)
 - [F17 reference quality metrics](specs/SDD-20261226-f17-quality-metrics.md)
 - [RC.3 后 F01～F33 台账](evidence/features-after-rc3.md) · [F23 运行报告](specs/SDD-20261224-f23-run-reports.md)
@@ -91,6 +93,7 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 | [F07](specs/SDD-20261224-f07-motion.md) | Implementing | 2026-12-24 | 动态预览 / Motion previews |
 | [F11](specs/SDD-20261224-f11-subtitles.md) | Implementing | 2026-12-24 | 外置字幕与转换 / External subtitles and conversion |
 | [F17](specs/SDD-20261226-f17-quality-metrics.md) | Implementing | 2026-12-26 | 参考视频画质对照 / Reference quality metrics |
+| [F20](specs/SDD-20261227-f20-hardware-fallback.md) | Implementing | 2026-12-27 | 硬编和自动降级 / Hardware and automatic fallback |
 | [SDD-20261224-f23-run-reports.md](specs/SDD-20261224-f23-run-reports.md) | Approved | 2026-12-24 | F23 可选运行报告与脱敏。<br>Opt-in F23 run reports and redaction. |
 | [SDD-20261222-vod-sdk-review.md](specs/SDD-20261222-vod-sdk-review.md) | Implementing | 2026-12-22 | 点播 SDK 分阶段施工。<br>Staged VOD SDK implementation. |
 | [SDD-20261222-unified-media-protection.md](specs/SDD-20261222-unified-media-protection.md) | Review | 2026-12-22 | 统一保护与播放器。<br>Unified protection and playback. |
