@@ -34,13 +34,23 @@ final class BatchEvidence
         $starts = $ends = $events = $observations = [];
         $goodFrames = $activeNs = $success = 0;
         $cpu = 0.0;
-        $cursor = $queued;
+        $cursor = $attemptEnd = $queued;
         foreach ($tasks as $id => $task) {
+            self::demand(is_array($task) && isset($task['start'], $task['queueNs'], $task['lastLive'], $task['end'])
+                && array_key_exists('error', $task));
             self::instant($task['start'], $cursor, min($closed, $this->p['deadline'] * 1000000000));
-            $starts[] = $cursor = $task['start'];
+            $cursor = $task['start'];
             self::instant($task['end'], $cursor + 1, $closed);
             self::instant($task['lastLive'], $cursor, $task['end']);
             self::demand($task['queueNs'] === $cursor - $queued);
+            $attemptEnd = max($attemptEnd, $task['end']);
+            if ($task['error'] === 'launch') {
+                self::demand($task['lastLive'] === $cursor && !array_diff(array_keys($task),
+                    ['start', 'queueNs', 'lastLive', 'end', 'error']));
+                $cursor = $task['end'];
+                continue;
+            }
+            $starts[] = $cursor;
             $ends[] = $task['end'];
             if ($task['lastLive'] > $cursor) {
                 $events[] = [$cursor, 1];
@@ -54,7 +64,7 @@ final class BatchEvidence
             $active += $delta;
             $peak = max($peak, $active);
         }
-        $spanNs = $tasks ? max($ends) - min($starts) : 0;
+        $spanNs = $starts ? max($ends) - min($starts) : 0;
         $last = $queued;
         $concurrentRssBytes = null;
         $byTask = [];
@@ -63,15 +73,16 @@ final class BatchEvidence
             $last = $sample['at'] + 100000000;
             self::demand(is_array($sample['rss']) && count($sample['rss']) > 0);
             foreach ($sample['rss'] as $id => $bytes) {
+                self::demand(isset($tasks[$id]) && $tasks[$id]['error'] !== 'launch');
                 self::instant($sample['at'], $tasks[$id]['start'], $tasks[$id]['lastLive']);
                 self::instant($bytes, 1, 1099511627776);
                 $byTask[$id] = max($byTask[$id] ?? 0, $bytes);
             }
-            if (count($sample['rss']) === count(array_filter($tasks, static fn ($t) => $t['start'] <= $sample['at'] && $t['end'] > $sample['at']))) {
+            if (count($sample['rss']) === count(array_filter($tasks, static fn ($t) => $t['error'] !== 'launch' && $t['start'] <= $sample['at'] && $t['end'] > $sample['at']))) {
                 $concurrentRssBytes = max($concurrentRssBytes ?? 0, array_sum($sample['rss']));
             }
         }
-        $inspection = $ends ? max($ends) : $queued;
+        $inspection = $attemptEnd;
         foreach ($ids as $id) {
             if (!isset($tasks[$id])) {
                 $observations[$id] = ['status' => 'skipped', 'reason' => $stop];
@@ -80,6 +91,7 @@ final class BatchEvidence
             $task = $tasks[$id];
             $obs = $this->observation($task, $settings, $byTask[$id] ?? null, $inspection, $closed, $stop);
             $observations[$id] = $obs;
+            if ($task['error'] === 'launch') continue;
             if (($task['usage']['userSeconds'] ?? null) === null) $cpu = null;
             elseif ($cpu !== null) $cpu += $task['usage']['userSeconds'] + $task['usage']['systemSeconds'];
             if ($obs['status'] === 'passed') {
@@ -94,7 +106,7 @@ final class BatchEvidence
         return compact('observations', 'peak', 'concurrentRssBytes', 'spanNs', 'goodFrames', 'status') + [
             'aggregateFps' => $spanNs ? $goodFrames * 1e9 / $spanNs : null,
             'cpuPercent' => $cpu !== null && $spanNs ? $cpu * 1e11 / $spanNs : null,
-            'effectiveWidth' => $spanNs ? $activeNs / $spanNs : null, 'processesStarted' => count($tasks)];
+            'effectiveWidth' => $spanNs ? $activeNs / $spanNs : null, 'processesStarted' => count($starts)];
     }
 
     private function observation(array $t, array $settings, ?int $sampled, int &$inspection, int $closed, ?string $stop): array
@@ -108,8 +120,8 @@ final class BatchEvidence
         $limit = $p['timeout'] * 1000000000;
         self::demand(in_array($error, [null, 'timeout', 'cancelled', 'deadline', 'disk_limit', 'encode', 'inspection', 'quality', 'launch'], true));
         if ($error === 'launch') {
-            self::demand(!array_key_exists('exit', $t) && count($t) === 6 && $sampled === null);
-            return ['status' => 'failed', 'reason' => $error] + compact('queueNs', 'encodeNs');
+            $attemptNs = $encodeNs;
+            return ['status' => 'failed', 'reason' => $error] + compact('queueNs', 'attemptNs');
         }
         self::demand(is_int($t['exit']) && $t['exit'] >= -1 && $t['exit'] <= 255);
         if ($error === 'encode') self::demand($t['exit'] !== 0);

@@ -67,7 +67,11 @@ php experiments/f21/benchmark.php --verify=quick.jsonl --format=text
 php experiments/f21/benchmark.php --matrix --height=1080 --sample=texture --repeat=5
 php experiments/f21/benchmark.php --mode=rate --bitrate=2500000 --rates=2000000,3000000
 php experiments/f21/benchmark.php --mode=quality --metric=vmaf --target=95 --tolerance=1 --rates=2000000,4000000
---profile=device adds both strict VideoToolbox encoders. --matrix selects x264/x265 at 1,2,4; one sample per file.
+--profile=device: 软件及两种严格硬编，与 --encoders 互斥。Software plus both strict VideoToolbox encoders; conflicts with --encoders.
+--matrix: 默认 x264/x265、1,2,4 路、5 轮。Defaults to x264/x265 at 1,2,4 for 5 repeats; explicit selections override defaults.
+--quick 与 --matrix 互斥。--quick and --matrix conflict. One sample per file.
+启动失败不计启动数或并发。Launch failures count as neither started nor concurrent.
+0 通过 / 1 完整未通过 / 2 参数或证据非法
 --encoders=libx264,libx265 --concurrency=1,2,4 --preset=fast --threads=1 --warmup=1 --repeat=3
 --source=LOCAL or --sample=still|motion|fast|texture --height=720|1080|2160 --fps=25|30 --seconds=2
 --timeout=120 --deadline=900 --cpuSlots=8 --sessions=1 --memoryMiB=4096 --diskMiB=4096
@@ -85,6 +89,10 @@ HELP;
         $report = BenchmarkReport::verify($args['verify']);
     } else {
         if (isset($args['matrix'], $args['quick']) || ($args['profile'] ?? 'device') !== 'device') throw new InvalidArgumentException();
+        if (isset($args['profile'], $args['encoders'])) {
+            fwrite(STDERR, "设备配置与编码器列表互斥。--profile=device conflicts with --encoders.\n");
+            exit(2);
+        }
         if (isset($args['profile'])) {
             $args += ['encoders' => array_keys(BenchmarkPlan::CODECS), 'sessions' => 4];
         }

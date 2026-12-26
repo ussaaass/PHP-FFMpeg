@@ -17,6 +17,42 @@ final class EncoderBenchmarkTest extends TestCase
         return array_map(static fn ($line) => json_decode($line, true, 32, JSON_THROW_ON_ERROR), file(self::FILE));
     }
 
+    public function testLaunchEvidence(): void
+    {
+        $task = ['start' => 2, 'queueNs' => 1, 'lastLive' => 2, 'end' => 3, 'error' => 'launch'];
+        $batch = ['queued' => 1, 'tasks' => ['job' => $task], 'samples' => [], 'closed' => 4, 'stop' => null];
+        $reader = new BatchEvidence(['deadline' => 10, 'timeout' => 5], '', []);
+        $result = $reader->analyze($batch, ['job'], [], 0, 5);
+        self::assertSame(0, $result['processesStarted']);
+        self::assertSame(0, $result['spanNs']);
+        self::assertSame(0, $result['peak']);
+        self::assertNull($result['effectiveWidth']);
+        self::assertSame('failed', $result['status']);
+        foreach ([['exit' => 0], ['media' => []], ['usage' => null], ['quality' => []], ['lastLive' => 3],
+            ['queueNs' => '1'], ['end' => 1], ['start' => null], ['unexpected' => 1]] as $change) {
+            $batch['tasks']['job'] = $change + $task;
+            $this->rejectLaunch($reader, $batch);
+        }
+        foreach (array_keys($task) as $key) {
+            $batch['tasks']['job'] = $task;
+            unset($batch['tasks']['job'][$key]);
+            $this->rejectLaunch($reader, $batch);
+        }
+        $batch['tasks']['job'] = $task;
+        $batch['samples'][] = ['at' => 2, 'rss' => ['job' => 1]];
+        $this->rejectLaunch($reader, $batch);
+    }
+
+    private function rejectLaunch(BatchEvidence $reader, array $batch): void
+    {
+        try {
+            $reader->analyze($batch, ['job'], [], 0, 5);
+            self::fail('Invalid launch accepted');
+        } catch (\UnexpectedValueException $e) {
+            self::assertNotEmpty($e->getMessage());
+        }
+    }
+
     public function testTrialOrderPreservesDiagnostics(): void
     {
         $inventory = ['libx264' => [8 => ['status' => 'passed']], 'libx265' => [8 => ['status' => 'failed']]];
