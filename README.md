@@ -105,6 +105,20 @@ Convert each authorized UTF-8 `srt` or `webvtt` resource separately (4 MiB input
 
 Deliver `track` metadata to the [player](player/README.md#external-subtitles). Store the returned plaintext `webvtt` separately with the correct video version and authorize every request. See [F11](doc/specs/SDD-20261224-f11-subtitles.md).
 
+## Reference quality metrics (unreleased)
+
+```php
+$report = (new FFMpeg\Inspection\VideoQualityComparator())->compare(
+    $referencePath, $renditionPath, segmentMs: 2000, model: 'vmaf_v0.6.1'
+);
+$ssim = $report['overall']['ssim']['mean'];
+$lowSegment = $report['segmentP05']['vmaf'] ?? null;
+```
+
+Use trusted immutable samples of the same source with matching presentation timestamps, frame durations, dimensions and color declarations. Supply one non-cover video per file, up to 18,000 frames of progressive square-pixel SDR `yuv420p` without rotation. No implicit scaling or frame repair. Check `format` for unknown color fields. The neighboring-frame check can reject obvious shifts; `inconclusive` indicates insufficient motion evidence. It cannot establish source identity.
+
+Requires FFprobe frame durations and FFmpeg with SSIM, PSNR and `-fps_mode`. Missing `libvmaf` or an unavailable built-in model sets `vmaf.status` to `skipped` with a reason. Other processing errors throw. `overall` and `segments[].metrics` contain means and frame p05; `segmentP05` summarizes segment means. Infinite PSNR is the JSON string `inf`. Compare only like models and processing conditions. See [F17 methods and limits](doc/specs/SDD-20261226-f17-quality-metrics.md).
+
 ## Incremental VOD SDK
 
 Version 2.0.0 includes UMP packaging, player and Worker source. UMP is opt-in; its API and format remain experimental. Independent security review is pending. See [RustFS deployment acceptance](doc/evidence/E019-rustfs-deployment-surrogate.md).

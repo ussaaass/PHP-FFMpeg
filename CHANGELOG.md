@@ -10,6 +10,7 @@ All Notable changes to the library will be documented in this file
 - WebP cover requests warn and fall back to JPEG when the encoder is missing or fails its trial. Storyboard format checks remain strict.
 - Added [F07 motion previews](doc/specs/SDD-20261224-f07-motion.md) with bounded video-only MP4 clips from cover timestamps and opt-in hover playback with still fallback.
 - Added [F11 external subtitles](doc/specs/SDD-20261224-f11-subtitles.md): SRT and WebVTT conversion, signed offsets, forced and SDH metadata, and authorized browser track switching.
+- Added [F17 reference video metrics](doc/specs/SDD-20261226-f17-quality-metrics.md) with alignment checks, SSIM, PSNR, optional VMAF and segment percentiles.
 
 ## [2.0.0] - 2026-12-24
 

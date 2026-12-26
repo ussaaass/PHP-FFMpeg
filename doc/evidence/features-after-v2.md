@@ -25,6 +25,9 @@ F06 integration: 735 PHPUnit tests, 2537 assertions, eight known skips. Chrome s
 `feat/f11-subtitles`：[F11 外置字幕](../specs/SDD-20261224-f11-subtitles.md) 支持 UTF-8 SRT 和 WebVTT。`SubtitleConverterTest` 5 项、27 个断言通过。Chrome `npm run test:subtitles` 在三段各 2 秒的明文 HLS 上验证中文跨段、偏移、强制与听障标记、切换、关闭、拒绝加载、迟到响应和销毁。内嵌提取、图形字幕、真机和部署鉴权未验；尚未发行。
 `feat/f11-subtitles`: [F11 external subtitles](../specs/SDD-20261224-f11-subtitles.md) supports UTF-8 SRT and WebVTT. `SubtitleConverterTest` passed five tests with 27 assertions. Chrome `npm run test:subtitles` checked spanning Chinese cues, offsets, forced and SDH flags, switching, disabling, denial, stale responses and disposal on three two-second clear HLS segments. Embedded extraction, bitmap subtitles, devices and deployment authorization remain unverified. Unreleased.
 
+`feat/f17-quality-metrics`：[F17 参考画质对照](../specs/SDD-20261226-f17-quality-metrics.md) 在默认 FFmpeg 9.1 和 `ffmpeg-full` 下均通过 `VideoQualityComparatorTest` 6 项、36 个断言。5 秒 125 帧合成片同源 VMAF 均值 99.98，模糊并重新编码后 34.19，分段均值 p05 为 33.02（`vmaf_v0.6.1`，2 秒窗口）。拒绝重置时间后错开一帧的样片。缺滤镜或模型时保留 SSIM、PSNR。真实片源误判率待验，尚未发行。
+`feat/f17-quality-metrics`: [F17 reference metrics](../specs/SDD-20261226-f17-quality-metrics.md) passed six `VideoQualityComparatorTest` cases and 36 assertions on both default FFmpeg 9.1 and `ffmpeg-full`. The five-second, 125-frame synthetic control averaged 99.98 VMAF against itself and 34.19 after blur and re-encoding, with segment mean p05 of 33.02 (`vmaf_v0.6.1`, two-second windows). A retimed one-frame shift was rejected. Missing filters or models for VMAF retained SSIM and PSNR. Real-title error rates remain unverified. Unreleased.
+
 ## 发行基线与后续计划
 ## Release baseline and next steps
 
