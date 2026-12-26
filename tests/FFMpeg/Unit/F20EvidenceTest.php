@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\FFMpeg\Unit;
 
-use F20\{Acceptance, SegmentAudit, WallReport};
+use F20\{Acceptance, ObservationEvidence, SegmentAudit, WallReport};
 use PHPUnit\Framework\TestCase;
 
 require_once dirname(__DIR__, 3).'/experiments/f20/benchmark.php';
@@ -112,6 +112,7 @@ final class F20EvidenceTest extends TestCase
         $ids = \scenarioIds($groups, $modes);
         $header = self::header() + ['expectedRows' => 2, 'caseIds' => $ids, 'profile' => 'paired'];
         $header['texture'] = true;
+        $header['wallTarget'] = 0;
         $rows = [];
         foreach ($modes as $i => $mode) {
             $row = ['type' => 'observation', 'caseId' => $ids[$i]] + reset($groups) + self::observation($mode);
@@ -146,6 +147,12 @@ final class F20EvidenceTest extends TestCase
         $summary = $state->summary(4.1, false);
         self::assertTrue($this->verify([$header, ...$rows, $summary])['modePassed']);
         self::assertSame(534, $summary['auditedVideoFrames']);
+        $bad = $rows;
+        $bad[0]['speed'] = 999999;
+        $this->assertInvalid([$header, ...$bad, $summary]);
+        $bad = $rows;
+        $bad[1]['execution']['attempts'][0]['report']['settings']['tracks'][1]['requested']['bitrate'] = 1;
+        $this->assertInvalid([$header, ...$bad, $summary]);
         foreach (['iteration', 'elapsedSeconds', 'status', 'budgetReleased'] as $field) {
             $invalid = $rows;
             $invalid[1][$field] = null;
@@ -196,25 +203,7 @@ final class F20EvidenceTest extends TestCase
 
     public function testCurrentReportRechecksPacketsRatesPairingAndAdjustments(): void
     {
-        $ids = ['2160/texture/h264/1/software', '2160/texture/h264/1/hardware_required'];
-        $header = self::header() + ['expectedRows' => 2, 'caseIds' => $ids, 'profile' => 'paired'];
-        $header['schema'] = 3;
-        $header['texture'] = true;
-        $soft = self::observed('software');
-        $soft += Acceptance::classify($soft, 'paired');
-        $hard = self::observed('hardware_required');
-        $hard['checks']['top']['payloadBytes'] *= 2;
-        $hard['checks']['top']['payloadBps'] *= 2;
-        $adjusted = self::observed('hardware_rate_adjusted', 8000000);
-        $samples = [];
-        foreach (['hard', 'adjusted'] as $name) {
-            $$name += Acceptance::rates($$name, $soft);
-            $$name += Acceptance::classify($$name, 'paired');
-            $$name += Acceptance::pairing($$name, $soft);
-            $$name['quality']['eligiblePair'] = $$name['pairStatus'] === 'paired';
-            $$name += Acceptance::search($$name, $samples, '2160/texture/h264/1', true);
-        }
-        $summary = Acceptance::summary([$soft, $hard, $adjusted], 'paired', 2, true);
+        [$header, $soft, $hard, $adjusted, $summary] = self::report();
         self::assertTrue($this->verify([$header, $soft, $hard, $adjusted, $summary])['modePassed']);
         $this->assertInvalid([$header, $soft, $hard, $summary]);
         $this->assertInvalid([$header, $soft, $adjusted, $hard, $summary]);
@@ -233,6 +222,176 @@ final class F20EvidenceTest extends TestCase
         $this->assertInvalid([$header, $soft, $hard, $bad, $summary]);
     }
 
+    private static function report(): array
+    {
+        $ids = ['2160/texture/h264/1/software', '2160/texture/h264/1/hardware_required'];
+        $header = self::header() + ['expectedRows' => 2, 'caseIds' => $ids, 'profile' => 'paired'];
+        $header['schema'] = 3;
+        $header['texture'] = true;
+        $header['wallTarget'] = 0;
+        $soft = self::observed('software');
+        $soft += Acceptance::classify($soft, 'paired');
+        $hard = self::observed('hardware_required');
+        $hard['checks']['top']['payloadBytes'] *= 2;
+        $hard['checks']['top']['payloadBps'] *= 2;
+        $adjusted = self::observed('hardware_rate_adjusted', 8000000);
+        $samples = [];
+        foreach (['hard', 'adjusted'] as $name) {
+            $$name += Acceptance::rates($$name, $soft);
+            $$name += Acceptance::classify($$name, 'paired');
+            $$name += Acceptance::pairing($$name, $soft);
+            $$name['quality']['eligiblePair'] = $$name['pairStatus'] === 'paired';
+            $$name += Acceptance::search($$name, $samples, '2160/texture/h264/1', true);
+        }
+        $summary = Acceptance::summary([$soft, $hard, $adjusted], 'paired', 2, true);
+        return [$header, $soft, $hard, $adjusted, $summary];
+    }
+
+    public static function corruptions(): iterable
+    {
+        foreach (['fps' => 60, 'segmentSeconds' => 2, 'threads' => 1, 'depth' => 10, 'frames' => 90,
+            'wallTarget' => 1, 'stress' => true, 'matrix' => true, 'schema' => 2] as $key => $value) yield $key => [0, $key, $value];
+        foreach (['speed' => 999999, 'fps' => 123, 'inputSeconds' => 5, 'wallSeconds' => 0.2, 'auditWallSeconds' => 0.1,
+            'execution.encodeMs' => 401, 'execution.attempts.0.report.elapsedMs.encode' => 402,
+            'quality.overall.psnrDb.mean' => 49, 'quality.segments.0.metrics.psnrDb.mean' => 52,
+            'quality.segments.0.metrics.vmaf.p05' => 110, 'quality.segments.0.metrics.ssim.p05' => 'inf',
+            'quality.diagnostics.sameSource' => false, 'quality.overall.vmaf.mean' => 91,
+            'quality.vmaf.status' => 'skipped', 'execution.attempts.0.report.settings.threads' => 1,
+            'execution.attempts.0.report.settings.tracks.0.requested.bitrate' => 100,
+            'execution.attempts.0.report.settings.tracks.0.requested.codec' => 'hevc',
+            'execution.attempts.0.report.settings.tracks.0.resolution' => '1280x720',
+            'execution.attempts.0.report.settings.tracks.1.requested.channels' => 2,
+            'execution.attempts.0.report.settings.tracks.0.requested.height' => 720,
+            'execution.attempts.0.report.settings.tracks.0.encoder' => 'libx264', 'execution.actualBackend' => 'software',
+            'quality.segments' => [], 'quality.segments.1.startUs' => 5, 'quality.segments.0.endUs' => 1,
+            'quality.segments.1.frames' => 8, 'quality.segments.0.metrics.ssim.mean' => 0.98,
+            'quality.segments.0.metrics.psnrDb.p05' => -1, 'quality.segmentP05.vmaf' => 96,
+            'quality.overall.ssim.mean' => '0.99', 'quality.format.height' => 720] as $key => $value) yield 'row '.$key => [2, $key, $value];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('corruptions')]
+    public function testRejectsContradictoryEvidence(int $index, string $path, mixed $value): void
+    {
+        $rows = self::report();
+        $field = &$rows[$index];
+        foreach (explode('.', $path) as $part) $field = &$field[$part];
+        $field = $value;
+        $this->assertInvalid($rows);
+    }
+
+    public function testNoModelAndInfinitePsnr(): void
+    {
+        [$header, $soft, $hard] = self::report();
+        $q = &$hard['quality'];
+        $q['vmaf']['status'] = 'skipped';
+        $q['vmaf']['reason'] = 'filter_missing';
+        unset($q['overall']['vmaf'], $q['segmentP05']['vmaf']);
+        $q['segmentP05']['psnrDb'] = 'inf';
+        $q['overall']['psnrDb'] = ['mean' => 'inf', 'p05' => 'inf'];
+        foreach ($q['segments'] as &$segment) {
+            unset($segment['metrics']['vmaf']);
+            $segment['metrics']['psnrDb'] = $q['overall']['psnrDb'];
+        }
+        unset($segment);
+        ObservationEvidence::verify($hard, $soft, 89);
+        self::assertNotSame('paired', Acceptance::pairing($hard, $soft)['pairStatus']);
+        $q['segments'][1]['metrics']['vmaf'] = ['mean' => 95, 'p05' => 95];
+        $this->expectException(\UnexpectedValueException::class);
+        ObservationEvidence::verify($hard, $soft, 89);
+    }
+
+    public function testMissingOrRepeatedWindowsAndMissingFields(): void
+    {
+        $rows = self::report();
+        $missing = $duplicate = $rows;
+        unset($missing[3]['quality']['segments'][0]);
+        $duplicate[3]['quality']['segments'][1] = $duplicate[3]['quality']['segments'][0];
+        $this->assertInvalid($missing);
+        $this->assertInvalid($duplicate);
+        unset($rows[2]['speed']);
+        $this->assertInvalid($rows);
+        $rows = self::report();
+        unset($rows[0]['manifest']['lowRate']);
+        $this->assertInvalid($rows);
+    }
+
+    public function testInvalidMatchingTimers(): void
+    {
+        foreach ([0, -1, '400', null] as $ms) {
+            $rows = self::report();
+            $rows[2]['execution']['encodeMs'] = $ms;
+            $rows[2]['execution']['attempts'][0]['report']['elapsedMs']['encode'] = $ms;
+            $this->assertInvalid($rows);
+        }
+    }
+
+    public function testReversedTrackOrder(): void
+    {
+        $row = self::wallRow(1);
+        $row['layout'] = 'reversed';
+        $tracks = &$row['execution']['attempts'][0]['report']['settings']['tracks'];
+        [$tracks[0], $tracks[1]] = [$tracks[1], $tracks[0]];
+        ObservationEvidence::execution($row, 89, 720, 2500000, true, 'reversed');
+        self::assertSame(360, $tracks[0]['requested']['height']);
+        $tracks[0]['requested']['height'] = 720;
+        $this->expectException(\UnexpectedValueException::class);
+        ObservationEvidence::execution($row, 89, 720, 2500000, true, 'reversed');
+    }
+
+    public function testPreflightFailureAndSoftwareRetry(): void
+    {
+        $soft = self::observed('software');
+        $row = self::observed('hardware_required');
+        $run = &$row['execution'];
+        $run['attempts'][0]['report'] = ['status' => 'failed', 'failure' => ['stage' => 'preflight']];
+        $run['hardwareFailure'] = ['reason' => 'hardware_trial_failed', 'sessionStatus' => -12908];
+        $run['trial'] = 'failed';
+        $run['status'] = 'failed';
+        $run['actualBackend'] = $run['encodeMs'] = null;
+        $run['encoders'] = [];
+        $row['evidence']['strictHardware'] = false;
+        $row['evidence']['timeBase'] = null;
+        $row['receipts'] = 0;
+        $row['aligned'] = false;
+        $row['errorCode'] = 'trial_rejected';
+        unset($row['quality'], $row['fps'], $row['speed'], $row['timeline'], $row['checks'], $row['strictGopMatched'], $row['deliveryVerified']);
+        $row['auditWallSeconds'] = 0.499999;
+        ObservationEvidence::verify($row, $soft, 89);
+        self::assertSame('unavailable', Acceptance::classify($row, 'compat')['status']);
+
+        $retry = self::observed('software');
+        $retry['mode'] = $retry['policy'] = $retry['execution']['policy'] = 'hardware_preferred';
+        $retry['execution']['requestedBackend'] = 'videotoolbox';
+        $retry['execution']['fallback'] = true;
+        $retry['execution']['retryCount'] = 1;
+        $retry['execution']['trial'] = 'failed';
+        $retry['execution']['hardwareFailure'] = $run['hardwareFailure'];
+        array_unshift($retry['execution']['attempts'], $run['attempts'][0]);
+        ObservationEvidence::verify($retry, $soft, 89);
+        self::assertSame('passed', Acceptance::classify($retry, 'compat')['status']);
+        $retry['execution']['attempts'][1]['report']['settings']['tracks'][0]['requested']['bitrate'] = 100;
+        $this->expectException(\UnexpectedValueException::class);
+        ObservationEvidence::verify($retry, $soft, 89);
+    }
+
+    private static function settings(array $row, int $height, int $target): array
+    {
+        $tracks = [];
+        foreach ($row['execution']['encoders'] as $i => $encoder) {
+            $audio = $encoder === 'aac';
+            $h = $i ? 360 : $height;
+            $tracks[] = ['encoder' => $encoder, 'requested' => $audio
+                ? ['stream' => 1, 'default' => true, 'sampleRate' => 48000, 'channels' => 1, 'bitrate' => 128000]
+                : ['codec' => $row['codec'], 'height' => $h, 'bitrate' => $i ? 700000 : $target],
+                'resolution' => $audio ? null : intdiv($h * 16, 9).'x'.$h, 'timescale' => $audio ? 48000 : 12800,
+                'threads' => str_starts_with($encoder, 'lib') ? 2 : 1, 'isolated' => false];
+        }
+        return ['backend' => $row['execution']['actualBackend'], 'threads' => 2, 'sharedDecode' => true,
+            'processes' => 1, 'fragmentMicros' => 3200000,
+            'plan' => ['videoStream' => null, 'fps' => null, 'micros' => 3200000, 'layout' => 'separate', 'limit' => null, 'join' => true],
+            'tracks' => $tracks];
+    }
+
     private static function observed(string $mode, int $target = 16000000): array
     {
         $row = self::observation($mode);
@@ -246,8 +405,7 @@ final class F20EvidenceTest extends TestCase
         $row['audio'] = ['segments' => 2, 'ticks' => 170880, 'timescale' => 48000];
         $row['execution'] += ['policy' => $row['policy'], 'requestedBackend' => $backend, 'encodeMs' => 400,
             'attempts' => [['backend' => $backend, 'report' => ['status' => 'success', 'sourceSha256' => $hash,
-                'elapsedMs' => ['encode' => 400], 'settings' => ['backend' => $backend,
-                    'tracks' => array_map(static fn ($encoder) => compact('encoder'), $row['execution']['encoders'])],
+                'elapsedMs' => ['encode' => 400], 'settings' => self::settings($row, 2160, $target),
                 'artifacts' => ['receipts' => array_fill(0, 4, [])]]]]];
         $row['checks']['top'] += ['packetTiming' => self::packets(), 'timeBase' => '1/12800', 'firstDts' => 0,
             'lastDts' => 45056, 'seconds' => '3.560000'];
@@ -256,8 +414,22 @@ final class F20EvidenceTest extends TestCase
             'target' => $target, 'timeBase' => '1/12800'];
         $row['quality'] += ['durationUs' => 3560000, 'startUs' => 0, 'segmentMs' => 3200, 'scaling' => 'none',
             'vmaf' => ['model' => 'vmaf_v0.6.1', 'status' => 'measured'], 'alignment' => 'neighbor_check',
-            'format' => ['pixelFormat' => 'yuv420p'], 'ffmpeg' => 'fixture', 'eligiblePair' => false];
+            'format' => ['pixelFormat' => 'yuv420p', 'width' => 3840, 'height' => 2160, 'color_range' => 'tv',
+                'color_space' => 'bt709', 'color_primaries' => 'unknown', 'color_transfer' => 'unknown'], 'ffmpeg' => 'fixture', 'eligiblePair' => false];
+        $row['quality']['diagnostics'] = ['model' => 'vmaf_v0.6.1', 'windowMs' => 3200, 'framePairing' => 'neighbor_check',
+            'scaling' => 'none', 'sameSource' => true];
+        $row['quality']['vmaf']['reason'] = null;
         $row['quality']['overall']['vmaf'] = ['mean' => 95];
+        foreach ($row['quality']['overall'] as $name => &$stats) {
+            $stats['p05'] = $stats['mean'];
+            $row['quality']['segmentP05'][$name] = $stats['mean'];
+        }
+        unset($stats);
+        foreach ([0, 80] as $start) {
+            $end = min(89, $start + 80);
+            $row['quality']['segments'][] = ['startUs' => $start * 40000, 'endUs' => $end * 40000,
+                'frames' => $end - $start, 'metrics' => $row['quality']['overall']];
+        }
         return $row;
     }
 
@@ -332,6 +504,7 @@ final class F20EvidenceTest extends TestCase
         $checks = $ladder ? ['top' => self::check(), 'low' => self::check()] : ['top' => self::check()];
         $timeline = ($ladder ? ['top' => self::VIDEO, 'low' => self::VIDEO] : ['top' => self::VIDEO]) + ['en' => self::AUDIO];
         return compact('mode', 'codec', 'policy', 'checks', 'timeline') + ['expectedFrames' => 89,
+            'inputSeconds' => 3.56, 'fps' => 222.5, 'speed' => 8.9, 'wallSeconds' => 0.5, 'auditWallSeconds' => 0.8,
             'issues' => [], 'deliveryVerified' => true, 'budgetReleased' => true, 'avAligned' => true,
             'renditionAlignmentMatched' => true, 'aligned' => true, 'audio' => ['ticks' => 170880, 'timescale' => 48000, 'segments' => 2],
             'quality' => ['frames' => 89, 'overall' => ['ssim' => ['mean' => 0.99], 'psnrDb' => ['mean' => 50]]],
@@ -349,7 +522,7 @@ final class F20EvidenceTest extends TestCase
         $receipts = $ladder ? 6 : 4;
         $observation['execution'] += ['policy' => 'hardware_required', 'requestedBackend' => 'videotoolbox', 'encodeMs' => 400,
             'attempts' => [['backend' => 'videotoolbox', 'report' => ['status' => 'success', 'elapsedMs' => ['encode' => 400],
-                'settings' => ['backend' => 'videotoolbox', 'tracks' => array_map(static fn ($encoder) => compact('encoder'), $observation['execution']['encoders'])],
+                'settings' => self::settings($observation, 720, 2500000),
                 'artifacts' => ['receipts' => array_fill(0, $receipts, [])]]]]];
         return ['type' => 'load', 'ladder' => $ladder, 'iteration' => $i + 1, 'elapsedSeconds' => $i + 1,
             'startSeconds' => $i, 'iterationSeconds' => 1, 'layout' => 'shared', 'status' => 'passed',
@@ -361,7 +534,8 @@ final class F20EvidenceTest extends TestCase
         return ['type' => 'run', 'schema' => 2, 'fps' => 25, 'frames' => 89, 'segmentSeconds' => 3.2, 'depth' => 8,
             'threads' => 2, 'repeat' => 1, 'matrix' => false, 'texture' => false, 'diagnose' => false, 'stress' => false,
             'os' => 'fixture', 'cpu' => 'fixture', 'php' => 'fixture', 'ffmpeg' => 'fixture', 'ffprobe' => 'fixture',
-            'strictGop' => false, 'manifest' => ['hardware' => 'videotoolbox', 'strictSoftwareFallbackDisabled' => true]];
+            'strictGop' => false, 'manifest' => ['software' => 'libx264/libx265', 'sharedDecode' => true,
+                'lowHeight' => 360, 'lowRate' => 700000, 'color' => 'bt709/tv', 'hardware' => 'videotoolbox', 'strictSoftwareFallbackDisabled' => true]];
     }
 
     private function verify(array $rows, bool $terminated = true): array

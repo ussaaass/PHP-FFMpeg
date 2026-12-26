@@ -145,6 +145,12 @@ final class WallReport
         if ($row['budgetReleased']) {
             self::require(($row['remainingJobs'] ?? null) === 1 && ($row['remainingHardwareSlots'] ?? null) === 3);
         }
+        if ($this->packetEvidence) {
+            self::require(abs($duration - ($end - $start)) <= 1e-9 && !$run['fallback']);
+            ObservationEvidence::execution($row, $this->frames, 720, 2500000, $row['ladder'], 'shared', $duration);
+        } else {
+            self::require(!isset($row['checks']['top']['packetTiming']));
+        }
         $valid = self::passes($row, $this->frames, $this->packetEvidence);
         self::require(($row['status'] ?? null) === ($valid ? 'passed' : 'failed'));
         if ($this->packetEvidence) {

@@ -233,6 +233,21 @@ final class Acceptance
     /** Require a terminating newline, unique work identities, complete groups and a matching summary. */
     public static function verify(string $file): array
     {
+        // Malformed nested fields must never become default values through PHP warnings.
+        set_error_handler(static function (int $level, string $message): never {
+            throw new \UnexpectedValueException('invalid_report_field: '.$message);
+        }, E_WARNING | E_NOTICE);
+        try {
+            return self::replay($file);
+        } catch (\TypeError | \ValueError | \ArithmeticError $error) {
+            throw new \UnexpectedValueException('invalid_report_value', 0, $error);
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    private static function replay(string $file): array
+    {
         $rows = $seen = $pending = [];
         $header = $summary = null;
         $wall = null;
@@ -246,6 +261,7 @@ final class Acceptance
                 if (($data['type'] ?? '') !== 'run') throw new \UnexpectedValueException('missing_header');
                 $header = $data;
                 if (!in_array($data['schema'] ?? null, [2, 3], true)) throw new \UnexpectedValueException('invalid_schema');
+                ObservationEvidence::header($data);
                 if (($data['profile'] ?? null) === 'wall') {
                     if ($data['schema'] !== 2) throw new \UnexpectedValueException('invalid_schema');
                     $wall = WallReport::fromHeader($data);
@@ -277,11 +293,17 @@ final class Acceptance
                 if (($data['type'] ?? '') !== 'observation') throw new \UnexpectedValueException('invalid_row');
                 $id = $data['caseId'] ?? '';
                 if (!$id || isset($seen[$id])) throw new \UnexpectedValueException('duplicate_or_missing_case');
+                if ($header['schema'] === 2 && (isset($data['checks']['top']['packetTiming']))) {
+                    throw new \UnexpectedValueException('inconsistent_schema');
+                }
                 $base = implode('/', [$data['height'], $data['scene'], $data['codec'], $data['repeat']]);
                 if ($header['schema'] === 3) {
                     $case = $groups[$base] ?? [];
                     $adjusted = $next !== null;
                     $expected = $adjusted ? $base.'/hardware_rate_adjusted/'.count($samples) : ($ids[$planned] ?? null);
+                    foreach ($case as $field => $value) {
+                        if (($data[$field] ?? null) !== $value) throw new \UnexpectedValueException('invalid_scenario');
+                    }
                     if (!$case || $id !== $expected || $id !== $base.'/'.$data['mode'].($adjusted ? '/'.count($samples) : '')
                         || $data['rate'] !== $case['rate'] || $data['target'] !== ($next ?? $case['rate'])
                         || ($adjusted && ($data['mode'] !== 'hardware_rate_adjusted' || $base !== $previousBase))) {

@@ -85,3 +85,12 @@ Operators select trusted FFmpeg, FFprobe and local devices. Driver updates can c
 
 试跑依据包括 [VideoToolbox 的 FFmpeg 参数](https://ffmpeg.org/doxygen/trunk/videotoolboxenc_8c_source.html)、[NVENC 选卡参数](https://ffmpeg.org/doxygen/trunk/nvenc__h264_8c_source.html)、[硬件设备选项](https://ffmpeg.org/ffmpeg.html)和 [AMF 指南](https://github.com/GPUOpen-LibrariesAndSDKs/AMF/wiki/FFmpeg-and-AMF-HW-Acceleration)。本地 SDK 的 VTErrors.h 将两个允许重试的状态分别定义为找不到编码器和编码器暂不可用。版本改变时先核对试跑诊断和回读结果。
 Trials use [VideoToolbox options](https://ffmpeg.org/doxygen/trunk/videotoolboxenc_8c_source.html), [NVENC adapter options](https://ffmpeg.org/doxygen/trunk/nvenc__h264_8c_source.html), [hardware device arguments](https://ffmpeg.org/ffmpeg.html) and the [AMF guide](https://github.com/GPUOpen-LibrariesAndSDKs/AMF/wiki/FFmpeg-and-AMF-HW-Acceleration). The local VTErrors.h identifies encoder absence and temporary unavailability. Recheck diagnostics and readback on version changes.
+
+## 离线报告的一致性边界
+## Offline report consistency limits
+
+复核按报告头重建任务，检查 25 fps、3.2 秒、80 帧 GOP、8 位、双线程和计划清单。普通 schema 3 与带包时间的墙钟 schema 2 共用计时和轨道核对。按最终尝试编码毫秒数重算帧率和倍速，核对输入时长与墙钟顺序，按本次目标、档序和实际后端核对视频及音频设置。预检失败时不要求尚不存在的轨道，回退核对末次软件尝试。旧版缺少包时间的记录仅支持原有范围的核对。
+Replay rebuilds the schedule and checks 25 fps, 3.2 seconds, an 80-frame GOP, eight bits, two threads and the manifest. Ordinary schema 3 and packet-timed wall schema 2 share timing and track checks. Recompute fps and speed from the final encode milliseconds, check input duration and clock ordering, and compare video and audio settings against the current target, track order and actual backend. A rejected trial need not have tracks. On retry check the final software attempt. Older records without packet timing retain limited replay.
+
+按 F17 的半开窗口检查覆盖和帧数，从分段均值重算分段低分位与全片均值。PSNR 在误差域按帧加权，零误差表示为 `inf`。跳过 VMAF 时不允许附带其分数，也不能计入有效画质配对。帧级低分位不能由均值还原。环境和设备名称属于声明，JSONL 内部一致性不能证明硬件身份、源媒体真伪、实际输出像素或逐帧测量真实性。需要这些保证时须对原始媒体独立核验。
+Check coverage and frame counts in half-open F17 windows. Rebuild the low percentile of segment means and pooled means. Weight PSNR by frames in the error domain, representing zero error as `inf`. Skipped VMAF must have no scores and cannot qualify a quality pair. Frame percentiles cannot be reconstructed from means. Environment and device names are declarations. Internal JSONL consistency cannot authenticate hardware, media bytes, output pixels or per-frame measurements. Those claims require independent inspection of the original media.
