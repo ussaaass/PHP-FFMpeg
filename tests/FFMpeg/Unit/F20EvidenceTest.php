@@ -247,6 +247,52 @@ final class F20EvidenceTest extends TestCase
         return [$header, $soft, $hard, $adjusted, $summary];
     }
 
+    public function testBenchmarkColorMetadata(): void
+    {
+        $rows = self::report();
+        self::assertTrue($this->verify($rows)['modePassed']);
+        foreach ([1, 2, 3] as $i) {
+            $rows[$i]['quality']['format']['color_primaries'] = 'bt709';
+            $rows[$i]['quality']['format']['color_transfer'] = 'bt709';
+        }
+        self::assertTrue($this->verify($rows)['modePassed']);
+        foreach ([1, 2, 3] as $i) $rows[$i]['quality']['format']['color_range'] = 'pc';
+        $this->assertInvalid($rows);
+    }
+
+    public static function conflictingColors(): iterable
+    {
+        yield 'software range' => ['software', 'color_range', 'pc'];
+        yield 'required matrix' => ['hardware_required', 'color_space', 'bt2020nc'];
+        yield 'preferred range' => ['hardware_preferred', 'color_range', 'pc'];
+        yield 'adjusted range' => ['hardware_rate_adjusted', 'color_range', 'pc'];
+        yield 'incompatible primaries' => ['hardware_required', 'color_primaries', 'bt2020'];
+        yield 'incompatible transfer' => ['hardware_required', 'color_transfer', 'smpte170m'];
+        yield 'HDR transfer' => ['hardware_required', 'color_transfer', 'smpte2084'];
+        yield 'invalid color type' => ['hardware_required', 'color_transfer', true];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('conflictingColors')]
+    public function testConflictingColor(string $mode, string $field, mixed $value): void
+    {
+        $row = self::observed($mode);
+        $soft = $mode === 'software' ? null : self::observed('software');
+        $row += Acceptance::rates($row, $soft);
+        ObservationEvidence::verify($row, $soft, 89);
+        $row['quality']['format'][$field] = $value;
+        $this->expectException(\UnexpectedValueException::class);
+        ObservationEvidence::verify($row, $soft, 89);
+    }
+
+    public function testMissingColorFields(): void
+    {
+        foreach (['color_range', 'color_space', 'color_primaries', 'color_transfer'] as $key) {
+            $rows = self::report();
+            unset($rows[2]['quality']['format'][$key]);
+            $this->assertInvalid($rows);
+        }
+    }
+
     public static function corruptions(): iterable
     {
         foreach (['fps' => 60, 'segmentSeconds' => 2, 'threads' => 1, 'depth' => 10, 'frames' => 90,

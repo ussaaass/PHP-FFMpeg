@@ -247,9 +247,10 @@ final class ObservationEvidence
         $format = $q['format'];
         self::check($format['width'] === intdiv($height * 16, 9) && $format['height'] === $height
             && $format['pixelFormat'] === 'yuv420p' && is_string($q['ffmpeg']) && trim($q['ffmpeg']) !== ''
-            && !in_array($format['color_transfer'], ['smpte2084', 'arib-std-b67'], true));
-        foreach (['color_range', 'color_space', 'color_primaries', 'color_transfer'] as $field) {
-            self::check(is_string($format[$field]) && trim($format[$field]) !== '');
+            && ($format['color_range'] ?? null) === 'tv' && ($format['color_space'] ?? null) === 'bt709');
+        // F17 reports unknown when neither frames nor stream metadata carry the tag.
+        foreach (['color_primaries', 'color_transfer'] as $field) {
+            self::check(in_array($format[$field] ?? null, ['bt709', 'unknown'], true));
         }
         $model = $q['vmaf']['model'];
         $measured = $q['vmaf']['status'] === 'measured';
