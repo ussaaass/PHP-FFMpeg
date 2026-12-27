@@ -234,7 +234,7 @@ Use `WorkflowRunner::executeResumable()` on a controlled local POSIX filesystem 
 New and restored renditions must match the source's decoded video frames and audio coverage. A valid short tail can publish; variable frame rate that cannot be verified is rejected. An old task that fails coverage keeps its checkpoint files and existing publication. See the [source media coverage contract](doc/specs/SDD-20261229-f24-stage-recovery.md#source-media-coverage).
 
 
-- [F09 元数据清理 / Metadata sanitization](doc/evidence/F09.md)：本地待审。显式同容器复制，仅验证可见字段，不清理内容。Local candidate: explicit same-container copy; visible metadata only, content remains.
+- [F09 元数据清理指南 / Metadata guide](doc/F09-metadata-guide.md) · [实测边界 / Tested limits](doc/evidence/F09-matrix.md)。本地待审。`inspectMetadata()` 检查计划，`sanitizeMetadata()` 验证后无覆盖发布。拒绝私有语言扩展，媒体内容保留。Local candidate. Inspect the plan, then publish without replacement after verification. Private language extensions are rejected; media content remains.
 
 ### 对象传输与版本发布（F25，未发行） / Object transfer and versioned publication (F25, unreleased)
 
