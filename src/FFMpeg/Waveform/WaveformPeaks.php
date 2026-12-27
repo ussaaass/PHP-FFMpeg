@@ -99,7 +99,14 @@ final class WaveformPeaks
         $windows = $this->windows();
         try {
             foreach ($windows as $window) {
-                if ($consumer($window) === false) {
+                try {
+                    $keepGoing = $consumer($window);
+                } catch (\Throwable $exception) {
+                    // Unwind the suspended generator even when the exception trace retains the loop.
+                    $windows->throw($exception);
+                    throw $exception;
+                }
+                if ($keepGoing === false) {
                     return null;
                 }
             }

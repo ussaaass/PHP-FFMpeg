@@ -19,7 +19,8 @@ use FFMpeg\Filters\Audio\AudioFilters;
 use FFMpeg\Filters\Audio\SimpleFilter;
 use FFMpeg\Filters\FilterInterface;
 use FFMpeg\Format\FormatInterface;
-use FFMpeg\Format\ProgressableInterface;use FFMpeg\Waveform\PeakOptions;
+use FFMpeg\Format\ProgressableInterface;
+use FFMpeg\Waveform\PeakOptions;
 use FFMpeg\Waveform\WaveformPeaks;
 
 class Audio extends AbstractStreamableMedia

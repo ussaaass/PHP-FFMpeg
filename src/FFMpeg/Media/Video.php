@@ -12,7 +12,8 @@
 namespace FFMpeg\Media;
 
 use FFMpeg\Coordinate\Dimension;
-use FFMpeg\Coordinate\TimeCode;use FFMpeg\Waveform\PeakOptions;
+use FFMpeg\Coordinate\TimeCode;
+use FFMpeg\Waveform\PeakOptions;
 use FFMpeg\Waveform\WaveformPeaks;
 
 class Video extends AbstractVideo
