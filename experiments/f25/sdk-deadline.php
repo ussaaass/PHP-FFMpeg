@@ -48,6 +48,7 @@ $handler = static function ($request) use ($dir, $mode, &$trace, &$signal, &$clo
     if (count($trace) === 5) {
         if (in_array($mode, ['cancelled', 'paused'], true)) $signal = $mode;
         elseif (!in_array($mode, ['get', 'observer'], true)) usleep(280000);
+        if ($mode === 'stage-error') return new FulfilledPromise(new Response(503));
     }
     return new FulfilledPromise(new Response(200, $headers));
 };
@@ -58,7 +59,7 @@ $control = new TransferControl(static function () use (&$signal) { return $signa
     static function ($event) use (&$progress, $mode) {
         if ($mode === 'observer' && $event['percent'] === 100) throw new RuntimeException('fixture observer');
         $progress[] = [$event['stage'], $event['percent'], $event['elapsedSeconds']];
-    }, $mode === 'stage' ? ['verify' => 0.15] : ($mode === 'request' ? ['request' => 0.15] : []), $mode === 'object' ? 0.15 : null);
+    }, in_array($mode, ['stage', 'stage-error'], true) ? ['verify' => 0.15] : ($mode === 'request' ? ['request' => 0.15] : []), $mode === 'object' ? 0.15 : null);
 if ($mode === 'object') $control = $control->forObject();
 $reason = null;
 try {

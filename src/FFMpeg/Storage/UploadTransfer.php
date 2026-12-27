@@ -95,10 +95,8 @@ final class UploadTransfer
             return;
         }
         $recovering = in_array($phase, ['completing', 'completion_unknown', 'verifying', 'verified'], true);
-        if ($recovering) $this->control?->guard('verify');
-        $receipt = $this->retry(fn () => $this->storage->head($this->target));
+        $receipt = $this->retry(fn () => $this->storage->head($this->target), stage: $recovering ? 'verify' : null);
         if ($recovering) {
-            $this->control?->guard('verify');
             if ($receipt !== null) {
                 $this->verify($state, $receipt);
                 return;
@@ -136,8 +134,13 @@ final class UploadTransfer
             $this->control?->guard('initiate');
             $this->control?->guard('request');
             $this->save($state, 'initiating');
-            $this->control?->checkTime('initiate');
-            $this->control?->checkTime('request');
+            try {
+                $this->control?->checkTime('initiate');
+                $this->control?->checkTime('request');
+            } catch (UploadException $error) {
+                $this->save($state, 'ready');
+                throw $error;
+            }
             try {
                 $id = $this->request(fn () => $this->storage->initiate($this->target, $state['run']), false);
             } catch (UploadException $error) {
@@ -310,9 +313,7 @@ final class UploadTransfer
 
     private function verifyIfPresent(array &$state): void
     {
-        $this->control?->guard('verify');
-        $receipt = $this->retry(fn () => $this->storage->head($this->target));
-        $this->control?->guard('verify');
+        $receipt = $this->retry(fn () => $this->storage->head($this->target), stage: 'verify');
         if ($receipt !== null) {
             $this->verify($state, $receipt);
         }
@@ -345,7 +346,6 @@ final class UploadTransfer
             $this->save($state, 'verifying');
         }
         $digest = $state['source'];
-        $this->control?->guard('verify');
         $this->retry(function () use ($head, $digest, $bytes): void {
             $hash = hash_init('sha256');
             $seen = 0;
@@ -367,9 +367,9 @@ final class UploadTransfer
             if (hash_final($hash) !== $digest) {
                 throw new UploadException('conflict', 'verify');
             }
-        });
+        }, stage: 'verify');
         // With versioned GET the previous version may still be readable after replacement.
-        if (!$head->matches($this->retry(fn () => $this->storage->head($this->target)))) {
+        if (!$head->matches($this->retry(fn () => $this->storage->head($this->target), stage: 'verify'))) {
             throw new UploadException('conflict', 'verify');
         }
         $this->control?->guard('verify');
@@ -442,14 +442,17 @@ final class UploadTransfer
         return $call();
     }
 
-    private function retry(\Closure $call, bool $checkAfter = true)
+    private function retry(\Closure $call, bool $checkAfter = true, ?string $stage = null)
     {
         for ($attempt = 0; ; ++$attempt) {
             try {
+                if ($stage !== null) $this->control?->guard($stage);
                 $result = $this->request($call);
                 if ($checkAfter) $this->control?->guard('request');
+                if ($stage !== null) $this->control?->guard($stage);
                 return $result;
             } catch (UploadException $error) {
+                if ($stage !== null) $this->control?->checkTime($stage);
                 $this->control?->checkTime('request');
                 if (!$error->retryable() || $attempt >= $this->options->maxRetries()) {
                     throw $error;
