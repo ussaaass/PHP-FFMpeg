@@ -25,6 +25,34 @@ final class FFMpegCapabilitiesTest extends TestCase
         return new FFMpegCapabilities([PHP_BINARY, '-n', dirname(__DIR__, 2).'/fixtures/f01-ffmpeg.php', $this->state], $timeout);
     }
 
+    public function testVideoDepthAndDeviceEvidence(): void
+    {
+        file_put_contents($this->state, 'absent');
+        $rows = $this->probe()->videoTrials(['h264_videotoolbox', 'hevc_amf'])['video'];
+        self::assertSame('device_unavailable', $rows['h264_videotoolbox'][8]['reason']);
+        self::assertSame(-12908, $rows['h264_videotoolbox'][8]['sessionStatus']);
+        self::assertSame('unsupported', $rows['h264_videotoolbox'][10]['status']);
+        self::assertSame('missing', $rows['hevc_amf'][10]['status']);
+        file_put_contents($this->state, 'devices');
+        $rows = $this->probe()->videoTrials(['hevc_amf'])['video'];
+        self::assertTrue($rows['hevc_amf'][8]['readback']);
+        self::assertSame('unexpected_depth', $rows['hevc_amf'][10]['reason']);
+        self::assertFalse($rows['hevc_amf'][8]['vodVerified']);
+        $nvenc = $this->probe()->videoTrials(['h264_nvenc'], nvencGpu: 2)['video'];
+        self::assertSame('gpu:2', $nvenc['h264_nvenc'][8]['deviceSelection']);
+        self::assertSame('unexpected_depth', $nvenc['h264_nvenc'][10]['reason']);
+    }
+
+    public function testSelectedEncodersOnly(): void
+    {
+        file_put_contents($this->state, 'devices');
+        $report = $this->probe()->inspect(true, ['hevc_amf', 'av1_qsv']);
+        self::assertSame(['hevc_amf', 'av1_qsv'], array_keys($report['trials']));
+        self::assertSame(['passed', 'passed'], array_column($report['trials'], 'status'));
+        $this->expectException(\InvalidArgumentException::class);
+        $this->probe()->inspect(true, ['unknown']);
+    }
+
     public function testInventoryRefreshesWithoutPromotingListedEncoders(): void
     {
         $probe = $this->probe();
@@ -39,6 +67,17 @@ final class FFMpegCapabilitiesTest extends TestCase
         $new = $probe->inspect();
         self::assertSame('9.1', $new['version']);
         self::assertSame(['listed' => true, 'status' => 'untested'], $new['trials']['libwebp']);
+    }
+
+    public function testDeviceTrialsAreIndependent(): void
+    {
+        file_put_contents($this->state, 'devices');
+        $trials = $this->probe()->inspect(true)['trials'];
+        foreach (['h264_nvenc', 'hevc_amf', 'av1_qsv', 'h264_vaapi', 'libx265'] as $encoder) {
+            self::assertSame('passed', $trials[$encoder]['status'], $encoder);
+        }
+        self::assertSame('missing', $trials['hevc_qsv']['status']);
+        self::assertSame('failed', $trials['h264_videotoolbox']['status']);
     }
 
     public function testFailuresAreIsolatedAndDoNotExposeRawOutput(): void

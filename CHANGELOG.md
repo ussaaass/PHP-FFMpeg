@@ -4,6 +4,23 @@ All Notable changes to the library will be documented in this file
 
 ## [Unreleased]
 
+- [F24 第三轮 / Round three](doc/evidence/F24-matrix.md)：显式释放或放弃、阶段时限，验收中，未发行。Explicit release or abandonment and stage deadlines; acceptance pending, unreleased.
+- F24 修复独立审查发现的截断误发布：新档位、复用档位及未决发布均核对原始媒体覆盖。F24 fixes truncated publication found in independent review: check source media coverage for new and reused renditions and pending publications. [Evidence / 证据](doc/evidence/F24.md).
+
+- 新增 [F21 编码基准](doc/evidence/F21.md)：受限计划、并发吞吐、质量和码率配对、可独立复核的 JSONL。
+- Added [F21 encoder benchmarks](doc/evidence/F21.md): bounded plans, concurrent throughput, quality and rate pairing, and independently replayable JSONL.
+
+- 新增可选 [F20 策略](doc/specs/SDD-20261227-f20-hardware-fallback.md)、严格 VideoToolbox 预检、交付前单次软件重新准入和位深回读。[设备验收](doc/evidence/F20.md)区分分片边界与严格 GOP、净码率与画质配对，以及素材时长与墙钟负载。
+- Added opt-in [F20 policies](doc/specs/SDD-20261227-f20-hardware-fallback.md), strict VideoToolbox trials, one budgeted software retry before delivery and depth readback. [Device acceptance](doc/evidence/F20.md) distinguishes segment boundaries from strict GOP, payload rate from quality pairing, and source duration from wall load.
+
+- Added [F03 seek previews](doc/specs/SDD-20261224-f03-storyboard.md): paged JPEG or WebP sheets, WebVTT and JSON indexes, and an opt-in player canvas with an application-provided loader.
+- Added opt-in [F04 media quality inspection](doc/specs/SDD-20261224-f04-quality.md) with per-stream intervals, timing checks and separate handling for incomplete scans and corrupt packets.
+- Added [F06 cover selection](doc/specs/SDD-20261224-f06-covers.md) with quality scores, duplicate suppression, manual timestamps and private JPEG or WebP output.
+- WebP cover requests warn and fall back to JPEG when the encoder is missing or fails its trial. Storyboard format checks remain strict.
+- Added [F07 motion previews](doc/specs/SDD-20261224-f07-motion.md) with bounded video-only MP4 clips from cover timestamps and opt-in hover playback with still fallback.
+- Added [F11 external subtitles](doc/specs/SDD-20261224-f11-subtitles.md): SRT and WebVTT conversion, signed offsets, forced and SDH metadata, and authorized browser track switching.
+- Added [F17 reference video metrics](doc/specs/SDD-20261226-f17-quality-metrics.md) with alignment checks, SSIM, PSNR, optional VMAF and segment percentiles.
+
 ## [2.0.0] - 2026-12-24
 
 [GitHub release](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0) · [Upgrade and rollback](doc/releases/v2.0.0.md) · [Approval and verification](doc/releases/v2.0.0-readiness.md)

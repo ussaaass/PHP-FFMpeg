@@ -9,6 +9,8 @@ use Symfony\Component\Process\Process;
 /** @internal Strict hardware output and its fragment contract. */
 final class VideoToolbox
 {
+    public ?int $sessionStatus = null;
+
     public const DECODE_BACKENDS = ['videotoolbox-pipeline', 'videotoolbox-lanczos'];
 
     public function __construct(public string $encoder, private string $source, private int $gop,
@@ -24,8 +26,7 @@ final class VideoToolbox
     {
         $trial = new Process(array_merge([$binary, '-v', 'error', '-nostdin', '-f', 'lavfi', '-i', $this->source,
             '-frames:v', '8'], $this->arguments(), ['-progress', 'pipe:1', '-f', 'null', '-']));
-        $trial->setTimeout(min(15, $timeout));
-        $trial->run();
+        $this->runTrial($trial, $timeout);
         return $trial->isSuccessful() && preg_match('/^frame=8$/m', $trial->getOutput()) && str_contains($trial->getOutput(), 'progress=end');
     }
 
@@ -38,9 +39,26 @@ final class VideoToolbox
             $args = array_merge($args, $job['arguments'], ['-frames:v', (string) $count, '-f', 'framecrc', 'pipe:1']);
         }
         $trial = new Process($args);
+        $this->runTrial($trial, $timeout);
+        return $trial->isSuccessful() && preg_match_all('/^0,.*0x[0-9a-f]+/m', $trial->getOutput()) === $count * count($jobs);
+    }
+
+    private function runTrial(Process $trial, float $timeout): void
+    {
+        $this->sessionStatus = null;
         $trial->setTimeout(min(15, $timeout));
         $trial->run();
-        return $trial->isSuccessful() && preg_match_all('/^0,.*0x[0-9a-f]+/m', $trial->getOutput()) === $count * count($jobs);
+        $diagnostic = $trial->getErrorOutput();
+        // FFmpeg emits secondary "Invalid argument" lines when draining a failed session.
+        // Only the primary encoder diagnostic can authorize a retry.
+        // Reject mixed causes. A secondary muxer failure cannot prove that the device alone failed.
+        if (preg_match('/permission denied|operation not permitted|input\/output error|no such file|invalid data|'
+            .'invalid (?:parameter|option)|unrecognized option|timed? out|authentication failed|access denied|'
+            .'no space left|error opening input|failed to open input|cancelled|interrupted/i', $diagnostic)) return;
+        if (!$trial->isSuccessful() && !$trial->hasBeenSignaled()
+            && preg_match('/\A(?:\[(?:h264|hevc)_videotoolbox @ 0x[0-9a-f]+\] )?Cannot create compression session:\s*(-?[1-9]\d{0,8})\h*\r?$/m', $diagnostic, $match)) {
+            $this->sessionStatus = (int) $match[1];
+        }
     }
 
     public function check(string $data, array $parsed, int $sequence): void

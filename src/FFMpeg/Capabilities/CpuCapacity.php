@@ -22,6 +22,11 @@ final class CpuCapacity
                 if ($process->run() === 0 && preg_match('/^([1-9]\d*)\s+([1-9]\d*)$/', trim($process->getOutput()), $m)) {
                     return ['physical' => (int) $m[1], 'logical' => (int) $m[2]] + self::UNKNOWN;
                 }
+                // Restricted macOS processes can still query online logical CPUs via sysconf.
+                $online = new Process(['/usr/bin/getconf', '_NPROCESSORS_ONLN'], null, null, null, 2);
+                if ($online->run() === 0 && preg_match('/^[1-9]\d*$/D', trim($online->getOutput()))) {
+                    return ['logical' => (int) trim($online->getOutput())] + self::UNKNOWN;
+                }
             } catch (\Symfony\Component\Process\Exception\RuntimeException $e) {
                 return self::UNKNOWN;
             }

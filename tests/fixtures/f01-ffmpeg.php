@@ -12,6 +12,9 @@ switch ($option) {
         if ($mode !== 'old') {
             echo " V....D h264_videotoolbox fixture\n V..... libwebp fixture\n";
         }
+        if ($mode === 'devices') {
+            echo " V..... h264_nvenc fixture\n V..... hevc_amf fixture\n V..... av1_qsv fixture\n V..... h264_vaapi fixture\n V..... libx265 fixture\n";
+        }
         break;
     case '-decoders':
         echo "Decoders:\n VFS..D h264 AVC\n";
@@ -23,11 +26,16 @@ switch ($option) {
     case '-hwaccels':
         echo "Hardware acceleration methods:\n\n";
         break;
+    case '-vaapi_device':
+        if ($argv[7] !== '/dev/dri/renderD128' || !in_array('format=nv12,hwupload', $argv, true)) exit(2);
+        // fall through
     case '-f':
+        if (in_array('-gpu', $argv, true) && $argv[array_search('-gpu', $argv, true) + 1] !== '2') exit(4);
         if ($mode !== 'available' && in_array('libwebp', $argv, true)) {
             exit(0);
         }
         if ($mode !== 'available' && in_array('h264_videotoolbox', $argv, true)) {
+            if ($mode === 'absent') fwrite(STDERR, "Cannot create compression session: -12908\n");
             fwrite(STDERR, 'private device details');
             exit(42);
         }

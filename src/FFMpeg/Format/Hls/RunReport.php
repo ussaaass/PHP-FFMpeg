@@ -16,9 +16,18 @@ final class RunReport implements \JsonSerializable
     public function jsonSerialize(): array { return $this->data; }
 
     /** @internal */
+    public function isRunning(): bool { return $this->data['status'] === 'running'; }
+
+    /** @internal */
+    public function assertFresh(): void
+    {
+        if ($this->data['status'] !== 'pending') throw new \LogicException('Use a new report for each execution.');
+    }
+
+    /** @internal */
     public function begin(string $operation): void
     {
-        if (isset($this->started)) throw new \LogicException('Use a new report for each execution.');
+        $this->assertFresh();
         $this->data['status'] = 'running';
         $this->data['operation'] = $operation;
         $this->data['runtime'] = ['php' => PHP_VERSION, 'architecture' => php_uname('m')];
@@ -29,6 +38,7 @@ final class RunReport implements \JsonSerializable
     /** @internal */
     public function stage(string $next, array $fields = []): void
     {
+        if (!$this->isRunning()) throw new \LogicException('A running report is required.');
         $now = hrtime(true);
         $this->data['elapsedMs'][$this->stage] = round(($now - $this->started) / 1e6, 3);
         $this->started = $now;
@@ -46,6 +56,7 @@ final class RunReport implements \JsonSerializable
     /** @internal */
     public function fail(\Throwable $error): void
     {
+        if (!$this->isRunning()) throw new \LogicException('A running report is required.');
         $category = match (true) {
             $error instanceof \InvalidArgumentException => 'invalid_input',
             $error instanceof \LengthException => 'limit',

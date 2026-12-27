@@ -76,6 +76,49 @@ This pins the fork's [v2.0.0 stable release](https://github.com/ussaaass/PHP-FFM
 
 See the [changelog](CHANGELOG.md), [acceptance boundaries](doc/compliance/compatibility-matrix.md) and [release and rollback checklist](doc/specs/SDD-20261221-fork-releases.md).
 
+## Media quality inspection (unreleased)
+
+```php
+$report = (new FFMpeg\Inspection\MediaQualityInspector())->inspect(
+    $localPath, expectedSeconds: 120.0, toleranceSeconds: 0.5
+);
+```
+
+Run separately on trusted immutable local inputs and clear outputs. This scans packets and decodes each audio and video track in its own FFmpeg process, so budget for multiple reads. The timeout applies per process. Omit `expectedSeconds` to skip duration comparison.
+
+`complete` means the checks ran. Review `durationMismatch` and the individual `streams` even then. `incomplete` means evidence is missing; check `failures` and retry as appropriate. `blocked` requires an explicit corrupt packet flag. The application decides whether to publish. No source path, metadata tags or command output are included in the report.
+
+See [F04 thresholds and limitations](doc/specs/SDD-20261224-f04-quality.md) before using the advisory signals.
+
+## External subtitles (unreleased)
+
+```php
+$result = (new FFMpeg\Subtitle\SubtitleConverter())->convert(
+    $subtitleText, 'srt', id: 'zh', language: 'zh-Hans', label: '中文',
+    durationMs: 120000, offsetMs: 250, forced: false, sdh: false
+);
+$tracks[] = $result['track'];
+$webvtt = $result['webvtt'];
+```
+
+Convert each authorized UTF-8 `srt` or `webvtt` resource separately (4 MiB input, 50,000 cues, up to 24 hours of video). Use unique IDs and a continuous zero-based timeline. Positive offsets delay display. Keep overlapping and segment-spanning cues intact. Check `warnings`, `clipped` and `dropped` before publishing. Empty results or malformed timing throw. This text subset removes common markup, styling, positioning and cue identifiers. It does not extract embedded subtitles or process timestamp-mapped HLS subtitle fragments.
+
+Deliver `track` metadata to the [player](player/README.md#external-subtitles). Store the returned plaintext `webvtt` separately with the correct video version and authorize every request. See [F11](doc/specs/SDD-20261224-f11-subtitles.md).
+
+## Reference quality metrics (unreleased)
+
+```php
+$report = (new FFMpeg\Inspection\VideoQualityComparator())->compare(
+    $referencePath, $renditionPath, segmentMs: 2000, model: 'vmaf_v0.6.1'
+);
+$ssim = $report['overall']['ssim']['mean'];
+$lowSegment = $report['segmentP05']['vmaf'] ?? null;
+```
+
+Use trusted immutable samples of the same source with matching presentation timestamps, frame durations, dimensions and color declarations. Supply one non-cover video per file, up to 18,000 frames of progressive square-pixel SDR `yuv420p` without rotation. No implicit scaling or frame repair. Check `format` for unknown color fields. The neighboring-frame check can reject obvious shifts; `inconclusive` indicates insufficient motion evidence. It cannot establish source identity.
+
+Requires FFprobe frame durations and FFmpeg with SSIM, PSNR and `-fps_mode`. Missing `libvmaf` or an unavailable built-in model sets `vmaf.status` to `skipped` with a reason. Other processing errors throw. `overall` and `segments[].metrics` contain means and frame p05; `segmentP05` summarizes segment means. Infinite PSNR is the JSON string `inf`. Compare only like models and processing conditions. See [F17 methods and limits](doc/specs/SDD-20261226-f17-quality-metrics.md).
+
 ## Incremental VOD SDK
 
 Version 2.0.0 includes UMP packaging, player and Worker source. UMP is opt-in; its API and format remain experimental. Independent security review is pending. See [RustFS deployment acceptance](doc/evidence/E019-rustfs-deployment-surrogate.md).
@@ -116,6 +159,51 @@ Implement [DeliverySink](src/FFMpeg/Format/Hls/Vod/DeliverySink.php) for increme
 
 For [experimental UMP](doc/specs/SDD-20261222-ump-security.md), `runExperimentalProtected()` also returns `descriptorRef` and `descriptorRevision`. Keep these alongside the index. Render playlists from `MediaIndex`; deliver the version's encrypted `meta.bin` separately to the [experimental player](player/README.md). UMP requires PHP OpenSSL. Keep matching SDK, player and Worker versions together.
 
+## Cover selection (unreleased)
+
+```php
+$selector = new FFMpeg\Preview\CoverSelector();
+$covers = $selector->generate($localVideo, $newPrivateDirectory, limit: 3, width: 640, height: 360);
+foreach ($covers as $cover) {
+    // File names are relative to the new directory. Times use the first video frame as zero.
+    $choices[$cover['file']] = [$cover['timeMs'], $cover['score'], $cover['reasons']];
+}
+$manual = $selector->generate($localVideo, $anotherNewDirectory, manualMs: 1250);
+```
+
+Use a trusted immutable local file up to 24 hours long. Both modes run [full quality checks](#media-quality-inspection-unreleased) before sampling, so allow for multiple file reads. Set a limit of 1–10, even dimensions of 16–4096 pixels and `format: 'jpeg'` or `'webp'` (requires the WebP trial). Output is fitted with padding. Use a separate new directory under a private parent for each call. Authorize these plaintext assets separately and publish only after success.
+
+Automatic selection returns up to the limit, possibly `[]`. Manual selection returns one frame at or after the target on the millisecond timeline, retaining `warnings`. An out-of-range request or a target after the last available frame throws. Inspect `metrics` and `warnings` alongside the 0–100 technical score. See [F06 criteria](doc/specs/SDD-20261224-f06-covers.md).
+
+For WebP covers, FFmpeg must be built with `libwebp`. On Homebrew, install `ffmpeg-full` and pass its binaries to `new FFMpeg\Preview\CoverSelector('/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg', '/opt/homebrew/opt/ffmpeg-full/bin/ffprobe')` (adjust the prefix with `brew --prefix ffmpeg-full`). When the encoder is missing or its trial fails, a WebP request emits one `E_USER_WARNING` and falls back to JPEG. Use the returned `.jpg` filenames and check `warnings` for `webp_unavailable`. JPEG requests do not probe WebP.
+
+## Motion previews (unreleased)
+
+```php
+$times = array_column(array_slice($covers, 0, 3), 'timeMs');
+$preview = $times ? (new FFMpeg\Preview\MotionPreview())->generate(
+    $localVideo, $newMotionDirectory, $times, segmentMs: 2000,
+    width: 320, height: 180, fps: 15, maxBytes: 2097152,
+    excludeMs: [[30000, 45000]]
+) : null;
+```
+
+Pass 1–5 F06 timestamps from the same immutable file in playback order. Set even dimensions from 16 to 1920 and 1–60 fps. Requested total duration must not exceed 30 seconds. Each call runs full QC again. Black, frozen and caller-excluded intervals `[startMs, endMs)` skip or shorten segments. Specify sensitive ranges yourself, including any safety margins; QC thresholds can miss short transitions. With no usable segments the result is `null` and no directory is created.
+
+Requires `libx264`. On success the new private directory contains only `preview.mp4` (H.264 without audio). The result includes `file`, `bytes`, `durationMs`, dimensions, `fps` and `segments` with source windows and output frame counts. The byte cap is checked after encoding; oversized files are discarded and the call throws. Only publish after success, with separate authorization. See the [player binding](player/README.md#motion-previews) and [F07 specification](doc/specs/SDD-20261224-f07-motion.md).
+
+## Seek previews (unreleased)
+
+```php
+$index = (new FFMpeg\Preview\Storyboard())->generate(
+    $localVideo, $newPrivateDirectory, intervalSeconds: 5, columns: 2, rows: 2
+);
+```
+
+Use a trusted immutable local input (up to 24 hours) and a new directory under an existing private parent. The first non-cover video track defines time zero. Its duration must be known or match the container duration. Output includes `index.vtt`, `index.json` (also returned as an array) and numbered JPEG sheets with 160×90 cells. Set `format: 'webp'` only where FFmpeg can encode and read back WebP. The call fails if the requested encoder is unavailable.
+
+Publish only after success. These are plaintext derivatives, including for protected VOD. Authorize indexes and sheets separately and keep each version together. See [player integration](player/README.md#seek-previews).
+
 ## Docker development environment
 
 This repository includes a Docker-based development environment with PHP, Composer, FFmpeg, and FFprobe. See the [Docker development guide](doc/DOCKER.md) for image build, dependency installation, and test commands.
@@ -134,6 +222,16 @@ docker compose --profile ffmpeg9 run --rm \
 ```
 
 The [example](examples/hls-workflow.php) produces **clear** 360p, 480p and 720p fMP4 HLS. Stop here for ordinary HLS. For encrypted VOD, run the separate PHP packager below after encoding completes. Neither `WorkflowRunner` nor FFmpeg performs V2 encryption.
+
+### 本地档位恢复（F24，未发行） / Local rendition recovery (F24, unreleased)
+
+在受控本地 POSIX 目录使用 `WorkflowRunner::executeResumable()`，可在新 PHP 进程复用已验证的完整档位。首版目标为单 MP4、明文 AVC/AAC fMP4 主列表、新目录发布。普通 `execute()` 仍是共享执行入口。保留私有检查点与稳定密钥，暂停和取消后查询 F24 状态；发布未决时用相同计划核实。用 `previewCleanup()` 预览，`cleanup()` 释放完成副本，`abandon()` 放弃恢复。参阅[示例](experiments/f24/example.php)、[清理契约及兼容边界](doc/evidence/F24-matrix.md)与[验收证据](doc/evidence/F24.md)。
+
+Use `WorkflowRunner::executeResumable()` on a controlled local POSIX filesystem to reuse fully verified renditions in a fresh PHP process. The initial scope is one MP4, clear AVC/AAC fMP4 master playlists and new-directory publication. Ordinary `execute()` remains the shared execution entry point. Keep the private checkpoint and a stable key; inspect F24 status after pause or cancellation, and reconcile uncertain publication with the same plan. Use `previewCleanup()` to inspect, `cleanup()` to release completed copies and `abandon()` to give up recovery. See the [runnable example](experiments/f24/example.php), [disposal contract and limits](doc/evidence/F24-matrix.md) and [acceptance evidence](doc/evidence/F24.md).
+
+新编码和复用的档位都须按原输入核对真实视频帧和音频范围。合法短尾段可发布，无法核实的变帧率输入会被拒绝。旧任务若因内容不足无法核实，保留检查点和既有发布，参见[源媒体覆盖契约](doc/specs/SDD-20261229-f24-stage-recovery.md#源媒体覆盖契约)。
+
+New and restored renditions must match the source's decoded video frames and audio coverage. A valid short tail can publish; variable frame rate that cannot be verified is rejected. An old task that fails coverage keeps its checkpoint files and existing publication. See the [source media coverage contract](doc/specs/SDD-20261229-f24-stage-recovery.md#source-media-coverage).
 
 ### Package encrypted VOD
 
@@ -885,3 +983,18 @@ From the Free Music Archive
 Music: "Siesta" by Jahzzar
 From the Free Music Archive
 [CC BY SA](https://creativecommons.org/licenses/by-sa/3.0/)
+
+## F21 编码器基准测试
+## F21 Encoder benchmarks
+
+使用 [PHP 示例](experiments/f21/example.php)或 [CLI](experiments/f21/benchmark.php) 测量同一参考的吞吐、资源和质量。先读[设备结果与限制](doc/evidence/F21.md)，再比较实际码率、质量和并发。不会自动更改生产配置。
+Use the [PHP example](experiments/f21/example.php) or [CLI](experiments/f21/benchmark.php) to measure throughput, resources and quality against one reference. Read [device results and limits](doc/evidence/F21.md) before comparing measured rates, quality and concurrency. Production settings never change automatically.
+
+## F20 硬编和软件重试
+## F20 hardware and software retry
+
+清晰 VOD 使用 [F20 调用示例](doc/specs/SDD-20261227-f20-hardware-fallback.md)选择强制软件、严格硬编或有限的软件重试。运行 [设备试跑和质量基准](doc/evidence/F20.md)确认节点能力。
+For clear VOD use the [F20 example](doc/specs/SDD-20261227-f20-hardware-fallback.md) to select software, strict hardware or bounded software retry. Run the [device trials and quality benchmark](doc/evidence/F20.md) on the target host.
+
+`hardware_preferred` 仅在交付前、当前 VideoToolbox 编码预检返回 -12908 或 -12915 时允许重新申请软件预算一次。要求实际硬编时用 `hardware_required`，核实 `EncodingReport` 的 `actualBackend` 和 `fallback`。在 Apple M2 Max 上，18 组硬件双档均通过分片独立解码，只有 1 组完全符合固定 GOP。要求精确关键帧集合的应用应运行 `--strict-gop`。
+`hardware_preferred` allows one new software admission only on -12908 or -12915 from the current VideoToolbox encode trial before delivery. Use `hardware_required` for mandatory hardware and check `actualBackend` and `fallback` in `EncodingReport`. All 18 hardware ladders on Apple M2 Max passed independent segment decoding; only one had the exact fixed GOP. Run `--strict-gop` if the application requires an exact keyframe set.

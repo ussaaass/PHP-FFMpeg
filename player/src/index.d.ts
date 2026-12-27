@@ -1,3 +1,17 @@
+export function attachMotionPreview(host: HTMLElement, video: HTMLVideoElement,
+  load: (signal: AbortSignal) => Promise<Blob>): () => void;
+
+export interface StoryboardIndex {
+  durationMs: number;
+  width: number;
+  height: number;
+  cues: Array<{ startMs: number; endMs: number; sheet: string; x: number; y: number }>;
+}
+
+/** Dispose on source change or authorization expiry. */
+export function attachStoryboard(bar: HTMLElement, canvas: HTMLCanvasElement, index: StoryboardIndex,
+  loadSheet: (name: string, signal: AbortSignal) => Promise<Blob>, maxPages?: number): () => void;
+
 export interface VodAacTiming {
   sampleRate: number;
   primingSamples: number;
@@ -5,6 +19,21 @@ export interface VodAacTiming {
   paddingSamples: number;
   lastSequence: number;
 }
+
+export interface ExternalSubtitleTrack {
+  id: string;
+  language: string;
+  label: string;
+  forced: boolean;
+  sdh: boolean;
+  cueCount: number;
+}
+
+export function attachSubtitles(video: HTMLVideoElement, tracks: readonly ExternalSubtitleTrack[],
+  load: (id: string, signal: AbortSignal) => Promise<string>): {
+    select(id: string | null): Promise<void>;
+    dispose(): void;
+  };
 
 export function vodAacConfig(Hls: typeof import('hls.js').default, selection: {
   tracks: readonly VodAacTiming[];

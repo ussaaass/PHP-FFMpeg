@@ -40,5 +40,13 @@ final class WorkflowResult
     public function versionId(): ?string { return $this->versionId; }
     /** Structured execution summary; deliberately excludes raw arguments, paths, and key material. */
     public function commandSummary(): array { return $this->commandSummary; }
+    /** @internal Attach the immutable snapshot only after durable workflow completion. */
+    public function withRunReport(array $snapshot): self
+    {
+        $result = clone $this;
+        $result->runReport = $snapshot;
+        return $result;
+    }
+
     public function runReport(): ?array { return $this->runReport; }
 }

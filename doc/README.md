@@ -15,6 +15,24 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 - [v2.0.0 release approval and verification](releases/v2.0.0-readiness.md)
 - [RC.5 发行说明：安全反馈与 RustFS 发布验收](releases/v2.0.0-rc.5.md) · [安全政策](../SECURITY.md)
 - [RC.5 release notes: security reporting and RustFS publication checks](releases/v2.0.0-rc.5.md) · [Security policy](../SECURITY.md)
+- [v2.0.0 后 F01～F33 台账](evidence/features-after-v2.md) · [F03 进度条预览](specs/SDD-20261224-f03-storyboard.md)
+- [F01–F33 after v2.0.0](evidence/features-after-v2.md) · [F03 seek previews](specs/SDD-20261224-f03-storyboard.md)
+- [F04 源片与成品质检](specs/SDD-20261224-f04-quality.md)
+- [F04 source and output quality checks](specs/SDD-20261224-f04-quality.md)
+- [F06 智能封面](specs/SDD-20261224-f06-covers.md)
+- [F06 cover selection](specs/SDD-20261224-f06-covers.md)
+- [F07 动态预览](specs/SDD-20261224-f07-motion.md)
+- [F07 motion previews](specs/SDD-20261224-f07-motion.md)
+- [F11 外置字幕与转换](specs/SDD-20261224-f11-subtitles.md)
+- [F11 external subtitles and conversion](specs/SDD-20261224-f11-subtitles.md)
+- [F24 阶段恢复及源媒体覆盖](specs/SDD-20261229-f24-stage-recovery.md) · [验收证据](evidence/F24.md) · [清理、故障与缺口](evidence/F24-matrix.md)
+- [F24 recovery and source media coverage](specs/SDD-20261229-f24-stage-recovery.md) · [Acceptance evidence](evidence/F24.md) · [Disposal, faults and gaps](evidence/F24-matrix.md)
+- [F21 编码器基准](specs/SDD-20261228-f21-encoder-benchmarks.md) · [设备与复核](evidence/F21.md)
+- [F21 encoder benchmarks](specs/SDD-20261228-f21-encoder-benchmarks.md) · [Device and replay](evidence/F21.md)
+- [F20 硬编和自动降级](specs/SDD-20261227-f20-hardware-fallback.md) · [设备矩阵、画质和负载复核](evidence/F20.md)
+- [F20 hardware and automatic fallback](specs/SDD-20261227-f20-hardware-fallback.md) · [Device matrix, quality and load replay](evidence/F20.md)
+- [F17 参考视频画质对照](specs/SDD-20261226-f17-quality-metrics.md)
+- [F17 reference quality metrics](specs/SDD-20261226-f17-quality-metrics.md)
 - [RC.3 后 F01～F33 台账](evidence/features-after-rc3.md) · [F23 运行报告](specs/SDD-20261224-f23-run-reports.md)
 - [F01–F33 after RC.3](evidence/features-after-rc3.md) · [F23 run reports](specs/SDD-20261224-f23-run-reports.md)
 - [RC.3 发行说明：多线程续转、兼容性与回退](releases/v2.0.0-rc.3.md)
@@ -70,8 +88,19 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 
 | 文档 | 状态 | 创建日期 | 简述 |
 | --- | --- | --- | --- |
-| [SDD-20261224-f05-planning.md](specs/SDD-20261224-f05-planning.md) | Review | 2026-12-24 | 逐轨转码建议。<br>Per-track transcoding advice. |
-| [SDD-20261224-f23-run-reports.md](specs/SDD-20261224-f23-run-reports.md) | Review | 2026-12-24 | F23 可选运行报告与脱敏。<br>Opt-in F23 run reports and redaction. |
+| [F01](specs/SDD-20261224-f01-runtime.md) | Approved | 2026-12-24 | 运行能力 / Runtime capabilities |
+| [F02](specs/SDD-20261224-f02-inspection.md) | Approved | 2026-12-24 | 媒体检查 / Media inspection |
+| [F03](specs/SDD-20261224-f03-storyboard.md) | Implementing | 2026-12-24 | 雪碧图 / Storyboards |
+| [F04](specs/SDD-20261224-f04-quality.md) | Implementing | 2026-12-24 | 源片与成品质检 / Source and output QC |
+| [SDD-20261224-f05-planning.md](specs/SDD-20261224-f05-planning.md) | Approved | 2026-12-24 | 逐轨转码建议。<br>Per-track transcoding advice. |
+| [F06](specs/SDD-20261224-f06-covers.md) | Implementing | 2026-12-24 | 智能封面 / Cover selection |
+| [F07](specs/SDD-20261224-f07-motion.md) | Implementing | 2026-12-24 | 动态预览 / Motion previews |
+| [F11](specs/SDD-20261224-f11-subtitles.md) | Implementing | 2026-12-24 | 外置字幕与转换 / External subtitles and conversion |
+| [F17](specs/SDD-20261226-f17-quality-metrics.md) | Implementing | 2026-12-26 | 参考视频画质对照 / Reference quality metrics |
+| [F24](specs/SDD-20261229-f24-stage-recovery.md) | Implementing | 2026-12-29 | 明文档位边界 / Clear rendition boundaries |
+| [F21](specs/SDD-20261228-f21-encoder-benchmarks.md) | Complete | 2026-12-28 | 编码基准与离线复核 / Encoder benchmarks and offline replay |
+| [F20](specs/SDD-20261227-f20-hardware-fallback.md) | Complete | 2026-12-27 | VideoToolbox 清晰 VOD 和有限降级 / Clear VOD and bounded fallback |
+| [SDD-20261224-f23-run-reports.md](specs/SDD-20261224-f23-run-reports.md) | Approved | 2026-12-24 | F23 可选运行报告与脱敏。<br>Opt-in F23 run reports and redaction. |
 | [SDD-20261222-vod-sdk-review.md](specs/SDD-20261222-vod-sdk-review.md) | Implementing | 2026-12-22 | 点播 SDK 分阶段施工。<br>Staged VOD SDK implementation. |
 | [SDD-20261222-unified-media-protection.md](specs/SDD-20261222-unified-media-protection.md) | Review | 2026-12-22 | 统一保护与播放器。<br>Unified protection and playback. |
 | [SDD-20261222-ump-security.md](specs/SDD-20261222-ump-security.md) | Draft | 2026-12-22 | 独立安全评审。<br>Independent security review. |
@@ -90,3 +119,5 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 | [SDD-20261020-retire-ctr-hmac-v1-workflow.md](specs/SDD-20261020-retire-ctr-hmac-v1-workflow.md)<br>从 HLS Workflow API 中退役 CTR-HMAC V1 | Review | 2026-10-20 | 解决公开 Workflow 仍能生成维护播放器不支持的 V1 sidecar 产物的问题。<br>Address the issue where the public Workflow can still emit V1 sidecar artifacts unsupported by the maintained player. |
 | [SDD-20261031-codec-dimension-in-object-path.md](specs/SDD-20261031-codec-dimension-in-object-path.md)<br>CTR-HLS V2 对象路径的 codec 维度 | Review | 2026-10-31 | 修订 REQ-URI-1，在对象路径中加入 `videoCodec` 段，使同分辨率的 H.264 与 HEVC rendition 可以共存于同一次发布。<br>Revise REQ-URI-1 to add a `videoCodec` segment so H.264 and HEVC renditions at the same resolution can coexist within one release. |
 | [SDD-20261220-hls-ctr-hmac-v2-byterange-single-file.md](specs/SDD-20261220-hls-ctr-hmac-v2-byterange-single-file.md)<br>CTR-HLS V2 单文件 EXT-X-BYTERANGE 打包与播放 | Review | 2026-12-20 | 将加密后的 `init` 与全部媒体分片按顺序拼入单个 `stream.m4s`，通过 `#EXT-X-BYTERANGE` 与闭合 HTTP Range 在 Web Worker 中独立验签解密。<br>Concatenate encrypted `init` and all media segments into one `stream.m4s` and authenticate/decrypt each `#EXT-X-BYTERANGE` slice independently in the Web Worker via bounded HTTP Range requests. |
+
+- [F24 第三轮 / Round three](evidence/F24-matrix.md)：显式释放或放弃、阶段时限，验收中，未发行。Explicit release or abandonment and stage deadlines; acceptance pending, unreleased.

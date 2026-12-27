@@ -2,6 +2,43 @@
 
 The maintained player implements the repository's custom `phpffmpeg-ctr-hmac-v2` object profile. V1 is intentionally unsupported because it requires per-segment JSON sidecars. V2 is not RFC 8216 AES-128, SAMPLE-AES, or DRM; playback requires this player.
 
+## Motion previews
+
+Keep a static cover in a focusable host and overlay a dedicated empty `<video hidden>` with `pointer-events: none`. Leave the video hidden until playback succeeds. Bind only when [F07](../README.md#motion-previews-unreleased) returned a clip.
+
+```js
+import { attachMotionPreview } from '@php-ffmpeg/hls-ctr-player';
+
+const dispose = attachMotionPreview(host, video, async signal => {
+  const response = await fetch(authorizedPreviewUrl, { signal, credentials: 'same-origin', cache: 'no-store' });
+  if (!response.ok) throw new Error('Preview unavailable');
+  return response.blob();
+});
+```
+
+Authorize the bounded MP4 separately on every request. Hover or keyboard focus starts a muted loop. Touch and reduced motion retain the still. Denied loads and playback errors dispatch `motionpreviewerror` on the host. Call `dispose()` on authorization expiry, source changes and unmount. Run `npm run build` then `npm run test:motion` with Chrome and PHP dependencies installed.
+
+## Seek previews
+
+Use the JSON index from [Storyboard](../README.md#seek-previews-unreleased) with an existing horizontal seek bar and a dedicated preview canvas. Position the canvas in your controls with `pointer-events: none` and set `touch-action: pan-y` on a custom seek bar for horizontal dragging. The helper only renders previews; the host retains seeking and keyboard behavior.
+
+```js
+import { attachStoryboard } from '@php-ffmpeg/hls-ctr-player';
+
+async function attachPreview(bar, canvas, versionId) {
+  const base = `/private/previews/${encodeURIComponent(versionId)}/`;
+  async function load(name, signal) {
+    const response = await fetch(base + name, { signal, cache: 'no-store', credentials: 'same-origin' });
+    if (!response.ok) throw Error('Preview unavailable');
+    return response;
+  }
+  const index = await (await load('index.json')).json();
+  return attachStoryboard(bar, canvas, index, async (name, signal) => (await load(name, signal)).blob(), 2);
+}
+```
+
+Enforce access on the server for every request. Each binding caches two decoded sheets by default (1–8 configurable). Call the returned disposer on expiry, logout, source change or unmount to cancel loading and release cached images. Failed requests hide the canvas and dispatch `storyboarderror` on the bar. Requires Pointer Events and `createImageBitmap`. Run `npm run build` then `npm run test:storyboard` with Chrome, PHP dependencies and FFmpeg installed.
+
 ## Build
 
 Use Node 24 in Docker from the repository root:
@@ -11,6 +48,27 @@ docker run --rm -v "$PWD/player:/app" -w /app node:24-bookworm-slim sh -lc 'npm 
 ```
 
 Serve `dist/index.js` and `dist/v2-record-worker.js` together as JavaScript from the application's HTTPS origin, for example under `/player/`. Allow the module Worker in your Content Security Policy. The npm package is private; the example imports the built module directly. For a local package installation, import from `@php-ffmpeg/hls-ctr-player` and ensure your bundler also publishes the Worker.
+
+## External subtitles
+
+Bind the authorized [F11 track metadata](../README.md#external-subtitles-unreleased) to the video. The host provides the language menu and decides whether the selected audio calls for a forced track. `sdh` tracks use the browser's `captions` kind. Start with subtitles off.
+
+```js
+import { attachSubtitles } from '@php-ffmpeg/hls-ctr-player';
+
+const subtitles = attachSubtitles(video, tracks, async (id, signal) => {
+  const response = await fetch(authorizedUrls.get(id), { signal, credentials: 'same-origin', cache: 'no-store' });
+  if (!response.ok) throw new Error('Subtitle unavailable');
+  return response.text();
+});
+await subtitles.select('zh');
+// On switching off:
+await subtitles.select(null);
+// On logout, version change or unmount:
+subtitles.dispose();
+```
+
+Serve only the converter's WebVTT for that ID and version. Allow `blob:` in `media-src`. Selecting a new track immediately clears this binding's previous track. A denied load or cue count mismatch rejects the selection and leaves video playback intact. Cancelled selections resolve without displaying stale text. Run `npm run build` and `npm run test:subtitles` with PHP, FFmpeg and Chrome installed.
 
 ## Experimental VOD playback
 
