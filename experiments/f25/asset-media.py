@@ -55,6 +55,8 @@ try:
         media(name,i)
     assert finish(start('V1',fault='lost'))['status']=='published'
     first = pointer()
+    assert finish(start('V2',fault='bad-seal'),10)['reason']=='invalid_asset'
+    assert pointer()==first
     old = start('V1','session')
     barrier('V1','opened',old)
     for relative in ['master.m3u8','vlow/index.m3u8','vlow/init_low.mp4','vlow/segment_00000.m4s']:
@@ -90,9 +92,13 @@ try:
     assert pointer()==first
     assert finish(start('V2',fault='pause-before-pointer'),10)['reason']=='paused'
     assert pointer()==first
+    assert finish(start('V2',fault='cancel-before-pointer'),10)['reason']=='cancelled'
+    assert pointer()==first
     assert finish(start('V2',fault='replaced'),10)['reason']=='conflict'
     assert pointer()==first
-    assert finish(start('V2'))['status']=='published'
+    assert finish(start('V2',fault='late-cancel'))['status']=='published'
+    assert (root/'V2'/'cancelled').exists()
+    assert finish(start('V1'))['status']=='superseded'
     second = start('V2','session')
     barrier('V2','opened',second)
     media('V4',3)
@@ -102,6 +108,9 @@ try:
     results = [finish(proc) for proc in race]
     assert sorted(x['status'] for x in results)==['conflict','published']
     winner = next(x['version'] for x in results if x['status']=='published')
+    assert finish(start(winner,'open'))['version']==winner
+    loser = next(x['version'] for x in results if x['status']=='conflict')
+    assert finish(start(loser))['status']=='conflict'
     assert finish(start(winner,'open'))['version']==winner
     (root/'V1'/'rollback').touch()
     for name,proc in [('V1',old),('V2',second)]:
@@ -128,6 +137,7 @@ try:
     assert pointer()==latest
     rows = [json.loads(line) for line in (root/'trace.ndjson').read_text().splitlines()]
     requests = [row for row in rows if 'method' in row]
+    assert not any(row['method']=='DELETE' for row in requests)
     puts = [row['name'] for row in requests if row['method']=='PUT' and not row['name'].endswith('current.json') and not row['failure']]
     assert len(puts)==len(set(puts))
     assert all(row['progress']['percent']!=100 or row['progress'].get('status')=='published'

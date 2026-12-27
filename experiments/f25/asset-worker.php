@@ -69,6 +69,7 @@ $handler = static function ($request, $options) use ($remote, $record, $fault, $
                 'x-amz-meta-ffmpeg-upload' => $request->getHeaderLine('x-amz-meta-ffmpeg-upload'), 'x-amz-version-id' => bin2hex(random_bytes(8))];
             file_put_contents($path.'.json', json_encode($headers));
             if ($pointer && $fault === 'killed') exit(72);
+            if ($pointer && $fault === 'late-cancel') touch($job.'/cancelled');
             if ($pointer && $fault === 'save-after-pointer') $blockJournal();
             if ($pointer && $fault === 'lost') return new RejectedPromise(['connection_error' => true, 'exception' => new RuntimeException('fixture')]);
             return new FulfilledPromise(new Response(200, array_diff_key($headers, ['Content-Length' => 1])));
@@ -102,7 +103,9 @@ $client = new S3Client(['region' => 'us-east-1', 'version' => 'latest', 'endpoin
 $storage = new S3ObjectStorage($client, 'fixture', true, 5, true, true);
 $publisher = new AssetPublisher($storage, 'test-bucket');
 $checkpoint = new PublicationCheckpoint($job.'/jobs', 'publish', $key);
-$control = new TransferControl(static function (string $stage) use ($fault, $blockJournal): ?string {
+$control = new TransferControl(static function (string $stage) use ($fault, $blockJournal, $job): ?string {
+    if ($fault === 'late-cancel' && file_exists($job.'/cancelled')) return 'cancelled';
+    if ($fault === 'cancel-before-pointer' && $stage === 'publish_commit') return 'cancelled';
     if ($stage === 'publish_prepare' && $fault === 'save-before-pointer') $blockJournal();
     return $fault === 'pause-before-pointer' && $stage === 'publish_commit' ? 'paused' : null;
 }, 240, static function (array $event) use ($record, $fault) {
@@ -114,6 +117,7 @@ try {
     if ($action === 'publish') {
         $manifest = AssetManifest::fromWorkflow($job.'/published', new WorkflowCheckpoint($job.'/private', 'demo', $key), 'demo', $version);
         $sealed = $manifest->seal($key);
+        if ($fault === 'bad-seal') $sealed[0] = $sealed[0] === 'a' ? 'b' : 'a';
         $manifest = AssetManifest::restore($sealed, $key);
         $result = $publisher->publish($manifest, $checkpoint, $control);
     } elseif ($action === 'session') {
