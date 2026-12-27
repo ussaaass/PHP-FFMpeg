@@ -47,20 +47,21 @@ function multipartXml($body): ?string
 $id = rustfsRunId();
 $case = '';
 $step = '';
-$observe = static function ($request, array $options, $http) use (&$case, &$step) {
+$wireXml = null;
+$observe = static function ($request, array $options, $http) use (&$case, &$step, &$wireXml) {
     $fields = [];
     foreach (['If-None-Match', 'x-amz-checksum-algorithm', 'x-amz-checksum-type', 'x-amz-checksum-sha256'] as $header) {
         if ($request->hasHeader($header)) $fields[$header] = $request->getHeaderLine($header);
     }
     $data = ['case' => $case, 'step' => $step, 'method' => $request->getMethod(), 'requestHeaders' => $fields,
         'requestXml' => str_starts_with($step, 'complete') ? multipartXml($request->getBody()) : null];
-    return $http($request, $options)->then(static function ($response) use ($data) {
+    return $http($request, $options)->then(static function ($response) use ($data, &$wireXml) {
         $headers = [];
         foreach (['ETag', 'x-amz-version-id', 'x-amz-checksum-sha256', 'x-amz-checksum-type'] as $header) {
             if ($response->hasHeader($header)) $headers[$header] = $response->getHeaderLine($header);
         }
-        rustfsRecord($data + ['http' => $response->getStatusCode(), 'responseHeaders' => $headers,
-            'responseXml' => str_starts_with($data['step'], 'get') ? null : multipartXml($response->getBody())]);
+        $wireXml = str_starts_with($data['step'], 'get') ? null : multipartXml($response->getBody());
+        rustfsRecord($data + ['http' => $response->getStatusCode(), 'responseHeaders' => $headers, 'responseXml' => $wireXml]);
         return $response;
     }, static function ($reason) use ($data) {
         $response = $reason['response'] ?? null;
@@ -69,8 +70,9 @@ $observe = static function ($request, array $options, $http) use (&$case, &$step
     });
 };
 $client = rustfsClient($observe);
-$send = static function (string $label, string $op, array $args) use (&$case, &$step, &$client): array {
+$send = static function (string $label, string $op, array $args) use (&$case, &$step, &$client, &$wireXml): array {
     $step = $label;
+    $wireXml = null;
     try {
         $result = $client->execute($client->getCommand($op, $args));
         $report = rustfsResult($result);
@@ -78,7 +80,7 @@ $send = static function (string $label, string $op, array $args) use (&$case, &$
             if (isset($result[$name])) $report['sdk'][$name] = $result[$name];
         }
         rustfsRecord(['case' => $case, 'step' => $step, 'sdkResult' => $report]);
-        return ['ok' => true, 'upload' => $result['UploadId'] ?? null] + $report['sdk'];
+        return ['ok' => true, 'upload' => $result['UploadId'] ?? null, 'xml' => $wireXml, 'http' => $report['http']] + $report['sdk'];
     } catch (AwsException $error) {
         rustfsRecord(['case' => $case, 'step' => $step, 'sdkError' => $error->getAwsErrorCode(), 'http' => $error->getStatusCode()]);
         return ['ok' => false, 'status' => $error->getStatusCode(), 'code' => $error->getAwsErrorCode()];
@@ -98,6 +100,10 @@ $digest = static fn (string $data): string => base64_encode(hash('sha256', $data
 $part = static function (array $owned, int $number, string $bytes, string $label, ?string $sum = null) use ($send, $digest): array {
     $checksum = $sum ?? $digest($bytes);
     $result = $send($label, 'UploadPart', $owned + ['PartNumber' => $number, 'Body' => $bytes, 'ChecksumSHA256' => $checksum]);
+    if ($result['ok'] && ($result['http'] !== 200 || ($result['ETag'] ?? '') === ''
+        || ($result['ChecksumSHA256'] ?? null) !== $digest($bytes) || $checksum !== $digest($bytes))) {
+        throw new LogicException('Unexpected UploadPart receipt: '.$label);
+    }
     return $result + ['PartNumber' => $number];
 };
 $complete = static function (array $owned, array $parts, string $label = 'complete') use ($send): array {
@@ -105,24 +111,90 @@ $complete = static function (array $owned, array $parts, string $label = 'comple
     return $send($label, 'CompleteMultipartUpload', $owned + ['IfNoneMatch' => '*', 'MultipartUpload' => ['Parts' => array_values($manifest)]]);
 };
 
+$checkPage = static function (array $page, array $expected, ?int $next) use (&$case): int {
+    $xml = $page['xml'] === null ? null : new SimpleXMLElement($page['xml']);
+    if ($page['http'] !== 200 || $xml?->getName() !== 'ListPartsResult'
+        || ($page['IsTruncated'] ?? null) !== ($next !== null) || (string) $xml->IsTruncated !== ($next !== null ? 'true' : 'false')
+        || ($next !== null && ((string) ($page['NextPartNumberMarker'] ?? '') !== (string) $next
+            || (string) $xml->NextPartNumberMarker !== (string) $next))
+        || ($next === null && (!in_array((string) ($page['NextPartNumberMarker'] ?? ''), ['', '0', '2'], true)
+            || (string) $xml->NextPartNumberMarker !== (string) ($page['NextPartNumberMarker'] ?? '')))
+        || count($page['Parts'] ?? []) !== count($expected) || count($xml->Part) !== count($expected)) {
+        throw new LogicException('Unexpected ListParts pagination: '.$case);
+    }
+    $present = 0;
+    foreach ($expected as $index => $part) {
+        $sdk = $page['Parts'][$index];
+        $wire = $xml->Part[$index];
+        if (($sdk['PartNumber'] ?? null) !== $part['PartNumber'] || (int) ($sdk['Size'] ?? -1) !== $part['Size']
+            || ($sdk['ETag'] ?? null) !== $part['ETag'] || (int) $wire->PartNumber !== $part['PartNumber']
+            || (int) $wire->Size !== $part['Size'] || (string) $wire->ETag !== $part['ETag']) {
+            throw new LogicException('ListParts part identity mismatch: '.$case);
+        }
+        $actual = $sdk['ChecksumSHA256'] ?? null;
+        $raw = isset($wire->ChecksumSHA256) ? (string) $wire->ChecksumSHA256 : null;
+        if ($actual !== $raw || ($actual !== null && $actual !== $part['ChecksumSHA256'])) {
+            throw new LogicException('ListParts checksum mismatch: '.$case);
+        }
+        $present += (int) ($actual !== null);
+    }
+    return $present;
+};
+$counts = ['attempted' => 0, 'created' => 0, 'expectedRejected' => 0, 'badDigestsRejected' => 0,
+    'listPages' => 0, 'partObservations' => 0, 'matchedChecksums' => 0];
+$strictObservations = [];
+try {
 foreach (['implicit-type' => ['ChecksumAlgorithm' => 'SHA256'], 'explicit-type' => ['ChecksumAlgorithm' => 'SHA256', 'ChecksumType' => 'COMPOSITE'],
     'no-create-algorithm' => [], 'full-type' => ['ChecksumAlgorithm' => 'SHA256', 'ChecksumType' => 'FULL_OBJECT']] as $label => $config) {
     foreach (['plain' => $plain, 'versioned' => $versioned] as $bucketName => $bucket) {
         $case = $label.'-'.$bucketName;
         $target = $bucket + ['Key' => 'probe-'.$case];
+        ++$counts['attempted'];
         $create = $send('create', 'CreateMultipartUpload', $target + $config);
-        if (!$create['ok']) continue;
-        $owned = $target + ['UploadId' => $create['upload']];
-        $part($owned, 1, $body[1], 'upload-wrong', $digest('wrong'));
-        $require($part($owned, 1, $body[1], 'upload-1'));
-        $require($part($owned, 2, $body[3], 'upload-2'));
-        $require($send('list', 'ListParts', $owned));
-        $page = $require($send('list-page-1', 'ListParts', $owned + ['MaxParts' => 1]));
-        if (($page['IsTruncated'] ?? false) && isset($page['NextPartNumberMarker'])) {
-            $require($send('list-page-2', 'ListParts', $owned + ['MaxParts' => 1, 'PartNumberMarker' => (string) $page['NextPartNumberMarker']]));
+        if ($label === 'full-type') {
+            if ($create['ok'] || $create['status'] !== 400 || $create['code'] !== 'InvalidArgument') {
+                throw new LogicException('Unexpected SHA256 FULL_OBJECT result: '.$case);
+            }
+            ++$counts['expectedRejected'];
+            continue;
         }
+        if (!$create['ok'] || $create['http'] !== 200 || !is_string($create['upload']) || $create['upload'] === '') {
+            throw new LogicException('Required CreateMultipartUpload failed: '.$case);
+        }
+        ++$counts['created'];
+        $owned = $target + ['UploadId' => $create['upload']];
+        $wrong = $part($owned, 1, $body[1], 'upload-wrong', $digest('wrong'));
+        if ($wrong['ok'] || $wrong['status'] !== 400 || $wrong['code'] !== 'BadDigest') {
+            throw new LogicException('Incorrect UploadPart SHA-256 was not rejected: '.$case);
+        }
+        ++$counts['badDigestsRejected'];
+        $parts = [$require($part($owned, 1, $body[1], 'upload-1')) + ['Size' => strlen($body[1])],
+            $require($part($owned, 2, $body[3], 'upload-2')) + ['Size' => strlen($body[3])]];
+        $whole = $checkPage($require($send('list', 'ListParts', $owned)), $parts, null);
+        $page = $require($send('list-page-1', 'ListParts', $owned + ['MaxParts' => 1]));
+        $first = $checkPage($page, [$parts[0]], 1);
+        $second = $checkPage($require($send('list-page-2', 'ListParts', $owned + ['MaxParts' => 1,
+            'PartNumberMarker' => (string) $page['NextPartNumberMarker']])), [$parts[1]], null);
+        if ($whole !== $first + $second || !in_array($whole, [0, 2], true)) {
+            throw new LogicException('Inconsistent ListParts checksum coverage: '.$case);
+        }
+        $counts['listPages'] += 3;
+        $counts['partObservations'] += 4;
+        $counts['matchedChecksums'] += $whole + $first + $second;
+        if ($label !== 'no-create-algorithm') $strictObservations[] = $whole;
         $require($send('abort', 'AbortMultipartUpload', $owned));
+        rustfsRecord(['case' => $case, 'classification' => $whole === 2 ? 'strict_supported' : 'strict_unsupported',
+            'observedParts' => 4, 'matchedChecksums' => $whole + $first + $second]);
     }
+}
+if ($counts['attempted'] !== 8 || $counts['created'] !== 6 || $counts['expectedRejected'] !== 2
+    || count($strictObservations) !== 4 || count(array_unique($strictObservations)) !== 1) {
+    throw new LogicException('Multipart probe matrix incomplete or inconsistent');
+}
+$qualification = $strictObservations[0] === 2 ? 'strict_supported' : 'strict_unsupported';
+} catch (Throwable $error) {
+    rustfsRecord(['case' => 'multipart-capability', 'classification' => 'unexpected_failure', 'counts' => $counts]);
+    throw $error;
 }
 
 foreach (range(1, 20) as $number) {
@@ -190,16 +262,19 @@ foreach (range(1, 20) as $number) {
     $listed = $send('list-after', 'ListParts', $after);
     $head = $send('head-final', 'HeadObject', $target);
     $get = $send('get-final', 'GetObject', $target + ['@http' => ['stream' => true]]);
-    $expectedError = match ($number) {
+    // 1.0.4 accepted duplicate numbers. Keep the exact body check on acceptance;
+    // a strict order rejection must instead leave the same upload recoverable.
+    $duplicateRejected = $number === 12 && ($outcome['code'] ?? null) === 'InvalidPartOrder';
+    $expectedError = $duplicateRejected ? 'InvalidPartOrder' : match ($number) {
         2, 3, 5, 6, 7, 16, 17, 18 => 'InvalidPart',
         10 => 'InvalidPartOrder', 13, 14 => 'NoSuchUpload', 15, 19, 20 => 'PreconditionFailed',
         default => null,
     };
-    $expectedBody = match ($number) {
+    $expectedBody = $duplicateRejected ? null : match ($number) {
         1, 4, 8, 9, 12, 15 => implode('', $body), 11 => $body[1].$body[3],
         19 => 'other-writer', 20 => 'existing', default => null,
     };
-    $active = in_array($number, [2, 3, 5, 6, 7, 10, 13, 16, 17, 18, 19, 20], true);
+    $active = $duplicateRejected || in_array($number, [2, 3, 5, 6, 7, 10, 13, 16, 17, 18, 19, 20], true);
     if ($outcome['ok'] !== ($expectedError === null) || ($outcome['code'] ?? null) !== $expectedError
         || $listed['ok'] !== $active || (!$active && ($listed['code'] ?? null) !== 'NoSuchUpload')
         || $get['ok'] !== ($expectedBody !== null) || $head['ok'] !== $get['ok']
@@ -224,3 +299,4 @@ foreach (range(1, 20) as $number) {
     rustfsRecord(['case' => $case, 'classification' => 'observed', 'uploadActiveAfterAttempt' => $active,
         'recoveredByRestoringParts' => $recovered, 'bodySha256' => $get['bodySha256'] ?? null]);
 }
+rustfsRecord(['case' => 'multipart-capability', 'classification' => $qualification, 'counts' => $counts, 'completeCases' => $number]);

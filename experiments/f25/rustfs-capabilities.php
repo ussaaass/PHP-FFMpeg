@@ -32,7 +32,7 @@ $run = static function (string $case, string $operation, array $args) use ($clie
 };
 $send = static fn (string $case, string $op, array $args = []) => $run($case, $op, $args + ['Bucket' => $bucket]);
 $object = ['Key' => $key];
-rustfsRecord(['case' => 'S01', 'imageTag' => 'rustfs/rustfs:1.0.4']);
+rustfsRecord(['case' => 'S01', 'imageTag' => getenv('F25_LIVE_PORT') === '19045' ? 'rustfs/rustfs:1.0.4' : 'rustfs/rustfs:1.1.0']);
 rustfsRecord(['case' => 'S02', 'php' => PHP_VERSION, 'curl' => curl_version()['version'],
     'sdkVersion' => Aws\Sdk::VERSION, 'guzzle' => InstalledVersions::getPrettyVersion('guzzlehttp/guzzle')]);
 if ($send('setup', 'CreateBucket') === null) exit(2);
@@ -138,11 +138,12 @@ foreach (['first', 'competing', 'abort'] as $label) {
     $row = $list['Parts'][0] ?? [];
     if (count($list['Parts'] ?? []) !== 1 || ($row['PartNumber'] ?? null) !== 1
         || (int) ($row['Size'] ?? -1) !== strlen($expectedBody) || ($row['ETag'] ?? null) !== ($upload['ETag'] ?? '')
+        || (isset($row['ChecksumSHA256']) && $row['ChecksumSHA256'] !== ($upload['ChecksumSHA256'] ?? null))
         || ($upload['ChecksumSHA256'] ?? null) !== base64_encode(hash('sha256', $expectedBody, true))) {
         throw new LogicException('Unexpected part listing or receipt: '.$label);
     }
     rustfsRecord(['case' => 'S20-list-checksum', 'label' => $label,
-        'classification' => !isset($row['ChecksumSHA256']) ? 'expected_unsupported' : 'capability_changed']);
+        'classification' => isset($row['ChecksumSHA256']) ? 'strict_supported' : 'strict_unsupported']);
 }
 $must('S16/S17-first', 200);
 $must('S16/S17-competing', 412, 'PreconditionFailed');

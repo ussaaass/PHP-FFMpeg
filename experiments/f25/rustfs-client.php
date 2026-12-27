@@ -21,7 +21,9 @@ function rustfsClient(?Closure $observe = null): S3Client
     $transport = Proxy::wrapStreaming(new CurlMultiHandler(), new StreamHandler());
     $http = new GuzzleHandler(new Client(['handler' => HandlerStack::create($transport),
         'proxy' => '', 'allow_redirects' => false, 'connect_timeout' => 2, 'timeout' => 60]));
-    return new S3Client(['region' => 'us-east-1', 'version' => 'latest', 'endpoint' => 'http://127.0.0.1:19045',
+    $port = getenv('F25_LIVE_PORT') ?: '19045';
+    if (!in_array($port, ['19045', '19046', '19047'], true)) throw new LogicException('Invalid isolated port');
+    return new S3Client(['region' => 'us-east-1', 'version' => 'latest', 'endpoint' => 'http://127.0.0.1:'.$port,
         'use_path_style_endpoint' => true, 'credentials' => ['key' => $access, 'secret' => $secret],
         'retries' => 0, 'request_checksum_calculation' => 'when_required', 'response_checksum_validation' => 'when_required',
         'http_handler' => $observe === null ? $http : static function ($request, array $options) use ($http, $observe) {

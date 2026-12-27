@@ -12,6 +12,7 @@ require __DIR__.'/rustfs-client.php';
 
 $id = rustfsRunId();
 if (!in_array($bucketSuffix, ['', '-media', '-transfer'], true) || !preg_match('/\A[a-z0-9-]+\z/', $job)) exit(2);
+if ($fault === 'wrong-bucket') $bucketSuffix = '-media';
 $bucket = 'f25-'.$id.$bucketSuffix;
 $key = $id.'/'.$job;
 $target = new ObjectTarget($bucket, $fault === 'wrong-target' ? $key.'-other' : $key);
@@ -48,7 +49,9 @@ $observe = static function ($request, $options, $http) use ($write, $sampleTemp,
         default => $method,
     };
     $ordinal = $method === 'HEAD' ? ++$heads : ($operation === 'UploadPart' ? ++$parts : null);
+    if ($fault === 'exit-before-complete' && $operation === 'CompleteMultipartUpload') exit(74);
     if ($fault === 'exit-before-get' && $operation === 'GET') exit(76);
+    if ($fault === 'late-final-head' && $operation === 'HEAD' && $readbackFinished) $verificationTime = 2000000000;
     if ($fault === 'exit-final-head' && $operation === 'HEAD' && $readbackFinished) exit(77);
     $write(['request' => $operation, 'ordinal' => $ordinal, 'part' => $query['partNumber'] ?? null,
         'uploadIdHash' => isset($query['uploadId']) ? hash('sha256', $query['uploadId']) : null,
@@ -56,7 +59,7 @@ $observe = static function ($request, $options, $http) use ($write, $sampleTemp,
         'ifMatch' => $request->getHeaderLine('If-Match'), 'ifNoneMatch' => $request->getHeaderLine('If-None-Match'),
         'range' => $request->getHeaderLine('Range'), 'bytes' => (int) $request->getHeaderLine('Content-Length'),
         'temp' => $sampleTemp()]);
-    if ($fault === 'hold-put' && $operation === 'PUT') {
+    if (($fault === 'hold-put' && $operation === 'PUT') || ($fault === 'hold-complete' && $operation === 'CompleteMultipartUpload')) {
         $gate = sys_get_temp_dir().'/held';
         touch($gate);
         $until = microtime(true) + 20;
@@ -70,6 +73,11 @@ $observe = static function ($request, $options, $http) use ($write, $sampleTemp,
         $write(['response' => $operation, 'status' => $status, 'etag' => $response->getHeaderLine('ETag'),
             'version' => $response->getHeaderLine('x-amz-version-id'), 'checksum' => $response->getHeaderLine('x-amz-checksum-sha256')]);
         if ($status >= 200 && $status < 300) {
+            if ($operation === 'ListParts' && $fault === 'omit-list-sha') {
+                $xml = preg_replace('~<ChecksumSHA256>[^<]+</ChecksumSHA256>~', '', (string) $response->getBody(), -1, $removed);
+                $write(['omittedChecksums' => $removed]);
+                return $response->withBody(GuzzleHttp\Psr7\Utils::streamFor($xml))->withHeader('Content-Length', (string) strlen($xml));
+            }
             if ($fault === 'hold' && $operation === 'UploadPart' && $ordinal === 1) {
                 $gate = sys_get_temp_dir().'/held';
                 touch($gate);
@@ -81,18 +89,19 @@ $observe = static function ($request, $options, $http) use ($write, $sampleTemp,
             }
             if ($fault === 'exit-create' && $operation === 'CreateMultipartUpload') exit(71);
             if ($fault === 'exit-part-'.$ordinal && $operation === 'UploadPart') exit(72);
-            if (in_array($fault, ['lost-put', 'lost-abort'], true)
-                && $operation === ($fault === 'lost-put' ? 'PUT' : 'AbortMultipartUpload')) {
+            if (in_array($fault, ['lost-put', 'lost-abort', 'lost-complete'], true)
+                && $operation === match ($fault) {'lost-put' => 'PUT', 'lost-complete' => 'CompleteMultipartUpload', default => 'AbortMultipartUpload'}) {
                 return new GuzzleHttp\Promise\RejectedPromise(['connection_error' => true,
                     'exception' => new RuntimeException('Test client dropped a successful HTTP response')]);
             }
             if ($operation === 'HEAD' && $ordinal === 2) {
                 if ($fault === 'pause-head') $signal = 'paused';
                 if ($fault === 'cancel-head') $signal = 'cancelled';
-                if ($fault === 'late-head') usleep(280000);
-                if ($fault === 'late-verify') $verificationTime = 2000000000;
+                if ($fault === 'exit-first-head') exit(79);
+                if ($fault === 'wall-head') usleep(1100000);
+                if (in_array($fault, ['late-head', 'late-verify'], true)) $verificationTime = 2000000000;
             }
-            if ($operation === 'GET' && in_array($fault, ['short-get', 'exit-mid-get', 'exit-final-head'], true)) {
+            if ($operation === 'GET' && in_array($fault, ['short-get', 'exit-mid-get', 'exit-final-head', 'late-final-head'], true)) {
                 $stream = $response->getBody();
                 $used = false;
                 $body = GuzzleHttp\Psr7\FnStream::decorate($stream, ['read' => static function (int $length) use ($stream, $fault, &$used) {
@@ -121,23 +130,32 @@ $storage = new S3ObjectStorage($client, $fault === 'wrong-scope' ? $id.'-other' 
     stableRanges: true, strictMultipart: $fault !== 'disable-multipart');
 $options = new UploadOptions(multipartThreshold: (int) $threshold, partBytes: (int) $partBytes, maxRetries: 0);
 $uploader = new MultipartUploader($storage, $options);
-if (in_array($fault, ['commit-evidence-write', 'exit-before-verified'], true)) {
+if (in_array($fault, ['commit-evidence-write', 'exit-before-verified', 'verified-write', 'exit-before-snapshot'], true)) {
     require dirname(__DIR__, 2).'/tests/FFMpeg/Unit/Storage/checkpoint-fault.php';
     $GLOBALS['fault'] = $fault;
 }
 $control = new TransferControl(static function (string $stage) use (&$signal): ?string { return $signal; },
-    $fault === 'late-head' ? 0.25 : null, static function (array $event) use ($write, $fault): void {
+    in_array($fault, ['late-head', 'wall-head'], true) ? 1.0 : null, static function (array $event) use ($write, $fault): void {
         $write(['progress' => $event]);
         if (isset($event['confirmedParts']) && $fault === 'exit-saved-'.$event['confirmedParts'] && $event['confirmedParts'] > 0) exit(73);
-    }, stageSeconds: $fault === 'late-verify' ? ['verify' => 1] : [],
-    clock: $fault === 'late-verify' ? static function () use (&$verificationTime): int { return $verificationTime; } : null);
+    }, stageSeconds: in_array($fault, ['late-verify', 'late-final-head'], true) ? ['verify' => 1] : [],
+    clock: in_array($fault, ['late-head', 'late-verify', 'late-final-head'], true) ? static function () use (&$verificationTime): int { return $verificationTime; } : null);
 $source = $directory.'/source';
 $report = ['pid' => getmypid(), 'mode' => $mode, 'fault' => $fault];
 try {
-    if ($mode === 'cleanup') {
+    if ($mode === 'remote') {
+        $plain = rustfsClient();
+        $report['sessions'] = [];
+        foreach ($plain->getPaginator('ListMultipartUploads', ['Bucket' => $bucket, 'Prefix' => $key]) as $page) {
+            foreach ($page['Uploads'] ?? [] as $entry) {
+                if ($entry['Key'] === $key) $report['sessions'][] = hash('sha256', $entry['UploadId']);
+            }
+        }
+        $report['present'] = $storage->head($target) !== null;
+    } elseif ($mode === 'cleanup') {
         $cleanup = new UploadCleanup($storage);
         $report['preview'] = $cleanup->previewCleanup($checkpoint);
-        if (!$report['preview']['localRelease']) $cleanup->cleanup($checkpoint);
+        if ($fault === 'release-local' || !$report['preview']['localRelease']) $cleanup->cleanup($checkpoint);
     } elseif ($mode === 'abort') {
         $report['abort'] = (new UploadCleanup($storage))->abandon($target, $checkpoint);
     } elseif ($mode === 'audit') {
@@ -171,6 +189,12 @@ try {
 $status = $checkpoint->status();
 $report['checkpoint'] = ['state' => $status->state(), 'parts' => $status->confirmedParts(),
     'revision' => $status->revision(), 'verified' => $status->verifiedObject()];
+if (is_file($directory.'/'.$job.'.json')) {
+    $saved = json_decode(substr(file_get_contents($directory.'/'.$job.'.json'), 65), true, 12, JSON_THROW_ON_ERROR);
+    $report['checkpoint']['uploadIdHash'] = isset($saved['upload']) ? hash('sha256', $saved['upload']) : null;
+    $report['checkpoint']['snapshot'] = isset($saved['evidence']['bytes']);
+    $report['checkpoint']['identity'] = isset($saved['evidence']['etag']) ? hash('sha256', $saved['evidence']['etag']) : null;
+}
 $report['checkpointBytes'] = is_file($directory.'/'.$job.'.json') ? filesize($directory.'/'.$job.'.json') : 0;
 $report['peakPhpBytes'] = memory_get_peak_usage(true);
 $report['seconds'] = (hrtime(true) - $start) / 1e9;

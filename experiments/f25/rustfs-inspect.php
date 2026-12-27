@@ -18,11 +18,11 @@ try {
             $client->createBucket(['Bucket' => $base.'-transfer']);
             break;
         case 'mutate-after-head':
-            if (!in_array($argv[3], ['head-replaced', 'head-missing'], true)) exit(2);
+            if (!in_array($argv[3], ['head-replaced', 'head-missing', 'm29-mp', 'm30-mp'], true)) exit(2);
             $target = ['Bucket' => $base.'-transfer', 'Key' => rustfsRunId().'/'.$argv[3]];
             $previous = $client->headObject($target);
-            if ($argv[3] === 'head-replaced') {
-                $client->putObject($target + ['IfMatch' => $previous['ETag'], 'Body' => str_repeat('x', 2397),
+            if (in_array($argv[3], ['head-replaced', 'm29-mp'], true)) {
+                $client->putObject($target + ['IfMatch' => $previous['ETag'], 'Body' => str_repeat('x', (int) $previous['ContentLength']),
                     'Metadata' => $previous['Metadata']]);
             } else {
                 $client->deleteObject($target);
