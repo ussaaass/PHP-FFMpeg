@@ -35,7 +35,7 @@ $requests = $calls = $failures = 0;
 $small = file_get_contents(dirname(__DIR__, 2).'/composer.json');
 foreach ($cases as $id => $scenario) {
     [$stop, $next] = $scenario;
-    $case = ($scenario[2] ?? []) + ['stopHead' => 1, 'version' => '1', 'key' => 'media/file'];
+    $case = ($scenario[2] ?? []) + ['stopHead' => 1, 'version' => '1', 'key' => 'media/file', 'etag' => '"fixture"'];
     $dir = $root.'/'.$id;
     mkdir($dir, 0700);
     $multipart = $case['multipart'] ?? false;
@@ -44,7 +44,7 @@ foreach ($cases as $id => $scenario) {
     $bytes = strlen($data);
     $sha = hash('sha256', $data);
     file_put_contents($dir.'/source', $data);
-    $base = array_intersect_key($case, array_flip(['key', 'multipart', 'partBytes', 'version']));
+    $base = array_intersect_key($case, array_flip(['key', 'etag', 'multipart', 'partBytes', 'version']));
     $prefix = $multipart ? ['HEAD', 'POST', 'GET', 'PUT', 'PUT', 'PUT', 'GET', 'POST'] : ['HEAD', 'PUT'];
     $pids = [];
     $invoke = static function (string $mode, array $options) use ($argv, $dir, $key, $id, &$requests, &$calls, &$pids): array {
@@ -56,6 +56,7 @@ foreach ($cases as $id => $scenario) {
             $status = (new FFMpeg\Storage\UploadCheckpoint($dir, 'job', $key))->status();
             $result = json_decode(file_get_contents($dir.'/exit-trace'), true, 12, JSON_THROW_ON_ERROR) + [
                 'state' => $status->state(), 'object' => $status->verifiedObject(),
+                'evidence' => json_decode(substr(file_get_contents($dir.'/job.json'), 65), true, 12, JSON_THROW_ON_ERROR)['evidence'],
                 'remoteSha256' => hash_file('sha256', $dir.'/remote-object')];
         } else {
             $result = json_decode($child->getOutput(), true, 12, JSON_THROW_ON_ERROR);
@@ -110,7 +111,7 @@ foreach ($cases as $id => $scenario) {
         $untrusted = in_array($stop, ['marker', 'length'], true);
         $notSaved = in_array($id, ['H23', 'H28'], true);
         $markerFile = $dir.'/remote-marker'.($next === 'missing' ? '-retained' : '');
-        $snapshot = ['bytes' => $bytes, 'etag' => '"same"', 'version' => $case['version'], 'marker' => file_get_contents($markerFile)];
+        $snapshot = ['bytes' => $bytes, 'etag' => $case['etag'], 'version' => $case['version'], 'marker' => file_get_contents($markerFile)];
         if ($resumed !== null) {
             $state = $next === 'missing' ? 'verifying' : ($next === $case['version'] ? 'verified' : 'conflict');
             $success = $state === 'verified';
@@ -124,7 +125,7 @@ foreach ($cases as $id => $scenario) {
         }
         check($first['methods'] === $observedTrace && $first['reason'] === $reason && $noCompletion($first)
             && $first['remoteSha256'] === $sha && $first['metrics']['readbackBytes'] === ($case['stopHead'] === 2 ? $bytes : 0), 'interrupted HEAD boundary');
-        $expectedEvidence = $notSaved ? ['etag' => '"same"', 'version' => null] : $snapshot;
+        $expectedEvidence = $notSaved ? ['etag' => $case['etag'], 'version' => null] : $snapshot;
         check($first['state'] === ($untrusted ? 'conflict' : ($historical ? 'verified' : 'verifying'))
             && $first['evidence'] === ($untrusted || $historical ? null : $expectedEvidence)
             && $first['object'] === ($historical ? $start['object'] : null), 'checkpoint records only trusted observations');

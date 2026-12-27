@@ -35,8 +35,14 @@ function run(string $root, array $case, string $mode): array
     $now = 0;
     $progress = $headVersions = [];
     $remote = $root.'/remote-object';
-    $commitResponse = static function (array $headers, string $body = '') use ($case): PromiseInterface {
-        if ($case['commitExit'] ?? false) exit(72);
+    $etag = $case['etag'] ?? '"same"';
+    $commitResponse = static function (array $headers, string $body = '') use ($case, $root, $remote, &$trace, &$headVersions, &$progress): PromiseInterface {
+        if ($case['commitExit'] ?? false) {
+            file_put_contents($root.'/exit-trace', json_encode(['pid' => getmypid(), 'methods' => $trace,
+                'headVersions' => $headVersions, 'commitVersion' => null, 'progress' => $progress, 'returnedReceipt' => false,
+                'metrics' => ['requests' => count($trace), 'submittedBytes' => filesize($remote), 'readbackBytes' => 0]], JSON_THROW_ON_ERROR));
+            exit(72);
+        }
         if ($case['commit503'] ?? false) return new FulfilledPromise(new Response(503));
         if ($case['commitLost'] ?? false) {
             return new RejectedPromise(['exception' => new RuntimeException('fixture lost commit response'), 'connection_error' => true]);
@@ -46,13 +52,12 @@ function run(string $root, array $case, string $mode): array
         }
         return new FulfilledPromise(new Response(200, $headers, $body));
     };
-    $handler = static function (RequestInterface $request, array $options) use ($root, $data, $case, $version, $timeout, $commitResponse, $remote, &$gets, &$trace, &$queries, &$ifMatches, &$closed, &$heads, &$signal, &$now, &$headVersions): PromiseInterface {
+    $handler = static function (RequestInterface $request, array $options) use ($root, $data, $case, $version, $timeout, $commitResponse, $remote, $etag, &$gets, &$trace, &$queries, &$ifMatches, &$closed, &$heads, &$signal, &$now, &$headVersions): PromiseInterface {
         $method = $request->getMethod();
         $query = $request->getUri()->getQuery();
         $trace[] = $method;
         $queries[] = $query;
         $ifMatches[] = $request->getHeaderLine('If-Match');
-        if ($case['commitExit'] ?? false) file_put_contents($root.'/exit-trace', json_encode(['pid' => getmypid(), 'methods' => $trace]));
         $key = $case['key'] ?? 'a.bin';
         check((string) $request->getUri()->getHost() === 'example.invalid' && $request->getUri()->getPath() === '/test-bucket/'.$key, 'fixture target');
         check($options['timeout'] === $timeout && $options['connect_timeout'] === $timeout
@@ -114,7 +119,7 @@ function run(string $root, array $case, string $mode): array
                 file_put_contents($remote, $committed);
                 rename($root.'/pending-marker', $markerFile);
                 return $commitResponse($xmlHeaders,
-                    '<CompleteMultipartUploadResult><Bucket>test-bucket</Bucket><Key>'.$key.'</Key><ETag>"same"</ETag></CompleteMultipartUploadResult>');
+                    '<CompleteMultipartUploadResult><Bucket>test-bucket</Bucket><Key>'.$key.'</Key><ETag>'.$etag.'</ETag></CompleteMultipartUploadResult>');
             }
         }
         if ($method === 'PUT') {
@@ -123,10 +128,10 @@ function run(string $root, array $case, string $mode): array
                 && $body === $data && $request->getHeaderLine('x-amz-checksum-sha256') === base64_encode(hash('sha256', $body, true)), 'Put bytes and condition');
             file_put_contents($remote, $body);
             file_put_contents($markerFile, $request->getHeaderLine('x-amz-meta-ffmpeg-upload'));
-            return $commitResponse(['ETag' => $case['commitTag'] ?? '"same"']);
+            return $commitResponse(['ETag' => $case['commitTag'] ?? $etag]);
         }
         $data = file_get_contents($remote);
-        $headers = ['Content-Length' => (string) strlen($data), 'ETag' => '"same"',
+        $headers = ['Content-Length' => (string) strlen($data), 'ETag' => $etag,
             'x-amz-meta-ffmpeg-upload' => file_get_contents($markerFile)];
         if ($version !== null) {
             $headers['x-amz-version-id'] = $version;
@@ -156,7 +161,7 @@ function run(string $root, array $case, string $mode): array
         }
         check($method === 'GET' && $gets !== [], 'unexpected request');
         $query = $version === null || $version === 'null' ? '' : 'versionId='.rawurlencode($version);
-        check($request->getUri()->getQuery() === $query && $request->getHeaderLine('If-Match') === '"same"'
+        check($request->getUri()->getQuery() === $query && $request->getHeaderLine('If-Match') === $etag
             && $request->getHeaderLine('Range') === '' && $options['stream'] === true, 'conditional full GET');
         $step = array_shift($gets);
         if (is_array($step)) {
@@ -239,13 +244,13 @@ function run(string $root, array $case, string $mode): array
     }
     $status = $checkpoint->status();
     $saved = json_decode(substr(file_get_contents($root.'/job.json'), 65), true, 12, JSON_THROW_ON_ERROR);
-    $operations = ['put' => 0, 'create' => 0, 'part' => 0, 'complete' => 0, 'delete' => 0];
+    $operations = ['put' => 0, 'create' => 0, 'part' => 0, 'complete' => 0, 'abort' => 0, 'delete' => 0];
     foreach ($trace as $index => $method) {
         $query = $queries[$index];
         $operation = match ($method) {
             'PUT' => $query === '' ? 'put' : 'part',
             'POST' => $query === 'uploads' ? 'create' : 'complete',
-            'DELETE' => 'delete',
+            'DELETE' => $query === '' ? 'delete' : 'abort',
             default => null,
         };
         if ($operation !== null) {
