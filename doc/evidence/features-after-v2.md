@@ -1,6 +1,10 @@
 # F01～F33 开发台账
 # F01 to F33 development tracker
 
+- [F09 元数据清理](F09.md)：本地待审，仅清理可见标签。
+- [F09 Metadata sanitization](F09.md): Local candidate for visible tags only.
+
+
 [F25 RustFS 1.1.0 严格 Multipart 复验](F25-native.md)：F25 追加资格仅适用于固定的 RustFS 1.1.0 ARM64 实例。以下台账中的旧阻塞保留历史语境。
 [F25 RustFS 1.1.0 strict Multipart replay](F25-native.md): Additional F25 qualification covers only the pinned RustFS 1.1.0 ARM64 instance. Earlier blocks below retain their historical scope.
 

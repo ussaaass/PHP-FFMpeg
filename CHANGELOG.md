@@ -4,6 +4,9 @@ All Notable changes to the library will be documented in this file
 
 ## [Unreleased]
 
+
+- [F09 元数据清理 / Metadata sanitization](doc/evidence/F09.md)：本地待审。显式同容器复制，仅验证可见字段，不清理内容。Local candidate: explicit same-container copy; visible metadata only, content remains.
+
 - [F25 RustFS 1.1.0 严格 Multipart 复验 / Strict Multipart replay](doc/evidence/F25-native.md)：固定 ARM64 组合通过严格生产 Multipart 与恢复；1.0.4 保持禁用。The pinned ARM64 combination passed production Multipart and recovery; keep it disabled on 1.0.4.
 - [F25 第三轮 / Round three](doc/evidence/F25-rustfs.md)：隔离 RustFS 1.0.4 验证 PUT、Range、条件媒体发布和旧会话；`ListParts` 缺少分块 SHA-256，正式 Multipart 未取得部署资格。Isolated RustFS 1.0.4 passed tested PUT, Range, conditional media publication and retained sessions; missing per-part SHA-256 in `ListParts` blocks production Multipart qualification.
 - [F25 第二轮 / Round two](doc/specs/SDD-20261230-f25-object-storage-resume.md)：固定快照 Range、不可变版本发布、旧会话、传输控制及显式 Abort。Snapshot-pinned Range, immutable publication, retained sessions, transfer control and explicit abort.
