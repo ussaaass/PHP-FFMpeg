@@ -12,10 +12,17 @@
 namespace FFMpeg\Media;
 
 use FFMpeg\Coordinate\Dimension;
-use FFMpeg\Coordinate\TimeCode;
+use FFMpeg\Coordinate\TimeCode;use FFMpeg\Waveform\PeakOptions;
+use FFMpeg\Waveform\WaveformPeaks;
 
 class Video extends AbstractVideo
 {
+    /** Analyze decoded peaks independently of media export filters. */
+    public function waveformPeaks(?PeakOptions $options = null): WaveformPeaks
+    {
+        return WaveformPeaks::open($this->pathfile, $options, $this->driver, $this->ffprobe);
+    }
+
     /**
      * Gets the frame at timecode.
      *
