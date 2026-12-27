@@ -166,8 +166,9 @@ SH
                 $playlist = $dir.'/published/vlow/index.m3u8';
                 self::assertStringContainsString($name === 'short' ? '#EXT-X-TARGETDURATION:1' : '#EXTINF:0.040000,', file_get_contents($playlist));
                 $probe = new Process(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-count_frames', '-show_entries',
-                    'stream=nb_read_frames', '-of', 'csv=p=0', $playlist]);
-                self::assertSame((string) $frames, trim($probe->mustRun()->getOutput()));
+                    'stream=nb_read_frames', '-of', 'json', $playlist]);
+                $probeOutput = json_decode($probe->mustRun()->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+                self::assertSame([['nb_read_frames' => (string) $frames]], $probeOutput['streams'] ?? null);
                 self::assertSame(0, (new Process(['ffmpeg', '-v', 'error', '-xerror', '-i', $playlist, '-f', 'null', '-']))->run());
             }
         } finally {
