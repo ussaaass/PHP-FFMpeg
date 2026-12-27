@@ -1,19 +1,19 @@
 # F25 分轮故障矩阵
 # F25 fault matrix by round
 
-第一轮的 `执行` 表示有限范围的本地受控替身注入；SDK 行使用已安装的官方 PHP SDK 和 HTTP 替身。没有任何新生产源码的真实 S3/RustFS 复验。第一轮没有发布媒体、更新指针、中止或删除远端资源。
-In round one, `Executed` refers to bounded local fault injection; SDK rows use the installed official PHP SDK with an HTTP substitute. No production-path test against real S3 or RustFS ran. Round one did not publish media, move a pointer, abort or delete remote resources.
+第一轮的 `执行` 表示在本地用测试替身验证了指定场景；SDK 行使用已安装的官方 PHP SDK 和 HTTP 替身。没有任何新生产源码的真实 S3/RustFS 复验。第一轮没有发布媒体、更新指针、中止或删除远端资源。
+In round one, `Executed` means the specified scenarios ran locally with test substitutes. SDK rows use the installed official PHP SDK with an HTTP substitute. No production-path test against real S3 or RustFS ran. Round one did not publish media, move a pointer, abort or delete remote resources.
 
 | 编号 / IDs | 范围 / Coverage | 执行边界 / Execution boundary |
 | --- | --- | --- |
 | A01–A06 | 小对象、正常分段、恰好一/两片、17 字节尾片、零字节 / Small Put, multipart, exact one/two parts, 17-byte tail and empty object | 执行：跨进程 PHP worker，独立从替身文件计算 SHA-256 / Executed: PHP worker and independent digest of the fixture object |
-| A07–A10 | 软链接源、对象及分块预算、可选 SDK 缺失 / Symlink source, object and part budgets, missing optional SDK | 执行：超限计划无需巨型文件；另用 SDK 3.415.6 注入 HTTP / Executed: over-budget plan without huge files; SDK 3.415.6 exercised separately |
+| A07–A10 | 软链接源、对象及分块预算、可选 SDK 缺失 / Symlink source, object and part budgets, missing optional SDK | 执行：超限计划无需巨型文件；另用 HTTP 替身测试 SDK 3.415.6 / Executed: over-budget plan without huge files; SDK 3.415.6 exercised separately with an HTTP substitute |
 | B01–B08 | 首/次/末片失败、重试耗尽、服务已写后退出 / First, second and last part failure, retry exhaustion, exit after remote write | 执行：进程退出、模拟 transport error；真实网络超时与丢包待测 / Executed: process exits and simulated transport errors; real socket timeout and packet loss pending |
 | B09–B10 | 分片长度/内容证据 / Part length and content evidence | 执行：同长度错误摘要、少 1 字节以及缺片均会重传；另核对官方 SDK 长度解析 / Executed: wrong same-length digest, one-byte-short part and missing part all cause retransmission; SDK length parsing checked separately |
 | C01–C06 | 跨 PHP 进程、状态保存前退出、持锁进程 SIGKILL / Cross-process resume, exit before part checkpoint, killing lock owner | 执行：新进程复用证据匹配片，无需重传确认首片；没有对 PHP 退出时仍在运行的真实远端请求作承诺 / Executed: new processes reuse proof-matched parts; remote requests surviving process exit were not modeled |
 | C07–C10 | 会话消失、分页、重复、超额 / Missing session, pagination, duplicates and extras | 执行：缺失会话、乱序两片页、1001 条合成页、循环与重复标记、超出三片计划的第四片；未复验远端真实 Abort 生命周期 / Executed: missing session, shuffled two-part pages, 1001 synthetic part entries, looping and duplicate markers, and a fourth part outside a three-part plan; no live Abort lifecycle test |
 | D01–D10 | 源与计划、Bucket、Key、Endpoint、清单 / Source, plan, bucket, key, endpoint and manifest | 执行：同大小/保留 mtime 修改、发送时突变、源路径移位后同字节恢复、恢复身份错配、分块或阈值变化、可信清单不符；自定义完整性策略无入口 / Executed: same-size and same-mtime changes, mutation during upload, identical bytes after moving the source, identity mismatch, part/threshold change and trusted manifest mismatch; no custom integrity strategy |
-| E01–E10 | 状态截断、MAC、schema、分块形状和原子替换 / State truncation, MAC, schema, part shape and atomic replacement | 部分：截断、错 MAC、签名有效的 schema 和坏编号、模拟最终 rename 失败；偏移无独立字段，其他非法组合的专门注入待做 / Partial: truncation, bad MAC, signed invalid schema/number, injected final rename failure; offsets are derived; separate tests for remaining invalid combinations pending |
+| E01–E10 | 状态截断、MAC、schema、分块形状和原子替换 / State truncation, MAC, schema, part shape and atomic replacement | 部分：截断、错 MAC、签名有效的 schema 和坏编号、模拟最终 rename 失败；偏移无独立字段，其他非法组合待单独测试 / Partial: truncation, bad MAC, signed invalid schema/number and simulated final rename failure. Offsets are derived; separate tests for the remaining invalid combinations are pending. |
 | F01–F10 | Complete/Put、响应丢失、保存失败、重复执行与冲突 / Complete and Put, lost response, failed save, replay and conflicts | 执行：完成前退出、远端提交后退出、响应丢失、最终 rename 失败、同长度坏内容、同名外部对象、SDK HTTP 200 内嵌错误；没有第二次新建/覆盖 / Executed: exit before dispatch and after remote completion, lost response, failed final rename, wrong same-length bytes, foreign object, SDK HTTP 200 embedded error; no duplicate create or overwrite |
 | G01–G06 | 并发及锁归属 / Concurrency and lock scope | 部分：同任务进程竞争和 SIGKILL 后恢复；在 Complete 前模拟另一任务抢占目标；不同主机和真实服务未验证 / Partial: same-task contention and SIGKILL handover; simulated a competing winner at Complete; no multi-host real-service test |
 | H01–H05 | 清理限制 / Cleanup boundary | 本轮没有 Abort/Delete；丢失 Create 响应留一个替身悬挂会话并禁止随机接管；拥有证明的清理、重试、恢复与通知后续实施 / No Abort or Delete in this round; lost Create left one fixture session without arbitrary adoption; owned cleanup and recovery remain |
@@ -80,7 +80,7 @@ IDs below refer to this re-review. Worker means independent PHP processes in Sto
 | --- | --- |
 | R01–R08、R14–R29、R35–R40 | `sdk-range.php` 检查实际请求、范围、退回完整 200、换版、短读、超长、重复头、响应编码和错误重试。数据由独立源字节切片比对。/ Checks actual requests, exact ranges, ignored Range, version changes, short/overlong bodies, duplicate headers, encoding and retry. Successful data is compared with independent source slices. |
 | R09–R13、R30–R33 | `ObjectReaderTest` 与范围预算检查覆盖非法整数、溢出、取消、回调失败及当前对象换版。暂存设计使网络错误不能发生在调用方收到首块之后。/ Unit coverage for invalid integers, overflow, cancellation, callback failure and current-object replacement. Network failure cannot happen after the first consumer chunk under the spool contract. |
-| P01–P06、P07–P11、P15–P16、P20–P25、P29–P33、P38–P39 | `asset-media.py` 记录首次发布、恢复、故障拒绝、并发、回滚与旧会话。只将报告中的故障注入计为实测；本表编号包括相邻的共享路径。/ The media replay records initial publication, resumption, rejection, competition, rollback and old sessions. Only injections listed in the evidence count as observed; adjacent IDs may share a path. |
+| P01–P06、P07–P11、P15–P16、P20–P25、P29–P33、P38–P39 | `asset-media.py` 记录首次发布、恢复、故障拒绝、并发、回滚与旧会话。实测范围以报告中列出的场景为准；本表编号包括相邻的共享路径。/ The media replay records initial publication, resumption, rejection, competition, rollback and old sessions. Only scenarios listed in the evidence count as observed; adjacent IDs may share a path. |
 | C01–C08、C15–C16、C29–C33、C38 | 进度、范围及 Abort 单元和 SDK 夹具。成功 Abort 后复查原 upload；丢失确认不产生成功或第二次 DELETE。/ Progress, Range and abort unit and SDK fixtures. Check the original upload after acknowledged abort; lost acknowledgement does not lead to success or another DELETE. |
 
 下表记录本轮实际观测的断言。上表按功能路径索引，不能作为逐编号通过统计。
@@ -91,12 +91,12 @@ The table below records assertions actually observed in this round. The table ab
 | Range 请求与响应 / Range requests and responses | 独立原始切片比对首尾、单字节、跨分块和整对象；拒绝省略或重复的关键头、宽松长度、非 identity、多区间和漂移的版本。/ Compare independent source slices for first, last, one-byte, cross-part and full-object ranges. Reject missing or duplicate critical headers, non-canonical lengths, non-identity encoding, multiple ranges and version drift. |
 | Range 控制 / Range control | 取消或截止前不交付失败尝试；断流和空读未到 EOF 只在交付前恢复；消费端 `false` 只交付第一块，回调抛错不重试。/ No failed attempt is delivered on cancellation or deadline. Restart interrupted or stalled reads before delivery. A false return stops after the first chunk; a throwing consumer is not retried. |
 | 资产准入与建立 / Asset admission and building | 缺失任一文件类型、同长坏分片、篡改封存、单对象或清单 503 均保住旧指针；新进程复验已确认对象。/ Missing files of each kind, same-length corruption, tampered inventory and object or manifest 503s leave the prior pointer intact. A new process rechecks confirmed objects. |
-| 提交与恢复 / Commit and recovery | 同一条件的两个进程恰有一个成功；前后日志错误、提交响应丢失和进程退出分别注入。其中没有历史证明的旧任务返回 `publication_unknown`。/ Exactly one of two processes with the same condition succeeds. Inject journal failures before and after CAS, a lost response and process exit. An old attempt without history remains `publication_unknown`. |
+| 提交与恢复 / Commit and recovery | 同一条件的两个进程恰有一个成功；分别模拟条件写入前后日志保存失败、提交响应丢失和进程退出。没有历史证明的旧任务返回 `publication_unknown`。/ Exactly one of two processes with the same condition succeeds. Separate cases simulate journal save failures before and after a conditional write, a lost submission response and a worker exit. An old attempt without history remains `publication_unknown`. |
 | 会话与回滚 / Sessions and rollback | V1/V2 旧会话 SHA-256、Range 和解码；回滚使用新的指针身份；只读审计覆盖六个版本和竞争失败对象。/ V1/V2 old sessions pass SHA-256, Range and decoding checks. Rollback creates a new pointer identity. An independent read-only audit includes all six versions and the losing candidate. |
 | 上传及处置 / Upload and disposal | 取消后复用确认片，只传剩余一字节；终态 observer 失败不再提交；活动锁拒绝清理；错误目标拒绝 Abort；丢失 Abort 响应不将 `NoSuchUpload` 当作确认。/ Reuse a confirmed part after cancellation and send just the remaining byte. A terminal observer error does not repeat the commit. An active lock blocks cleanup; a wrong target blocks abort. A missing upload after lost abort acknowledgement does not prove success. |
-| 截止时间 / Deadlines | 独立 PHP 检查整体、指定阶段及单对象时钟；非预算阶段、新建对象不继承前一对象的已耗时间。SDK Range 延时注入另证实失败流关闭。/ An isolated PHP check covers overall, stage and per-object clocks. An unbudgeted stage and a newly created object do not inherit elapsed time from the earlier stage or object. The SDK Range delay separately verifies stream closure. |
+| 截止时间 / Deadlines | 独立 PHP 检查整体、指定阶段及单对象时钟；非预算阶段、新建对象不继承前一对象的已耗时间。SDK Range 测试让读取延迟，并确认失败时流会关闭。/ An isolated PHP check covers overall, stage and per-object clocks. An unbudgeted stage and a newly created object do not inherit elapsed time from the earlier stage or object. The SDK Range test delays the read and verifies that the stream closes on failure. |
 
-第二轮的矩阵尚未逐格关闭。已注入指针前后日志保存失败、历史提交不可见和旧会话保留。未实测内容包括实际请求阻塞取消时限、跨主机服务行为，以及涉及删除的部分场景；远端版本删除按契约不提供。完整实测范围见[报告](F25.md)。
+第二轮的矩阵尚未逐格关闭。测试覆盖指针提交前后日志保存失败、历史提交不可见和旧会话保留。未实测内容包括实际请求阻塞取消时限、跨主机服务行为，以及涉及删除的部分场景；远端版本删除按契约不提供。完整实测范围见[报告](F25.md)。
 Round two does not close each matrix cell. The fixture covers journal failures before and after pointer submission, unavailable commit history and retention of old sessions. Unexercised areas include cancellation latency of blocked requests, cross-host service behavior and some disposal cases. There is no remote version deletion API. See the [report](F25.md) for the exercised scope.
 
 ## 第二轮独立审查修复实测
@@ -114,5 +114,20 @@ The following records list the assertions exercised in this fix. Existing R/P/C 
 本记录未逐号认领 A01–A20、B01–B20、C01–C10；以具名用例、请求轨迹和状态断言为准。
 This record does not claim identifier-by-identifier closure of A01–A20, B01–B20 or C01–C10. Use the named cases, request traces and state assertions for verification.
 
-最终请求轨迹中，七次指针 PUT 前均可在同一进程找到目标版本清单 GET，以及 52 个媒体对象和清单的 HEAD。四个被注入的 503 在独立对象 PUT 上；七次指针尝试和旧会话读取未产生对象 DELETE。
-Before each of the seven pointer PUTs, the trace shows a manifest GET and HEADs for all 52 media objects and the manifest in the same process. Four injected 503s occurred on immutable object PUTs; the pointer attempts and old-session reads issued no object DELETEs.
+最终请求轨迹中，七次指针 PUT 前均可在同一进程找到目标版本清单 GET，以及 52 个媒体对象和清单的 HEAD。测试替身对四次不可变对象 PUT 返回了 503；七次指针尝试和旧会话读取未产生对象 DELETE。
+Before each of the seven pointer PUTs, the trace shows a manifest GET and HEADs for all 52 media objects and the manifest in the same process. The test handler returned 503 for four immutable object PUTs. The pointer attempts and old-session reads issued no object DELETEs.
+
+## 首次可信 HEAD 的跨进程回归
+## First trusted HEAD across process recovery
+
+H01–H32 对应本次补充复审；H33 另测信号回调执行期间越过时限。每次调用由独立 PHP 进程运行，通过实际 S3 适配器和文件型 HTTP 替身提交与回读。见[复跑方法与基线记录](F25.md#first-trusted-head-review-follow-up)。
+H01–H32 correspond to this follow-up review. H33 separately checks expiry inside the signal callback. Each invocation runs in a separate PHP process, using the S3 adapter and a file-backed HTTP handler. See the [replay instructions and baseline results](F25.md#first-trusted-head-review-follow-up).
+
+| 用例 / Cases | 通过条件 / Verified behavior |
+|---|---|
+| H01–H05 | PUT 响应无版本号。首次 HEAD 在超时、暂停或取消前返回 `"1"`；恢复 `"01"` 或 `"2"` 只发 HEAD 并报告冲突，恢复 `"1"` 完整核实，提交字节为零。 / PUT response omits the version. First HEAD returns `"1"` before deadline, pause or cancellation is reported. `"01"` and `"2"` conflict after HEAD only; `"1"` passes full readback with no bytes submitted. |
+| H06–H10 | PHP `null` 与字符串 `"null"` 双向替换均拒绝；PUT 响应已带 `"1"` 时仍固定完整 HEAD；错误 marker 或长度不建立快照。 / Reject replacement in either direction between PHP `null` and literal `"null"`. Persist the full HEAD even when PUT returned `"1"`; a wrong marker or length establishes no snapshot. |
+| H11–H16 | PUT 实际成功但响应为 503，或进程在 `completing` 退出。恢复 HEAD 中断后保留 `verifying`；对象缺失只发 HEAD，换版冲突，原版只读核实。 / PUT commits before a 503 response or worker exit in `completing`. An interrupted recovery HEAD leaves `verifying`; absence issues HEAD only, a replacement conflicts and the original passes read-only verification. |
+| H17–H22 | 10,485,777 字节、三片，实际走 Create、UploadPart、ListParts、Complete。Complete 响应版本缺失或已知、首次 HEAD 暂停/取消/超时、响应丢失后恢复和原版重验均覆盖；缺失时不重发任何 Multipart 写请求。 / A 10,485,777-byte object uses three parts, through Create, UploadPart, ListParts and Complete. Covers omitted and known Complete versions, first-HEAD pause/cancel/deadline, a lost response and unchanged-version recovery. Absence issues no further multipart write. |
+| H23–H28 | 快照保存失败保留旧文件并报告 `checkpoint_io`；观察者抛错时快照已保存。`verify`、`request` 和对象时限均在可信 HEAD 后保留快照。迟到的 503 不固定身份，也不重试。 / Snapshot save failure retains the prior file with `checkpoint_io`; an observer error leaves the saved snapshot. A trusted HEAD is preserved on `verify`, `request` and object expiry. A late 503 establishes no snapshot and is not retried. |
+| H29–H33 | 最终 HEAD 迟到或换版且取消时不发布正常成功；连续两次中断固定同一版本；已验证任务重验暂停只保留历史收据；信号回调耗尽预算时保存快照后报告 `deadline`。 / No normal success for a late final HEAD or replacement together with cancellation. Two interruptions preserve the same version. Paused reverification retains only the historical receipt. Expiry inside the signal callback reports `deadline` after the snapshot save. |
