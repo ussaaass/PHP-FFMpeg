@@ -18,7 +18,7 @@ $cases = [
     'H14' => ['paused', '01', ['commit503' => true]], 'H15' => ['paused', '1', ['commit503' => true]],
     'H16' => ['paused', 'missing', ['commitExit' => true]],
     'H17' => ['paused', '01', ['multipart' => true]], 'H18' => ['cancelled', '01', ['multipart' => true]],
-    'H19' => ['wall', '01', ['multipart' => true]],
+    'H19' => ['overall', '01', ['multipart' => true]],
     'H20' => ['paused', 'missing', ['multipart' => true, 'commitLost' => true]],
     'H21' => ['paused', '1', ['multipart' => true]],
     'H22' => ['cancelled', '01', ['multipart' => true, 'commitVersion' => '1']],

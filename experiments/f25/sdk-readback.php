@@ -142,7 +142,7 @@ function run(string $root, array $case, string $mode): array
             if ($heads === ($case['stopHead'] ?? 0)) {
                 $stop = $case['stop'] ?? null;
                 if ($stop === 'wall') usleep(280000);
-                if (in_array($stop, ['verify', 'request', 'object', 'verify-503'], true)) $now += 280000000;
+                if (in_array($stop, ['overall', 'verify', 'request', 'object', 'verify-503'], true)) $now += 280000000;
                 if (in_array($stop, ['paused', 'cancelled', 'signal-time'], true)) $signal = $stop;
                 if ($stop === 'verify-503') {
                     $headVersions[] = ['status' => 503, 'version' => null];
@@ -213,7 +213,7 @@ function run(string $root, array $case, string $mode): array
                 return 'paused';
             }
             return $signal;
-        }, seconds: in_array($stop, ['wall', 'signal-time'], true) ? 0.15 : null,
+        }, seconds: in_array($stop, ['wall', 'overall', 'signal-time'], true) ? 0.15 : null,
         observe: static function (array $event) use (&$progress, $stop, &$heads): void {
             $progress[] = [$event['stage'], $event['percent']];
             if ($stop === 'observer' && $heads === 1 && $event['stage'] === 'verifying') {
