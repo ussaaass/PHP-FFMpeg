@@ -45,9 +45,9 @@ final class ObjectReader
                     }
                     ++$metrics['requests'];
                     $this->storage->readRange($target, $expected, $range, function (string $chunk) use ($control, $range, $file, &$seen, &$metrics): void {
-                        $control?->guard('range');
                         $size = strlen($chunk);
                         $metrics['receivedBytes'] += $size;
+                        $control?->guard('range');
                         if ($size > $range->length() - $seen) {
                             throw new UploadException('range_overrun', 'range');
                         }
@@ -73,6 +73,7 @@ final class ObjectReader
                 }
             }
             $metrics['validatedBytes'] = $seen;
+            $control?->report($metrics + ['scope' => 'range', 'stage' => 'range_delivery', 'plannedBytes' => $seen, 'percent' => 0]);
             if (!rewind($file)) {
                 throw new UploadException('spool_failure', 'range');
             }
@@ -89,6 +90,7 @@ final class ObjectReader
                 }
             }
             $metrics['complete'] = true;
+            $control?->report($metrics + ['scope' => 'range', 'stage' => 'complete', 'plannedBytes' => $seen, 'percent' => 100]);
             return $metrics;
         } catch (UploadException $error) {
             throw $error->withMetrics($metrics);

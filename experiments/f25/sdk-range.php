@@ -3,9 +3,9 @@
 declare(strict_types=1);
 
 use Aws\S3\S3Client;
-use FFMpeg\Storage\{ObjectRange, ObjectReader, ObjectReceipt, ObjectTarget, S3ObjectStorage, UploadException};
+use FFMpeg\Storage\{ObjectRange, ObjectReader, ObjectReceipt, ObjectTarget, S3ObjectStorage, TransferControl, UploadException};
 use GuzzleHttp\Promise\FulfilledPromise;
-use GuzzleHttp\Psr7\Response;
+use GuzzleHttp\Psr7\{FnStream, Response, Utils};
 
 require dirname(__DIR__, 2).'/vendor/autoload.php';
 require $argv[1];
@@ -33,8 +33,9 @@ $client = new S3Client(['version' => 'latest', 'region' => 'us-east-1', 'endpoin
 $reader = new ObjectReader(new S3ObjectStorage($client, 'fixture', true, 6, true), 16777216, 1);
 $target = new ObjectTarget('test-bucket', 'file');
 $cases = 0;
-$run = function (int $offset, int $length, array $faults, bool $success, ?string $id = '1') use (
-    &$cases, &$range, &$responses, &$version, $target, $reader, $data, $total): void {
+$closed = 0;
+$run = function (int $offset, int $length, array $faults, bool $success, ?string $id = '1', ?TransferControl $control = null) use (
+    &$cases, &$range, &$responses, &$version, &$closed, $target, $reader, $data, $total): void {
     ++$cases;
     $range = new ObjectRange($offset, $length);
     $version = $id;
@@ -48,12 +49,25 @@ $run = function (int $offset, int $length, array $faults, bool $success, ?string
         if ($fault === 'short') $body = substr($body, 0, -1);
         if ($fault === 'long') $body .= '!';
         if (is_array($fault)) $headers = array_filter($fault + $headers, static fn ($v) => $v !== null);
+        if (in_array($fault, ['stall', 'disconnect', 'delay'], true)) {
+            $stream = Utils::streamFor($body);
+            $reads = 0;
+            $body = FnStream::decorate($stream, [
+                'read' => static function ($length) use ($stream, $fault, &$reads) {
+                    if ($fault === 'delay') usleep(30000);
+                    if ($fault === 'stall') return '';
+                    if (++$reads > 1 && $fault === 'disconnect') throw new RuntimeException('fixture interruption');
+                    return $stream->read(min(1, $length));
+                },
+                'close' => static function () use ($stream, &$closed): void { ++$closed; $stream->close(); },
+            ]);
+        }
         $responses[] = new Response(is_int($fault) ? $fault : 206, $headers, $body);
     }
     $out = '';
     try {
         $metrics = $reader->read($target, new ObjectReceipt($total, '"tag"', $id, 'task'), $range,
-            static function ($chunk) use (&$out) { $out .= $chunk; });
+            static function ($chunk) use (&$out) { $out .= $chunk; }, $control);
         ensure($success && $metrics['complete'] && $out === $expected, 'unexpected delivery '.$cases);
     } catch (UploadException $error) {
         ensure(!$success && $out === '', 'unexpected rejection '.$cases.' '.$error->reason());
@@ -74,4 +88,7 @@ foreach ([200,204,302,416,412,403,'long',['Content-Range'=>null],['Content-Range
 $run(1, 3, ['short','short'], false);
 $run(1, 3, ['short',['x-amz-version-id'=>'01']], false);
 foreach (['short',429,503] as $fault) $run(1, 3, [$fault,'ok'], true);
-echo json_encode(compact('cases', 'requests')).PHP_EOL;
+foreach (['stall', 'disconnect'] as $fault) $run(1, 3, [$fault, 'ok'], true);
+$run(1, 3, ['delay'], false, '1', new TransferControl(seconds: 0.02));
+ensure($closed === 3, 'faulted streams closed');
+echo json_encode(compact('cases', 'requests', 'closed')).PHP_EOL;
