@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use Aws\S3\S3Client;
-use FFMpeg\Storage\{MultipartUploader, ObjectTarget, S3ObjectStorage, UploadCheckpoint, UploadException, UploadOptions};
+use FFMpeg\Storage\{MultipartUploader, ObjectTarget, S3ObjectStorage, TransferControl, UploadCheckpoint, UploadException, UploadOptions};
 use GuzzleHttp\Promise\{FulfilledPromise, PromiseInterface, RejectedPromise};
 use GuzzleHttp\Psr7\{FnStream, Response, Utils};
 use Psr\Http\Message\RequestInterface;
@@ -31,7 +31,13 @@ function run(string $root, array $case, string $mode): array
     $ifMatches = [];
     $closed = 0;
     $heads = 0;
+    $signal = null;
+    $now = 0;
+    $progress = $headVersions = [];
+    $remote = $root.'/remote-object';
     $commitResponse = static function (array $headers, string $body = '') use ($case): PromiseInterface {
+        if ($case['commitExit'] ?? false) exit(72);
+        if ($case['commit503'] ?? false) return new FulfilledPromise(new Response(503));
         if ($case['commitLost'] ?? false) {
             return new RejectedPromise(['exception' => new RuntimeException('fixture lost commit response'), 'connection_error' => true]);
         }
@@ -40,23 +46,25 @@ function run(string $root, array $case, string $mode): array
         }
         return new FulfilledPromise(new Response(200, $headers, $body));
     };
-    $handler = static function (RequestInterface $request, array $options) use ($root, $data, $case, $version, $timeout, $commitResponse, &$gets, &$trace, &$queries, &$ifMatches, &$closed, &$heads): PromiseInterface {
+    $handler = static function (RequestInterface $request, array $options) use ($root, $data, $case, $version, $timeout, $commitResponse, $remote, &$gets, &$trace, &$queries, &$ifMatches, &$closed, &$heads, &$signal, &$now, &$headVersions): PromiseInterface {
         $method = $request->getMethod();
         $query = $request->getUri()->getQuery();
         $trace[] = $method;
         $queries[] = $query;
         $ifMatches[] = $request->getHeaderLine('If-Match');
-        check((string) $request->getUri()->getHost() === 'example.invalid' && $request->getUri()->getPath() === '/test-bucket/a.bin', 'fixture target');
+        if ($case['commitExit'] ?? false) file_put_contents($root.'/exit-trace', json_encode(['pid' => getmypid(), 'methods' => $trace]));
+        $key = $case['key'] ?? 'a.bin';
+        check((string) $request->getUri()->getHost() === 'example.invalid' && $request->getUri()->getPath() === '/test-bucket/'.$key, 'fixture target');
         check($options['timeout'] === $timeout && $options['connect_timeout'] === $timeout
             && $options['read_timeout'] === $timeout && $options['allow_redirects'] === false, 'request limits');
         $markerFile = $root.'/remote-marker';
         if ($method === 'HEAD' && !is_file($markerFile)) {
+            $headVersions[] = ['status' => 404, 'version' => null];
             return new FulfilledPromise(new Response(404));
         }
         if ($case['multipart'] ?? false) {
             $xmlHeaders = ['Content-Type' => 'application/xml'];
-            $checksum = base64_encode(hash('sha256', $data, true));
-            $part = $root.'/remote-part';
+            $parts = str_split($data, $case['partBytes'] ?? 8388608);
             $uploadId = 'fixture-upload';
             if ($method === 'POST' && $query === 'uploads') {
                 check(!is_file($root.'/pending-marker'), 'single Create');
@@ -67,31 +75,57 @@ function run(string $root, array $case, string $mode): array
             parse_str($query, $parameters);
             if (($parameters['uploadId'] ?? null) === $uploadId) {
                 if ($method === 'PUT') {
-                    check(($parameters['partNumber'] ?? null) === '1' && !is_file($part)
+                    $number = (int) ($parameters['partNumber'] ?? 0);
+                    check(isset($parts[$number - 1]), 'planned part number');
+                    $part = $root.'/remote-part-'.$number;
+                    $bytes = $parts[$number - 1];
+                    $checksum = base64_encode(hash('sha256', $bytes, true));
+                    check(!is_file($part)
                         && $request->getHeaderLine('x-amz-checksum-sha256') === $checksum
-                        && $request->getBody()->getContents() === $data, 'single UploadPart with exact bytes');
-                    file_put_contents($part, $data);
+                        && $request->getBody()->getContents() === $bytes, 'single UploadPart with exact bytes');
+                    file_put_contents($part, $bytes);
                     return new FulfilledPromise(new Response(200, ['ETag' => '"part"', 'x-amz-checksum-sha256' => $checksum]));
                 }
+                $items = $committed = '';
+                foreach (array_keys($parts) as $index) {
+                    $number = $index + 1;
+                    $part = $root.'/remote-part-'.$number;
+                    if (!is_file($part)) continue;
+                    $bytes = file_get_contents($part);
+                    $checksum = base64_encode(hash('sha256', $bytes, true));
+                    $items .= '<Part><PartNumber>'.$number.'</PartNumber><Size>'.strlen($bytes)
+                        .'</Size><ETag>"part"</ETag><ChecksumSHA256>'.$checksum.'</ChecksumSHA256></Part>';
+                    $committed .= $bytes;
+                }
                 if ($method === 'GET') {
-                    $item = is_file($part) ? '<Part><PartNumber>1</PartNumber><Size>'.strlen($data)
-                        .'</Size><ETag>"part"</ETag><ChecksumSHA256>'.$checksum.'</ChecksumSHA256></Part>' : '';
+                    if (is_file($root.'/remote-marker-retained')) {
+                        return new FulfilledPromise(new Response(404, $xmlHeaders, '<Error><Code>NoSuchUpload</Code></Error>'));
+                    }
                     return new FulfilledPromise(new Response(200, $xmlHeaders,
-                        '<ListPartsResult><IsTruncated>false</IsTruncated>'.$item.'</ListPartsResult>'));
+                        '<ListPartsResult><IsTruncated>false</IsTruncated>'.$items.'</ListPartsResult>'));
                 }
                 $body = $request->getBody()->getContents();
                 check($method === 'POST' && !is_file($markerFile) && $request->getHeaderLine('If-None-Match') === '*'
-                    && str_contains($body, '<PartNumber>1</PartNumber>') && str_contains($body, $checksum), 'single conditional Complete');
+                    && $committed === $data, 'single conditional Complete');
+                foreach ($parts as $index => $bytes) {
+                    check(str_contains($body, '<PartNumber>'.($index + 1).'</PartNumber>')
+                        && str_contains($body, base64_encode(hash('sha256', $bytes, true))), 'Complete part identity');
+                }
+                file_put_contents($remote, $committed);
                 rename($root.'/pending-marker', $markerFile);
                 return $commitResponse($xmlHeaders,
-                    '<CompleteMultipartUploadResult><Bucket>test-bucket</Bucket><Key>a.bin</Key><ETag>"same"</ETag></CompleteMultipartUploadResult>');
+                    '<CompleteMultipartUploadResult><Bucket>test-bucket</Bucket><Key>'.$key.'</Key><ETag>"same"</ETag></CompleteMultipartUploadResult>');
             }
         }
         if ($method === 'PUT') {
-            check(!is_file($markerFile) && $request->getHeaderLine('If-None-Match') === '*' && $request->getBody()->getContents() === $data, 'Put bytes and condition');
+            $body = $request->getBody()->getContents();
+            check(!is_file($markerFile) && $request->getHeaderLine('If-None-Match') === '*'
+                && $body === $data && $request->getHeaderLine('x-amz-checksum-sha256') === base64_encode(hash('sha256', $body, true)), 'Put bytes and condition');
+            file_put_contents($remote, $body);
             file_put_contents($markerFile, $request->getHeaderLine('x-amz-meta-ffmpeg-upload'));
             return $commitResponse(['ETag' => $case['commitTag'] ?? '"same"']);
         }
+        $data = file_get_contents($remote);
         $headers = ['Content-Length' => (string) strlen($data), 'ETag' => '"same"',
             'x-amz-meta-ffmpeg-upload' => file_get_contents($markerFile)];
         if ($version !== null) {
@@ -105,6 +139,19 @@ function run(string $root, array $case, string $mode): array
             if (++$heads === 2 && isset($case['last'])) {
                 $headers['x-amz-version-id'] = $case['last'];
             }
+            if ($heads === ($case['stopHead'] ?? 0)) {
+                $stop = $case['stop'] ?? null;
+                if ($stop === 'wall') usleep(280000);
+                if (in_array($stop, ['verify', 'request', 'object', 'verify-503'], true)) $now += 280000000;
+                if (in_array($stop, ['paused', 'cancelled', 'signal-time'], true)) $signal = $stop;
+                if ($stop === 'verify-503') {
+                    $headVersions[] = ['status' => 503, 'version' => null];
+                    return new FulfilledPromise(new Response(503));
+                }
+                if ($stop === 'marker') $headers['x-amz-meta-ffmpeg-upload'] = str_repeat('0', 64);
+                if ($stop === 'length') $headers['Content-Length'] = (string) (strlen($data) + 1);
+            }
+            $headVersions[] = ['status' => 200, 'version' => $headers['x-amz-version-id'] ?? null];
             return new FulfilledPromise(new Response(200, $headers));
         }
         check($method === 'GET' && $gets !== [], 'unexpected request');
@@ -152,18 +199,41 @@ function run(string $root, array $case, string $mode): array
             ? new RejectedPromise(['exception' => new RuntimeException('fixture interrupted HTTP transfer'), 'response' => $response])
             : new FulfilledPromise($response);
     };
-    $checkpoint = new UploadCheckpoint($root, 'job', str_repeat('local-sdk-fixture-', 3));
+    $checkpoint = new UploadCheckpoint($root, 'job', getenv('F25_HEAD_FIXTURE_KEY') ?: str_repeat('local-sdk-fixture-', 3));
     $client = new S3Client(['version' => 'latest', 'region' => 'us-east-1', 'endpoint' => 'https://example.invalid',
         'use_path_style_endpoint' => true, 'retries' => 0, 'credentials' => false, 'http_handler' => $handler]);
     $uploader = new MultipartUploader(new S3ObjectStorage($client, 'readback-fixture', true, $timeout),
-        new UploadOptions(multipartThreshold: ($case['multipart'] ?? false) ? 1 : 16777216, maxRetries: $case['retries'] ?? 2));
+        new UploadOptions(multipartThreshold: ($case['multipart'] ?? false) ? 1 : 16777216,
+            partBytes: $case['partBytes'] ?? 8388608, maxRetries: $case['retries'] ?? 2));
+    $stop = $case['stop'] ?? null;
+    $control = !isset($case['stopHead']) ? null : new TransferControl(
+        signal: static function () use (&$signal, &$now): ?string {
+            if ($signal === 'signal-time') {
+                $now += 280000000;
+                return 'paused';
+            }
+            return $signal;
+        }, seconds: in_array($stop, ['wall', 'signal-time'], true) ? 0.15 : null,
+        observe: static function (array $event) use (&$progress, $stop, &$heads): void {
+            $progress[] = [$event['stage'], $event['percent']];
+            if ($stop === 'observer' && $heads === 1 && $event['stage'] === 'verifying') {
+                throw new RuntimeException('fixture observer');
+            }
+        }, stageSeconds: in_array($stop, ['verify', 'verify-503'], true) ? ['verify' => 0.15]
+            : ($stop === 'request' ? ['request' => 0.15] : []), objectSeconds: $stop === 'object' ? 0.15 : null,
+        clock: $stop === 'wall' ? null : static function () use (&$now): int { return $now; });
+    if ($stop === 'object') $control = $control->forObject();
     $reason = null;
+    $errorStage = null;
+    $returnedReceipt = false;
     $retryable = false;
     try {
-        $result = $uploader->$mode($source, new ObjectTarget('test-bucket', 'a.bin'), $checkpoint);
+        $result = $uploader->$mode($source, new ObjectTarget('test-bucket', $case['key'] ?? 'a.bin'), $checkpoint, null, $control);
+        $returnedReceipt = $result->receipt() !== null;
         $metrics = $result->metrics();
     } catch (UploadException $e) {
         $reason = $e->reason();
+        $errorStage = $e->stage();
         $retryable = $e->retryable();
         $metrics = $e->metrics();
     }
@@ -183,6 +253,9 @@ function run(string $root, array $case, string $mode): array
         }
     }
     return ['pid' => getmypid(), 'state' => $status->state(), 'object' => $status->verifiedObject(), 'reason' => $reason,
+        'errorStage' => $errorStage, 'returnedReceipt' => $returnedReceipt, 'progress' => $progress, 'headVersions' => $headVersions,
+        'commitVersion' => $case['commitVersion'] ?? null, 'remoteSha256' => is_file($remote) ? hash_file('sha256', $remote) : null,
+        'retainedSha256' => is_file($remote.'-retained') ? hash_file('sha256', $remote.'-retained') : null,
         'retryable' => $retryable, 'methods' => $trace, 'queries' => $queries, 'ifMatches' => $ifMatches, 'closed' => $closed,
         'attempt' => $status->attempt(), 'revision' => $status->revision(), 'parts' => $status->confirmedParts(),
         'evidence' => $saved['evidence'] ?? null, 'operations' => $operations, 'checkpointBytes' => filesize($root.'/job.json'),
@@ -204,6 +277,9 @@ $root = $argv[2] ?? throw new InvalidArgumentException('Supply a new results dir
 check(!file_exists($root) && mkdir($root, 0700), 'create isolated results directory');
 if (($argv[3] ?? '') === 'snapshots') {
     require __DIR__.'/sdk-snapshots.php';
+}
+if (($argv[3] ?? '') === 'first-head') {
+    require __DIR__.'/sdk-first-head.php';
 }
 $version01 = ['x-amz-version-id' => '01'];
 $cases = [
