@@ -10,13 +10,13 @@ use GuzzleHttp\Psr7\Utils;
 use Psr\Http\Message\StreamInterface;
 
 /** Optional bridge for general-purpose S3 buckets. The caller owns credentials and client configuration. */
-final class S3ObjectStorage implements ObjectStorageCommitReceipts, ConditionalObjectStorage, AbortableObjectStorage
+final class S3ObjectStorage implements ObjectStorageCommitReceipts, ConditionalObjectStorage, AbortableObjectStorage, MultipartStorageCapabilities
 {
     private S3Client $client;
     private string $identity;
 
     public function __construct(object $client, string $scope, bool $conditionalWrites, private int $requestTimeout = 120,
-        private bool $stableRanges = false, private bool $conditionalPublication = false)
+        private bool $stableRanges = false, private bool $conditionalPublication = false, private bool $strictMultipart = true)
     {
         if (!class_exists(S3Client::class)) {
             throw new UploadException('missing_aws_sdk', 'configuration');
@@ -46,8 +46,11 @@ final class S3ObjectStorage implements ObjectStorageCommitReceipts, ConditionalO
 
     public function identity(): string { return $this->identity; }
 
+    public function supportsMultipart(): bool { return $this->strictMultipart; }
+
     public function initiate(ObjectTarget $target, string $marker): string
     {
+        $this->requireMultipart();
         $result = $this->call('CreateMultipartUpload', $target, ['Metadata' => ['ffmpeg-upload' => $marker],
             'ChecksumAlgorithm' => 'SHA256']);
         if (!UploadCheckpoint::validUploadId($result['UploadId'])) {
@@ -58,6 +61,7 @@ final class S3ObjectStorage implements ObjectStorageCommitReceipts, ConditionalO
 
     public function uploadPart(ObjectTarget $target, string $uploadId, int $number, $body, int $bytes, string $sha256): string
     {
+        $this->requireMultipart();
         $sum = self::encodeDigest($sha256);
         $result = $this->send('UploadPart', $target, $body, $bytes, ['UploadId' => $uploadId, 'PartNumber' => $number,
             'ChecksumSHA256' => $sum]);
@@ -107,6 +111,7 @@ final class S3ObjectStorage implements ObjectStorageCommitReceipts, ConditionalO
 
     public function completeWithReceipt(ObjectTarget $target, string $uploadId, array $parts): CommitReceipt
     {
+        $this->requireMultipart();
         $manifest = [];
         foreach ($parts as $part) {
             $manifest[] = ['PartNumber' => $part->number(), 'ETag' => $part->etag(),
@@ -120,6 +125,13 @@ final class S3ObjectStorage implements ObjectStorageCommitReceipts, ConditionalO
             throw new UploadException($version === null ? 'invalid_response' : 'invalid_commit_identity', 'complete');
         }
         return new CommitReceipt($result['ETag'], $version);
+    }
+
+    private function requireMultipart(): void
+    {
+        if (!$this->strictMultipart) {
+            throw new UploadException('unsupported_multipart', 'configuration');
+        }
     }
 
     public function put(ObjectTarget $target, $body, int $bytes, string $sha256, string $marker): void

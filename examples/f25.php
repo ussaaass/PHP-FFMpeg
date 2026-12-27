@@ -54,7 +54,8 @@ try {
         'use_path_style_endpoint' => true, 'credentials' => ['key' => $access, 'secret' => $secret],
         'retries' => 0, 'http' => ['proxy' => '', 'allow_redirects' => false]]);
     $storage = new S3ObjectStorage($client, $scope, conditionalWrites: true, requestTimeout: 30,
-        stableRanges: getenv('F25_QUALIFIED_RANGES') === '1', conditionalPublication: getenv('F25_QUALIFIED_CAS') === '1');
+        stableRanges: getenv('F25_QUALIFIED_RANGES') === '1', conditionalPublication: getenv('F25_QUALIFIED_CAS') === '1',
+        strictMultipart: getenv('F25_QUALIFIED_MULTIPART') === '1');
     $control = new TransferControl(signal: static function () use ($directory): ?string {
         clearstatcache();
         if (is_file($directory.'/cancel')) return 'cancelled';

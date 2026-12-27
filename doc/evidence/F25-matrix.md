@@ -182,3 +182,20 @@ S01–S35 are listed in the [server matrix](F25-rustfs.md#server-capabilities). 
 | 磁盘、内存、吞吐 / Disk, memory and throughput | `passed_real_storage` within sampled [scope](F25-resources.md); exact unlinked allocation, terminal stress, real-network peak, 1 GiB and eight workers `not_tested` |
 | 资源上限 / Resource limits | `passed_unit` for Range and direct plan probes one byte below, at and above the 16 MiB threshold, 64 GiB default object limit and 10,000-part limit (`budget-plan.out`); live payloads also straddled the 16 MiB threshold. Multi-GiB transfer and full asset/checkpoint limit matrix `not_tested` |
 | 远端 seek、直接流式输出、跨主机、通用媒体恢复和历史远端 GC / Remote seek, direct streaming, cross-host, generic media resume and remote retention GC | `deferred`; scope requires separate protocol/resource qualification and deployment evidence |
+
+## Multipart P1 复测
+## Multipart P1 replay
+
+| 场景 / Cases | 补充结果 / Follow-up result |
+| --- | --- |
+| C01–C20 | [原始协议矩阵](F25-rustfs.md#multipart-p1-follow-up)核对真实裸 SDK XML、HTTP、分块会话存续与最终目标正文。空缺、混用摘要和省略清单分块也有成功响应。 / The [raw SDK matrix](F25-rustfs.md#multipart-p1-follow-up) includes wire XML, HTTP, session survival and the actual body. The service can accept missing or mixed checksums and omitted parts. |
+| M01–M04 | 独立 PHP worker 真退出；同 UploadId 恢复，分别重传已有的首片、前两片、全三片和首片，总提交每次 10,485,777 字节，复用 0；正式 Complete、GET 和 `verified` 仍阻塞。 / Actual process exits, original upload ID survives; each resume submits 10,485,777 bytes with zero reuse. Production Complete, GET and `verified` remain blocked. |
+| M05 | Create 已成功时退出；`initiating` 恢复零请求，无猜测归属或二次 Create。 / Exit after successful Create; `initiating` makes no requests and does not adopt or recreate an upload. |
+| M06–M07 | 正式 Complete 前退出、Complete 响应丢失在真实 RustFS 仍 `blocked`；旧 SDK 保留已提交/丢响应对照，真实 PUT 另做丢响应验证。 / Live production multipart cannot reach these boundaries. SDK fixtures and the separate live lost-PUT case cover their own paths. |
+| M08–M13 | 真实 PUT 加客户端故障注入：提交证据保存失败、可信 HEAD 后退出、GET 中退出、短读、末次 HEAD 前退出、写入 `verified` 前退出；独立 PHP 恢复只发 HEAD/GET/HEAD，完整回读，零写。正式 Multipart 对应分支 `blocked`；短读由客户端截断已收到的流模拟。 / Live PUT with deliberate client-side faults at each boundary; fresh PHP resumes perform full read-only verification. Production multipart remains blocked; the short read is injected at the client. |
+| M14 | 真实 PUT 连续暂停、短读两次后由第三个 PHP 进程验证，提交仅一次。 / A real PUT survives two consecutive client interruptions and verifies in a third PHP process, with one submission. |
+| M15–M16、M20、M23 | 已暂存的真实会话拒绝源摘要改动、等长改动和锁竞争；错误 scope、目标不能 Abort，错误桶有 SDK/单元对照。 / Live session rejects changed source bytes and lock contention. Wrong scope or target cannot abort, with wrong bucket covered by controlled tests. |
+| M17–M18 | 独立管理进程只对隔离桶指定会话执行 Abort 或等长换片。正式恢复分别得到 `missing_upload` 或重传后 `part_mismatch`；不重建会话。 / An independent process aborts or replaces a part in the isolated bucket. Production recovery reports `missing_upload` or retransmits and reports `part_mismatch`, without creating a session. |
+| M19 | 严格清单拒绝；部署显式禁用时 `unsupported_multipart`，零请求且历史检查点不改；SDK 有字段对照仍可成功。 / Strict reconciliation fails. Explicit disablement makes no requests and preserves the checkpoint; the SDK handler with checksums still succeeds. |
+| M21–M22 | 正式 PUT 两独立检查点竞争同一键，独立回读获胜正文；后续任务只发 HEAD，拒绝覆写。裸 SDK 条件 Complete 竞争与正式 Multipart 分开判定。 / Two independent production PUT jobs compete for one key, and an independent GET verifies the winner. Existing target is rejected after HEAD. Raw SDK conditional Complete is a separate result. |
+| M24–M30 | 真实 PUT 后暂停、取消、整体与 `verify` 时限、可信 HEAD 后只读续验，实测换版和消失无重写；Multipart 完成仍 `blocked`。 / Live PUT covers pause, cancel, elapsed and verify-stage budgets, read-only recovery, replacement and disappearance; production multipart completion remains blocked. |

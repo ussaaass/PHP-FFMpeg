@@ -9,6 +9,9 @@ import subprocess
 import sys
 import time
 
+if not __debug__:
+    raise RuntimeError('Qualification requires Python assertions')
+
 MIB = 1024**2
 HERE = Path(__file__).resolve().parent
 SDK, ROOT = sys.argv[1:3]
@@ -45,24 +48,46 @@ def invoke(directory, job, mode, threshold=16*MIB, part=5*MIB, fault='none', exp
     return output | dict(exit=result.returncode, fault=fault, pid=output.get('pid', rows[0]['pid'] if rows else None),
                          peakRssBytes=int(rss[1]) if rss else None, requests=requests,
                          responses=[row for row in rows if 'response' in row], remainingTempFiles=len(list(tmp.iterdir())),
+                         progress=[row['progress'] for row in rows if 'progress' in row],
                          tempSamples=[row['temp'] for row in rows if 'temp' in row])
 
 
 def measure(job, size, threshold, part, phase):
     directory = ROOT / job
     directory.mkdir()
+    started = time.monotonic()
     digest = source(directory / 'source', size)
+    generation_seconds = time.monotonic() - started
     result = invoke(directory, job, 'upload', threshold, part)
     if size >= threshold:
         assert_multipart_refusal(result)
+        qualification = 'success_performance_blocked'
+        assert invoke(directory, job, 'abort')['abort'] == 'aborted'
     else:
         assert result['checkpoint']['verified']['sha256'] == digest, result
-    return dict(job=job, phase=phase, bytes=size, part=part, sha256=digest, transfer=result)
+        qualification = 'put_verified'
+    return dict(job=job, phase=phase, bytes=size, part=part, sha256=digest, transfer=result,
+                classification=qualification, generationSeconds=generation_seconds)
 
 
 def assert_multipart_refusal(result):
-    assert result['reason'] == 'part_mismatch' and result['checkpoint']['state'] == 'uploading', result
-    assert result['checkpoint']['verified'] is None and 'CompleteMultipartUpload' not in [row['request'] for row in result['requests']], result
+    actions = [row['request'] for row in result['requests']]
+    if result.get('reason') != 'part_mismatch':
+        raise RuntimeError(('strict capability changed; inspect the evidence', result.get('reason'), actions))
+    assert result['checkpoint']['state'] == 'uploading' and result['checkpoint']['verified'] is None, result
+    assert 'CompleteMultipartUpload' not in actions and 'PUT' not in actions and 'GET' not in actions, result
+    assert not result.get('returnedReceipt') and all(event.get('percent') != 100 for event in result['progress']), result
+
+
+def assert_multipart_disabled(result):
+    assert result['reason'] == 'unsupported_multipart' and result['stage'] == 'configuration', result
+    assert not result['requests'] and not result['progress'] and not result.get('returnedReceipt'), result
+    assert result['metrics']['submittedBytes'] == 0 and result['metrics']['checkpointWrites'] == 0, result
+
+
+if sys.argv[3:] == ['large']:
+    print(json.dumps(measure('mp-one-gib', 1024*MIB, 16*MIB, 32*MIB, 'strict_negative_control')), flush=True)
+    sys.exit(0)
 
 
 if sys.argv[3:] == ['perf']:
@@ -132,13 +157,18 @@ if sys.argv[3:] == ['ownership']:
     sys.exit(0)
 
 
-sizes = [0, 1, 20, 65536, MIB, 5*MIB, 5*MIB+1, 10485777, 15728657, 16*MIB-1, 16*MIB, 16*MIB+1, 64*MIB, 256*MIB]
+sizes = [0, 1, 20, 65536, MIB, 5*MIB, 5*MIB+1, 10485777, 15728657, 16*MIB-1, 16*MIB, 16*MIB+1,
+         32*MIB, 64*MIB, 128*MIB, 256*MIB]
 for size in ([] if sys.argv[3:] == ['replacement'] else sizes):
     job = f'size-{size}'
     directory = ROOT / job
     directory.mkdir()
     sha = source(directory / 'source', size)
-    result = invoke(directory, job, 'upload')
+    disabled = invoke(directory, job, 'upload', fault='disable-multipart') if size >= 16*MIB else None
+    if disabled is not None:
+        assert_multipart_disabled(disabled)
+        assert disabled['checkpoint']['state'] == 'new' and disabled['checkpointBytes'] == 0
+    result = invoke(directory, job, 'upload', fault='disable-multipart' if size == 16*MIB-1 else 'none')
     state = result['checkpoint']['state']
     if size < 16*MIB:
         assert state == 'verified' and result['checkpoint']['verified']['sha256'] == sha, result
@@ -146,8 +176,14 @@ for size in ([] if sys.argv[3:] == ['replacement'] else sizes):
         assert audit['audit']['sdk']['bodyBytes'] == size
     else:
         assert_multipart_refusal(result)
+        gated = invoke(directory, job, 'resume', fault='disable-multipart')
+        assert_multipart_disabled(gated)
+        assert gated['checkpoint'] == result['checkpoint']
         audit = None
-    print(json.dumps(dict(job=job, bytes=size, sha256=sha, transfer=result, audit=audit)), flush=True)
+        assert invoke(directory, job, 'abort', fault='disable-multipart')['abort'] == 'aborted'
+    print(json.dumps(dict(job=job, bytes=size, sha256=sha, transfer=result, audit=audit, disabled=disabled,
+                          classification='strict_refusal' if disabled is not None else 'put_verified',
+                          disabledResume=gated if disabled is not None else None)), flush=True)
 
 faults = [('m01', 'exit-saved-1', 73), ('m02', 'exit-saved-2', 73),
                              ('m03', 'exit-saved-3', 73), ('m04', 'exit-part-1', 72), ('m05', 'exit-create', 71),
@@ -171,9 +207,12 @@ for job, fault, expected in (replacement if sys.argv[3:] == ['replacement'] else
         outcome = invoke(directory, job, 'resume', 1 if expected else 16*MIB)
         if expected and job != 'm05':
             assert_multipart_refusal(outcome)
-            upload_ids = {row['uploadId'] for result in (first, outcome) for row in result['requests'] if row['uploadId']}
+            upload_ids = {row['uploadIdHash'] for result in (first, outcome) for row in result['requests'] if row['uploadIdHash']}
             assert len(upload_ids) == 1, outcome
             assert [row['part'] for row in outcome['requests'] if row['request'] == 'UploadPart'] == ['1', '2', '3'], outcome
+            assert outcome['metrics']['submittedBytes'] == size and outcome['metrics']['reusedBytes'] == 0
+            assert first['pid'] != outcome['pid'] and 'CreateMultipartUpload' not in [row['request'] for row in outcome['requests']]
+            assert invoke(directory, job, 'abort', fault='disable-multipart')['abort'] == 'aborted'
         elif job == 'm05':
             assert before['checkpoint']['state'] == outcome['checkpoint']['state'] == 'initiating' and not outcome['requests'], outcome
         elif job in ('head-replaced', 'head-missing'):
@@ -186,3 +225,86 @@ for job, fault, expected in (replacement if sys.argv[3:] == ['replacement'] else
             assert [row['request'] for row in outcome['requests']] == ['HEAD', 'GET', 'HEAD'], (first, outcome)
             assert outcome['checkpoint']['verified']['sha256'] == sha
     print(json.dumps(dict(job=job, bytes=size, sha256=sha, first=first, before=before, outcome=outcome)), flush=True)
+
+if sys.argv[3:] == ['replacement']:
+    sys.exit(0)
+
+for job, fault, exit_code, phase in [
+    ('m08-put', 'commit-evidence-write', 0, 'completing'), ('m09-put', 'exit-before-get', 76, 'verifying'),
+    ('m10-put', 'exit-mid-get', 78, 'verifying'), ('m11-put', 'short-get', 0, 'verifying'),
+    ('m12-put', 'exit-final-head', 77, 'verifying'), ('m13-put', 'exit-before-verified', 80, 'verifying'),
+    ('m14-put', 'pause-head', 0, 'verifying'), ('m27-put', 'late-verify', 0, 'verifying'),
+]:
+    directory = ROOT / job
+    directory.mkdir()
+    digest = source(directory / 'source', MIB)
+    first = invoke(directory, job, 'upload', fault=fault, expected_exit=exit_code)
+    before = invoke(directory, job, 'status')
+    assert before['checkpoint']['state'] == phase and before['checkpoint']['verified'] is None, (job, before, first)
+    assert [row['request'] for row in first['requests']].count('PUT') == 1
+    if fault == 'short-get':
+        assert first['reason'] == 'short_read' and first['metrics']['readbackBytes'] == 7, first
+    if fault == 'commit-evidence-write':
+        assert first['reason'] == 'checkpoint_io' and 'GET' not in [row['request'] for row in first['requests']], first
+    if fault == 'late-verify':
+        assert first['reason'] == 'deadline' and first['stage'] == 'verify', first
+    second = None
+    if job == 'm14-put':
+        second = invoke(directory, job, 'resume', fault='short-get')
+        assert second['reason'] == 'short_read' and second['checkpoint']['state'] == 'verifying'
+        assert [row['request'] for row in second['requests']] == ['HEAD', 'GET']
+    outcome = invoke(directory, job, 'resume')
+    assert [row['request'] for row in outcome['requests']] == ['HEAD', 'GET', 'HEAD'], (job, outcome)
+    assert outcome['returnedReceipt'] and outcome['metrics']['submittedBytes'] == 0
+    assert outcome['checkpoint']['verified']['sha256'] == digest and outcome['pid'] != first['pid']
+    print(json.dumps(dict(job=job, classification='real_put_with_client_fault', sha256=digest, first=first,
+                          before=before, second=second, outcome=outcome)), flush=True)
+
+for job in ['m17', 'm18']:
+    directory = ROOT / job
+    directory.mkdir()
+    digest = source(directory / 'source', 10485777)
+    first = invoke(directory, job, 'upload', 1, fault='exit-saved-1', expected_exit=73)
+    mutation = json.loads(subprocess.check_output(['php', HERE / 'rustfs-inspect.php', SDK, 'multipart-fault', job]))
+    assert mutation['uploadIdHash'] in {row['uploadIdHash'] for row in first['requests']}
+    outcome = invoke(directory, job, 'resume', 1)
+    actions = [row['request'] for row in outcome['requests']]
+    if job == 'm17':
+        assert mutation['http'] == 204 and outcome['reason'] == 'missing_upload' and actions == ['HEAD', 'ListParts']
+    else:
+        assert mutation['http'] == 200 and mutation['sdk']['ETag'] != first['responses'][-1]['etag']
+        assert_multipart_refusal(outcome)
+        assert outcome['metrics']['reusedBytes'] == 0 and outcome['metrics']['submittedBytes'] == 10485777
+        assert 'CreateMultipartUpload' not in actions and invoke(directory, job, 'abort')['abort'] == 'aborted'
+    print(json.dumps(dict(job=job, classification='real_multipart_recovery_refused', sha256=digest,
+                          first=first, mutation=mutation, outcome=outcome)), flush=True)
+
+race = ROOT / 'm21'
+race.mkdir()
+writers = [race / 'a', race / 'b']
+for i, writer in enumerate(writers):
+    writer.mkdir()
+    (writer / 'source').write_bytes(f'writer-{i}'.encode())
+with ThreadPoolExecutor(max_workers=2) as executor:
+    workers = [executor.submit(invoke, writer, 'm21', 'upload', fault='hold-put') for writer in writers]
+    try:
+        deadline = time.monotonic() + 15
+        while not all((writer / 'tmp/held').exists() for writer in writers):
+            if any(worker.done() for worker in workers) or time.monotonic() > deadline:
+                raise RuntimeError('Both PUT writers did not reach the barrier')
+            time.sleep(.01)
+    finally:
+        for writer in writers:
+            (writer / 'tmp').mkdir(exist_ok=True)
+            (writer / 'tmp/held.release').touch()
+    results = [worker.result() for worker in workers]
+states = [result['checkpoint']['state'] for result in results]
+assert sorted(states) == ['conflict', 'verified']
+assert sorted(row['status'] for result in results for row in result['responses'] if row['response'] == 'PUT') == [200, 412]
+winner = invoke(writers[states.index('verified')], 'm21', 'audit')
+late = race / 'late'
+late.mkdir()
+(late / 'source').write_bytes(b'existing-key-writer')
+blocked = invoke(late, 'm21', 'upload')
+assert blocked['checkpoint']['state'] == 'conflict' and [row['request'] for row in blocked['requests']] == ['HEAD']
+print(json.dumps(dict(job='m21-m22-put', writers=results, winner=winner, existingTarget=blocked)), flush=True)

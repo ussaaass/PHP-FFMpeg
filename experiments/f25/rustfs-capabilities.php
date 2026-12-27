@@ -101,20 +101,92 @@ if ($run('setup-versioned', 'CreateBucket', ['Bucket' => $versioned]) !== null) 
     $run('S23-latest', 'PutObject', $version + ['Body' => $new]);
     if (is_string($v1['VersionId'] ?? null)) {
         $pinned = $version + ['VersionId' => $v1['VersionId']];
-        $run('S24', 'GetObject', $pinned);
+    $run('S24', 'GetObject', $pinned);
         $run('S30', 'GetObject', $pinned + ['Range' => 'bytes=0-3', 'IfMatch' => $v1['ETag']]);
     }
     $run('S22-suspend', 'PutBucketVersioning', ['Bucket' => $versioned, 'VersioningConfiguration' => ['Status' => 'Suspended']]);
+    $run('S22-suspend-state', 'GetBucketVersioning', ['Bucket' => $versioned]);
     $run('S25-suspended-put', 'PutObject', $version + ['Body' => $old]);
     $run('S25-suspended-head', 'HeadObject', $version);
 }
+
+$must = static function (string $case, int $status, ?string $error = null) use (&$observations): array {
+    $row = $observations[$case] ?? [];
+    if (($row['http'] ?? null) !== $status || ($row['error'] ?? null) !== $error) {
+        throw new LogicException('Required capability failed: '.$case);
+    }
+    return $row['sdk'] ?? [];
+};
+$bodyMatches = static function (string $case, int $status, string $body, ?string $range = null) use ($must): void {
+    $sdk = $must($case, $status);
+    if (($sdk['bodySha256'] ?? null) !== hash('sha256', $body) || ($sdk['ContentRange'] ?? null) !== $range) {
+        throw new LogicException('Capability response body or range mismatch: '.$case);
+    }
+};
+$must('S09', 200);
+$must('S12', 412, 'PreconditionFailed');
+$bodyMatches('S12-state', 200, $old);
+$must('S11', 412, 'PreconditionFailed');
+$bodyMatches('S11-state', 200, $old);
+$must('S10/S33', 200);
+$bodyMatches('S10-state', 200, $new);
+foreach (['first', 'competing', 'abort'] as $label) {
+    $must('S13-'.$label, 200);
+    $upload = $must('S14/S19-'.$label, 200);
+    $list = $must('S15/S20-'.$label, 200);
+    $expectedBody = $label === 'competing' ? $new : $old;
+    $row = $list['Parts'][0] ?? [];
+    if (count($list['Parts'] ?? []) !== 1 || ($row['PartNumber'] ?? null) !== 1
+        || (int) ($row['Size'] ?? -1) !== strlen($expectedBody) || ($row['ETag'] ?? null) !== ($upload['ETag'] ?? '')
+        || ($upload['ChecksumSHA256'] ?? null) !== base64_encode(hash('sha256', $expectedBody, true))) {
+        throw new LogicException('Unexpected part listing or receipt: '.$label);
+    }
+    rustfsRecord(['case' => 'S20-list-checksum', 'label' => $label,
+        'classification' => !isset($row['ChecksumSHA256']) ? 'expected_unsupported' : 'capability_changed']);
+}
+$must('S16/S17-first', 200);
+$must('S16/S17-competing', 412, 'PreconditionFailed');
+$must('S18-abort', 204);
+$must('S35-first', 404, 'NoSuchUpload');
+$must('S35-competing', 200);
+$must('S35-abort', 404, 'NoSuchUpload');
+$bodyMatches('S20-object', 200, $old);
+$must('S21/S25', 200);
+$unversioned = $must('S25-unversioned', 200);
+$must('S22', 200);
+$must('S22-suspend', 200);
+$must('S25-suspended-put', 200);
+$first = $must('S23-first', 200);
+$same = $must('S34-same-content', 200);
+$latest = $must('S23-latest', 200);
+$versions = [$first['VersionId'] ?? '', $same['VersionId'] ?? '', $latest['VersionId'] ?? ''];
+if (($must('S22-state', 200)['Status'] ?? null) !== 'Enabled'
+    || ($must('S22-suspend-state', 200)['Status'] ?? null) !== 'Suspended' || isset($unversioned['VersionId'])
+    || !in_array($must('S25-suspended-head', 200)['VersionId'] ?? null, [null, 'null'], true)
+    || count(array_unique($versions)) !== 3 || in_array('', $versions, true) || in_array('null', $versions, true)
+    || ($must('S24', 200)['VersionId'] ?? null) !== $versions[0]
+    || ($must('S30', 206)['VersionId'] ?? null) !== $versions[0]) {
+    throw new LogicException('Unexpected version state');
+}
+$bodyMatches('S24', 200, $old);
+$bodyMatches('S30', 206, substr($old, 0, 4), 'bytes 0-3/36');
+$bodyMatches('S26/S27', 206, substr($new, 0, 4), 'bytes 0-3/36');
+$bodyMatches('S29-match', 206, substr($new, 0, 4), 'bytes 0-3/36');
+$must('S28', 416, 'InvalidRange');
+$must('S29-mismatch', 412, 'PreconditionFailed');
+rustfsRecord(['case' => 'E009-classification', 'classification' => $ifRangeResult['http'] === 206
+    ? 'expected_unsupported' : 'capability_changed']);
 
 for ($round = 1; $round <= 20; ++$round) {
     $target = ['Bucket' => $bucket, 'Key' => $id.'/race-'.$round];
     $condition = ['IfNoneMatch' => '*'];
     if ($round > 5) {
         $base = $run('S32-base-'.$round, 'PutObject', $target + ['Body' => 'initial']);
-        if ($base === null) continue;
+        $baseline = rustfsResult($client->getObject($target));
+        if (!is_string($base['ETag'] ?? null) || $baseline['sdk']['ETag'] !== $base['ETag']
+            || $baseline['sdk']['bodySha256'] !== hash('sha256', 'initial')) {
+            throw new LogicException('Conditional PUT baseline failed');
+        }
         $condition = ['IfMatch' => $base['ETag']];
     }
     $requests = [];
@@ -130,11 +202,15 @@ for ($round = 1; $round <= 20; ++$round) {
                 'error' => $error instanceof AwsException ? $error->getAwsErrorCode() : get_debug_type($error)];
     }
     $final = rustfsResult($client->getObject($target));
-    rustfsRecord(['case' => 'S32', 'round' => $round, 'condition' => $condition, 'writers' => $outcomes, 'final' => $final]);
+    $range = rustfsResult($client->getObject($target + ['Range' => 'bytes=6-7', 'IfMatch' => $final['sdk']['ETag']]));
+    rustfsRecord(['case' => 'S32', 'round' => $round, 'condition' => $condition, 'writers' => $outcomes, 'final' => $final, 'range' => $range]);
     $winners = array_keys(array_filter($outcomes, static fn (array $outcome) => $outcome['http'] === 200));
     $losers = array_filter($outcomes, static fn (array $outcome) => $outcome['http'] === 412);
-    if (count($winners) !== 1 || count($losers) !== $count - 1
+    if (count($winners) !== 1 || count($losers) !== $count - 1 || isset($final['sdk']['VersionId'])
+        || $final['sdk']['ETag'] !== $outcomes[$winners[0]]['sdk']['ETag'] || $range['http'] !== 206
+        || $range['sdk']['ContentRange'] !== 'bytes 6-7/8' || $range['sdk']['bodySha256'] !== hash('sha256', '-'.$winners[0])
         || $final['sdk']['bodySha256'] !== hash('sha256', 'writer-'.$winners[0])) {
         throw new LogicException('Unexpected conditional PUT race outcome');
     }
 }
+rustfsRecord(['case' => 'S32-summary', 'rounds' => $round - 1, 'classification' => 'passed']);

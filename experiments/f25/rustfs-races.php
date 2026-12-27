@@ -19,12 +19,15 @@ $observe = static function (callable $send): array {
     }
 };
 for ($round = 1; $round <= 5; ++$round) {
-    $target = $bucket + ['Key' => $id.'/complete-race-'.$round];
+    $versioned = $round % 2 === 0;
+    $target = ['Bucket' => $bucket['Bucket'].($versioned ? '-versions' : ''), 'Key' => $id.'/complete-race-'.$round];
     $commands = [];
     $digests = [];
+    $sessions = [];
     foreach ([1, 2, 3] as $writer) {
         $session = $client->createMultipartUpload($target + ['ChecksumAlgorithm' => 'SHA256']);
         $owned = $target + ['UploadId' => $session['UploadId']];
+        $sessions[$writer] = $owned;
         $body = 'writer-'.$writer;
         $digests[$writer] = hash('sha256', $body);
         $sum = base64_encode(hash('sha256', $body, true));
@@ -50,12 +53,24 @@ for ($round = 1; $round <= 5; ++$round) {
     }
     $final = rustfsResult($client->getObject($target));
     $winnerMatches = count($winners) === 1 && $final['sdk']['bodySha256'] === $digests[$winners[0]];
+    $version = $final['sdk']['VersionId'] ?? null;
+    $range = rustfsResult($client->getObject($target + ($version === null ? [] : ['VersionId' => $version])
+        + ['Range' => 'bytes=6-7', 'IfMatch' => $final['sdk']['ETag']]));
     rustfsRecord(['case' => 'conditional-complete-race', 'round' => $round, 'writers' => $outcomes,
-        'winners' => $winners, 'final' => $final, 'winnerMatches' => $winnerMatches]);
+        'winners' => $winners, 'final' => $final, 'range' => $range, 'winnerMatches' => $winnerMatches]);
     $statuses = array_column($outcomes, 'http');
     sort($statuses);
-    if (!$winnerMatches || $statuses !== [200, 412, 412]) throw new LogicException('Unexpected conditional Complete race outcome');
+    if (!$winnerMatches || $statuses !== [200, 412, 412] || $versioned !== ($version !== null)
+        || $version !== ($outcomes[$winners[0]]['sdk']['VersionId'] ?? null)
+        || $range['http'] !== 206 || $range['sdk']['ContentRange'] !== 'bytes 6-7/8'
+        || $range['sdk']['bodySha256'] !== hash('sha256', '-'.$winners[0])) {
+        throw new LogicException('Unexpected conditional Complete race outcome');
+    }
+    foreach (array_diff_key($sessions, array_flip($winners)) as $owned) {
+        $client->abortMultipartUpload($owned);
+    }
 }
+rustfsRecord(['case' => 'conditional-complete-summary', 'rounds' => $round - 1]);
 
 $target = $bucket + ['Key' => $id.'/aba'];
 $encode = static fn (string $version, int $revision) => json_encode(['version' => $version, 'revision' => $revision,

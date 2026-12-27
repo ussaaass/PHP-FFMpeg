@@ -1,6 +1,15 @@
 # F25 临时磁盘与性能
 # F25 disk and performance
 
+补充轮保留 PUT 成功样本与 Multipart 严格拒绝对照。每组一次预热、三次采样：PUT 有 1/2/4 个任务组；Multipart 的 64 MiB 覆盖 5/8/16/32 MiB 分片，256 MiB 覆盖 32 MiB 分片。Multipart 这些组只测到上传和对账，成功 Complete、完整 GET、最终 HEAD 和端到端成功吞吐为 `blocked`；成功负载的并发矩阵不适用。原始样本逐个记录生成耗时、源扫描、请求边界和实收/提交字节、检查点大小、PHP 峰值、进程 RSS、暂存逻辑量和已分配块。持锁单独采样 FD；服务端 `/data` 为末次占用，不是峰值。
+The follow-up keeps successful PUT samples and strict-refusal multipart controls. Each group has one warmup and three samples: PUT includes groups of 1/2/4 jobs; the multipart controls use 5/8/16/32 MiB parts at 64 MiB and 32 MiB parts at 256 MiB. The multipart groups reach only upload and reconciliation. Complete, full GET, final HEAD and successful end-to-end throughput are `blocked`, so the successful multipart concurrency matrix does not apply. The samples record generation and source-scan timing, request boundaries, readback and submitted bytes, checkpoint size, peak PHP allocation and RSS, and logical and allocated temporary space. File descriptors are sampled separately during a lock hold; server `/data` is a final observation, not a peak.
+
+失败批次的墙钟还包括对已证明归属会话的独立 Abort；单个上传 worker 的计时不含处置。不用失败耗时推算成功吞吐或省流量比例。
+Failed batch wall time also includes a separate abort of the owned upload. The upload worker's timing excludes that disposal. Rejection timings do not estimate successful throughput or transfer savings.
+
+补充轮的 36 个批次见 `f25-isolated-ClqtyV/perf.ndjson`，汇总见 `final-perf-summary.json`。16 MiB PUT 在 1/2/4 任务时的批次中位为 1.056/1.206/1.702 秒；最大单 worker RSS 约 57.55 MiB。独立 1 GiB 对照采用 32 MiB 分片，32 片全部发送，36 次请求，`part_mismatch`；零 Complete、零回读，worker RSS 约 57.61 MiB，暂存峰值 32 MiB。已处置该上传。主实例的 `/data` 最终占用 3,643,116 KiB。
+The 36 follow-up batches are in `f25-isolated-ClqtyV/perf.ndjson` and `final-perf-summary.json`. Batch medians for the 16 MiB PUT group at 1/2/4 jobs were 1.056/1.206/1.702 seconds; the highest per-worker RSS was about 57.55 MiB. The separate 1 GiB control sent all 32 parts of 32 MiB in 36 requests, then stopped at `part_mismatch`, with zero Complete and zero readback. Worker RSS was about 57.61 MiB and peak spool size 32 MiB. The owned upload was aborted. The main instance ended at 3,643,116 KiB in `/data`.
+
 在[本机隔离 RustFS](F25-rustfs.md)上，`rustfs-transfer.py … perf` 每组预热一次、采样三次。每次使用独立文件、对象、检查点和 PHP 进程；二进制由按偏移确定的 SHAKE-256 字节生成。批次时间包含生成源、启动进程、源扫描、上传、回读及状态写入；worker 时间从生产 API 调用附近计起，包含源扫描、上传与最终核实。原始 `perf.ndjson`、单进程 `*.time` 和 `perf-summary.json` 保存在本轮目录。样本少，不报告尾延迟分位数。
 On [isolated local RustFS](F25-rustfs.md), `rustfs-transfer.py … perf` ran one warmup and three samples per group. Each uses independent files, objects, checkpoints and PHP processes; binary files come from deterministic SHAKE-256 bytes keyed by offset. Batch times include generating input, process startup, scanning, transfer, readback and checkpoint updates; worker time starts near entry to the production API and includes scanning, uploading and final verification. Raw `perf.ndjson`, per-process `*.time` and `perf-summary.json` are retained. The sample is too small to report tail percentiles.
 

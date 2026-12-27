@@ -33,6 +33,24 @@ try {
             rustfsRecord(['pointer' => json_decode((string) $pointer['Body'], true, 32, JSON_THROW_ON_ERROR),
                 'etag' => $pointer['ETag'], 'versionId' => $pointer['VersionId']]);
             break;
+        case 'multipart-fault':
+            if (!in_array($argv[3] ?? '', ['m17', 'm18'], true)) exit(2);
+            $target = ['Bucket' => $base.'-transfer', 'Key' => rustfsRunId().'/'.$argv[3]];
+            $matches = [];
+            foreach ($client->getPaginator('ListMultipartUploads', ['Bucket' => $target['Bucket'], 'Prefix' => $target['Key']]) as $page) {
+                foreach ($page['Uploads'] ?? [] as $upload) if ($upload['Key'] === $target['Key']) $matches[] = $upload['UploadId'];
+            }
+            if (count($matches) !== 1) throw new LogicException('Expected one fixture upload');
+            $owned = $target + ['UploadId' => $matches[0]];
+            if ($argv[3] === 'm17') {
+                $result = $client->abortMultipartUpload($owned);
+            } else {
+                $body = str_repeat('R', 5242880);
+                $result = $client->uploadPart($owned + ['PartNumber' => 1, 'Body' => $body,
+                    'ChecksumSHA256' => base64_encode(hash('sha256', $body, true))]);
+            }
+            rustfsRecord(['case' => $argv[3], 'uploadIdHash' => hash('sha256', $matches[0])] + rustfsResult($result));
+            break;
         case 'snapshot':
             $directory = $argv[3];
             foreach ($client->getPaginator('ListObjectsV2', $media) as $page) {

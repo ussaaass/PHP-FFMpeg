@@ -21,6 +21,9 @@ final class UploadTransfer
         $this->control?->guard('source');
         $begin = hrtime(true);
         $plan = $this->options->plan($source->bytes());
+        if ($state === null && $plan['mode'] === 'multipart') {
+            $this->requireMultipart();
+        }
         [$digest, $digests] = $this->scan($source, $plan);
         if ($expectedSha256 !== null && $digest !== $expectedSha256) {
             throw new UploadException('source_digest_mismatch', 'source');
@@ -51,6 +54,9 @@ final class UploadTransfer
                 $this->control?->guard('request');
                 $this->metrics['elapsedSeconds'] = (hrtime(true) - $begin) / 1e9;
                 return new UploadResult(UploadCheckpoint::snapshot($state), $this->metrics);
+            }
+            if ($plan['mode'] === 'multipart' && in_array($state['state'], ['ready', 'uploading'], true)) {
+                $this->requireMultipart();
             }
             if ($state['attempt'] >= 1000) {
                 throw new UploadException('attempt_limit', 'checkpoint');
@@ -128,6 +134,7 @@ final class UploadTransfer
             return;
         }
 
+        $this->requireMultipart();
         if ($phase === 'ready') {
             $this->control?->guard('initiate');
             $this->control?->guard('request');
@@ -232,6 +239,13 @@ final class UploadTransfer
             $this->control?->guard('request');
         }
         $this->checkParts($state, $this->list($state));
+    }
+
+    private function requireMultipart(): void
+    {
+        if ($this->storage instanceof MultipartStorageCapabilities && !$this->storage->supportsMultipart()) {
+            throw (new UploadException('unsupported_multipart', 'configuration'))->withMetrics($this->metrics);
+        }
     }
 
     private function list(array $state): array

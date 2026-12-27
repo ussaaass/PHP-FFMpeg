@@ -36,7 +36,9 @@ $write = static function (array $row) use ($trace, $start): void {
 $signal = null;
 $heads = 0;
 $parts = 0;
-$observe = static function ($request, $options, $http) use ($write, $sampleTemp, $fault, &$signal, &$heads, &$parts) {
+$verificationTime = 0;
+$readbackFinished = false;
+$observe = static function ($request, $options, $http) use ($write, $sampleTemp, $fault, &$signal, &$heads, &$parts, &$verificationTime, &$readbackFinished) {
     $method = $request->getMethod();
     parse_str($request->getUri()->getQuery(), $query);
     $operation = match (true) {
@@ -46,12 +48,24 @@ $observe = static function ($request, $options, $http) use ($write, $sampleTemp,
         default => $method,
     };
     $ordinal = $method === 'HEAD' ? ++$heads : ($operation === 'UploadPart' ? ++$parts : null);
+    if ($fault === 'exit-before-get' && $operation === 'GET') exit(76);
+    if ($fault === 'exit-final-head' && $operation === 'HEAD' && $readbackFinished) exit(77);
     $write(['request' => $operation, 'ordinal' => $ordinal, 'part' => $query['partNumber'] ?? null,
-        'uploadId' => $query['uploadId'] ?? null, 'pinnedVersion' => $query['versionId'] ?? null,
+        'uploadIdHash' => isset($query['uploadId']) ? hash('sha256', $query['uploadId']) : null,
+        'pinnedVersion' => $query['versionId'] ?? null, 'checksum' => $request->getHeaderLine('x-amz-checksum-sha256'),
         'ifMatch' => $request->getHeaderLine('If-Match'), 'ifNoneMatch' => $request->getHeaderLine('If-None-Match'),
         'range' => $request->getHeaderLine('Range'), 'bytes' => (int) $request->getHeaderLine('Content-Length'),
         'temp' => $sampleTemp()]);
-    return $http($request, $options)->then(static function ($response) use ($write, $operation, $ordinal, $fault, &$signal) {
+    if ($fault === 'hold-put' && $operation === 'PUT') {
+        $gate = sys_get_temp_dir().'/held';
+        touch($gate);
+        $until = microtime(true) + 20;
+        while (!is_file($gate.'.release')) {
+            if (microtime(true) > $until) throw new RuntimeException('PUT barrier expired');
+            usleep(10000);
+        }
+    }
+    return $http($request, $options)->then(static function ($response) use ($write, $operation, $ordinal, $fault, &$signal, &$verificationTime, &$readbackFinished) {
         $status = $response->getStatusCode();
         $write(['response' => $operation, 'status' => $status, 'etag' => $response->getHeaderLine('ETag'),
             'version' => $response->getHeaderLine('x-amz-version-id'), 'checksum' => $response->getHeaderLine('x-amz-checksum-sha256')]);
@@ -76,20 +90,47 @@ $observe = static function ($request, $options, $http) use ($write, $sampleTemp,
                 if ($fault === 'pause-head') $signal = 'paused';
                 if ($fault === 'cancel-head') $signal = 'cancelled';
                 if ($fault === 'late-head') usleep(280000);
+                if ($fault === 'late-verify') $verificationTime = 2000000000;
+            }
+            if ($operation === 'GET' && in_array($fault, ['short-get', 'exit-mid-get', 'exit-final-head'], true)) {
+                $stream = $response->getBody();
+                $used = false;
+                $body = GuzzleHttp\Psr7\FnStream::decorate($stream, ['read' => static function (int $length) use ($stream, $fault, &$used) {
+                    if ($fault === 'short-get') $length = min(7, $length);
+                    if ($fault === 'exit-mid-get' && $used) exit(78);
+                    $used = true;
+                    return $stream->read($length);
+                }, 'eof' => static function () use ($stream, $fault, &$used, &$readbackFinished): bool {
+                    if ($fault === 'short-get' && $used) return true;
+                    $eof = $stream->eof();
+                    if ($eof) $readbackFinished = true;
+                    return $eof;
+                }]);
+                return $response->withBody($body);
             }
         }
         return $response;
+    }, static function ($reason) use ($write, $operation): GuzzleHttp\Promise\RejectedPromise {
+        $response = is_array($reason) ? ($reason['response'] ?? null) : null;
+        if ($response !== null) $write(['response' => $operation, 'status' => $response->getStatusCode()]);
+        return new GuzzleHttp\Promise\RejectedPromise($reason);
     });
 };
 $client = rustfsClient($observe);
-$storage = new S3ObjectStorage($client, $fault === 'wrong-scope' ? $id.'-other' : $id, true, 30, stableRanges: true);
+$storage = new S3ObjectStorage($client, $fault === 'wrong-scope' ? $id.'-other' : $id, true, 30,
+    stableRanges: true, strictMultipart: $fault !== 'disable-multipart');
 $options = new UploadOptions(multipartThreshold: (int) $threshold, partBytes: (int) $partBytes, maxRetries: 0);
 $uploader = new MultipartUploader($storage, $options);
+if (in_array($fault, ['commit-evidence-write', 'exit-before-verified'], true)) {
+    require dirname(__DIR__, 2).'/tests/FFMpeg/Unit/Storage/checkpoint-fault.php';
+    $GLOBALS['fault'] = $fault;
+}
 $control = new TransferControl(static function (string $stage) use (&$signal): ?string { return $signal; },
     $fault === 'late-head' ? 0.25 : null, static function (array $event) use ($write, $fault): void {
         $write(['progress' => $event]);
         if (isset($event['confirmedParts']) && $fault === 'exit-saved-'.$event['confirmedParts'] && $event['confirmedParts'] > 0) exit(73);
-    });
+    }, stageSeconds: $fault === 'late-verify' ? ['verify' => 1] : [],
+    clock: $fault === 'late-verify' ? static function () use (&$verificationTime): int { return $verificationTime; } : null);
 $source = $directory.'/source';
 $report = ['pid' => getmypid(), 'mode' => $mode, 'fault' => $fault];
 try {
@@ -128,7 +169,7 @@ try {
     $report['metrics'] = $error->metrics();
 }
 $status = $checkpoint->status();
-$report['checkpoint'] = $status === null ? null : ['state' => $status->state(), 'parts' => $status->confirmedParts(),
+$report['checkpoint'] = ['state' => $status->state(), 'parts' => $status->confirmedParts(),
     'revision' => $status->revision(), 'verified' => $status->verifiedObject()];
 $report['checkpointBytes'] = is_file($directory.'/'.$job.'.json') ? filesize($directory.'/'.$job.'.json') : 0;
 $report['peakPhpBytes'] = memory_get_peak_usage(true);

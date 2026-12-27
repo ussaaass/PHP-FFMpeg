@@ -85,7 +85,7 @@ function run(string $root, array $case, string $mode): array
                     $part = $root.'/remote-part-'.$number;
                     $bytes = $parts[$number - 1];
                     $checksum = base64_encode(hash('sha256', $bytes, true));
-                    check(!is_file($part)
+                    check((!is_file($part) || !empty($case['omitListChecksum']))
                         && $request->getHeaderLine('x-amz-checksum-sha256') === $checksum
                         && $request->getBody()->getContents() === $bytes, 'single UploadPart with exact bytes');
                     file_put_contents($part, $bytes);
@@ -99,7 +99,8 @@ function run(string $root, array $case, string $mode): array
                     $bytes = file_get_contents($part);
                     $checksum = base64_encode(hash('sha256', $bytes, true));
                     $items .= '<Part><PartNumber>'.$number.'</PartNumber><Size>'.strlen($bytes)
-                        .'</Size><ETag>"part"</ETag><ChecksumSHA256>'.$checksum.'</ChecksumSHA256></Part>';
+                        .'</Size><ETag>"part"</ETag>'
+                        .(!empty($case['omitListChecksum']) ? '' : '<ChecksumSHA256>'.$checksum.'</ChecksumSHA256>').'</Part>';
                     $committed .= $bytes;
                 }
                 if ($method === 'GET') {
@@ -207,7 +208,8 @@ function run(string $root, array $case, string $mode): array
     $checkpoint = new UploadCheckpoint($root, 'job', getenv('F25_HEAD_FIXTURE_KEY') ?: str_repeat('local-sdk-fixture-', 3));
     $client = new S3Client(['version' => 'latest', 'region' => 'us-east-1', 'endpoint' => 'https://example.invalid',
         'use_path_style_endpoint' => true, 'retries' => 0, 'credentials' => false, 'http_handler' => $handler]);
-    $uploader = new MultipartUploader(new S3ObjectStorage($client, 'readback-fixture', true, $timeout),
+    $uploader = new MultipartUploader(new S3ObjectStorage($client, 'readback-fixture', true, $timeout,
+        strictMultipart: empty($case['disableMultipart'])),
         new UploadOptions(multipartThreshold: ($case['multipart'] ?? false) ? 1 : 16777216,
             partBytes: $case['partBytes'] ?? 8388608, maxRetries: $case['retries'] ?? 2));
     $stop = $case['stop'] ?? null;
@@ -243,7 +245,7 @@ function run(string $root, array $case, string $mode): array
         $metrics = $e->metrics();
     }
     $status = $checkpoint->status();
-    $saved = json_decode(substr(file_get_contents($root.'/job.json'), 65), true, 12, JSON_THROW_ON_ERROR);
+    $saved = $status->state() === 'new' ? null : json_decode(substr(file_get_contents($root.'/job.json'), 65), true, 12, JSON_THROW_ON_ERROR);
     $operations = ['put' => 0, 'create' => 0, 'part' => 0, 'complete' => 0, 'abort' => 0, 'delete' => 0];
     foreach ($trace as $index => $method) {
         $query = $queries[$index];
@@ -263,7 +265,8 @@ function run(string $root, array $case, string $mode): array
         'retainedSha256' => is_file($remote.'-retained') ? hash_file('sha256', $remote.'-retained') : null,
         'retryable' => $retryable, 'methods' => $trace, 'queries' => $queries, 'ifMatches' => $ifMatches, 'closed' => $closed,
         'attempt' => $status->attempt(), 'revision' => $status->revision(), 'parts' => $status->confirmedParts(),
-        'evidence' => $saved['evidence'] ?? null, 'operations' => $operations, 'checkpointBytes' => filesize($root.'/job.json'),
+        'evidence' => $saved['evidence'] ?? null, 'operations' => $operations,
+        'checkpointBytes' => $saved === null ? 0 : filesize($root.'/job.json'),
         'phpPeakBytes' => memory_get_peak_usage(true), 'metrics' => $metrics];
 }
 
