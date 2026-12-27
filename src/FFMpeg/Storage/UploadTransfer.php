@@ -48,6 +48,7 @@ final class UploadTransfer
                 throw new UploadException('abort_protected', 'checkpoint');
             }
             if ($state['state'] === 'conflict') {
+                $this->control?->guard('request');
                 $this->metrics['elapsedSeconds'] = (hrtime(true) - $begin) / 1e9;
                 return new UploadResult(UploadCheckpoint::snapshot($state), $this->metrics);
             }
@@ -79,7 +80,10 @@ final class UploadTransfer
         $this->metrics['elapsedSeconds'] = (hrtime(true) - $begin) / 1e9;
         $object = $state['object'];
         $receipt = $object === null ? null : new ObjectReceipt($object['bytes'], $object['etag'], $object['version'], $state['run']);
+        $completionStage = $receipt === null ? 'request' : 'verify';
+        $this->control?->guard($completionStage);
         $this->report($state, $receipt !== null);
+        $this->control?->checkTime($completionStage);
         return new UploadResult(UploadCheckpoint::snapshot($state), $this->metrics, $receipt);
     }
 
@@ -90,8 +94,11 @@ final class UploadTransfer
             // No safe way to discover which remotely created upload, if any, belongs to this run.
             return;
         }
+        $recovering = in_array($phase, ['completing', 'completion_unknown', 'verifying', 'verified'], true);
+        if ($recovering) $this->control?->guard('verify');
         $receipt = $this->retry(fn () => $this->storage->head($this->target));
-        if (in_array($phase, ['completing', 'completion_unknown', 'verifying', 'verified'], true)) {
+        if ($recovering) {
+            $this->control?->guard('verify');
             if ($receipt !== null) {
                 $this->verify($state, $receipt);
                 return;
@@ -127,10 +134,15 @@ final class UploadTransfer
 
         if ($phase === 'ready') {
             $this->control?->guard('initiate');
+            $this->control?->guard('request');
             $this->save($state, 'initiating');
+            $this->control?->checkTime('initiate');
+            $this->control?->checkTime('request');
             try {
                 $id = $this->request(fn () => $this->storage->initiate($this->target, $state['run']), false);
             } catch (UploadException $error) {
+                $this->control?->guard('initiate');
+                $this->control?->guard('request');
                 if ($error->retryable() || $error->reason() === 'invalid_response') {
                     return;
                 }
@@ -141,6 +153,8 @@ final class UploadTransfer
             }
             $state['upload'] = $id;
             $this->save($state, 'uploading');
+            $this->control?->guard('initiate');
+            $this->control?->guard('request');
         }
 
         try {
@@ -205,7 +219,7 @@ final class UploadTransfer
                     $this->submitted($bytes, $retransmit);
                     $retransmit = true;
                     return $this->storage->uploadPart($this->target, $state['upload'], $number, $body, $bytes, $sha);
-                });
+                }, false);
             } finally {
                 fclose($body);
             }
@@ -214,6 +228,7 @@ final class UploadTransfer
             }
             $state['parts'][$number] = [$bytes, $sha, $etag];
             $this->save($state);
+            $this->control?->guard('request');
         }
         $this->checkParts($state, $this->list($state));
     }
@@ -258,7 +273,10 @@ final class UploadTransfer
     private function commit(array &$state, \Closure $write): void
     {
         $this->control?->guard('commit');
+        $this->control?->guard('request');
         $this->save($state, 'completing');
+        $this->control?->checkTime('commit');
+        $this->control?->checkTime('request');
         try {
             $committed = $this->request($write, false);
         } catch (UploadException $error) {
@@ -268,9 +286,13 @@ final class UploadTransfer
             if ($error->reason() === 'conflict') {
                 // A competing task may have won, or a previous request from this task completed.
                 $this->save($state, 'verifying');
+                $this->control?->guard('commit');
+                $this->control?->guard('request');
                 $this->verifyIfPresent($state);
             } else {
                 $this->save($state, 'completion_unknown');
+                $this->control?->guard('commit');
+                $this->control?->guard('request');
                 if (!$error->retryable() && !in_array($error->reason(), ['missing_upload', 'invalid_response'], true)) {
                     throw $error;
                 }
@@ -281,12 +303,16 @@ final class UploadTransfer
             $state['evidence'] = ['etag' => $committed->etag(), 'version' => $committed->version()];
         }
         $this->save($state, 'verifying');
+        $this->control?->guard('commit');
+        $this->control?->guard('request');
         $this->verifyIfPresent($state);
     }
 
     private function verifyIfPresent(array &$state): void
     {
+        $this->control?->guard('verify');
         $receipt = $this->retry(fn () => $this->storage->head($this->target));
+        $this->control?->guard('verify');
         if ($receipt !== null) {
             $this->verify($state, $receipt);
         }
@@ -346,6 +372,7 @@ final class UploadTransfer
         if (!$head->matches($this->retry(fn () => $this->storage->head($this->target)))) {
             throw new UploadException('conflict', 'verify');
         }
+        $this->control?->guard('verify');
         $state['object'] = ['bytes' => $bytes, 'sha256' => $digest, 'etag' => $head->etag(), 'version' => $head->version()];
         $state['evidence'] = null;
         $this->save($state, 'verified');
@@ -364,6 +391,7 @@ final class UploadTransfer
     {
         $begin = hrtime(true);
         $result = $source->scan($plan);
+        $this->control?->guard('source');
         $this->metrics['sourceHashSeconds'] += (hrtime(true) - $begin) / 1e9;
         return $result;
     }
@@ -414,12 +442,15 @@ final class UploadTransfer
         return $call();
     }
 
-    private function retry(\Closure $call)
+    private function retry(\Closure $call, bool $checkAfter = true)
     {
         for ($attempt = 0; ; ++$attempt) {
             try {
-                return $this->request($call);
+                $result = $this->request($call);
+                if ($checkAfter) $this->control?->guard('request');
+                return $result;
             } catch (UploadException $error) {
+                $this->control?->checkTime('request');
                 if (!$error->retryable() || $attempt >= $this->options->maxRetries()) {
                     throw $error;
                 }
@@ -430,6 +461,7 @@ final class UploadTransfer
                     usleep(min(25000, $delay));
                     $delay -= 25000;
                 }
+                $this->control?->guard('retry');
             }
         }
     }

@@ -213,10 +213,11 @@ final class WorkflowCheckpoint
     }
 
     /** @internal The signed intent is written only after the runner's joint media validation. */
-    public function publish(string $stage): void
+    public function publish(string $stage, ?WorkflowMediaCoverage $coverage = null): void
     {
         self::check($this->lock && $this->publication && $this->state['status'] === 'running');
         $intent = $this->publication->prepare($stage, $this->state, $this->control);
+        if ($coverage !== null) $intent['coverage'] = $coverage->evidence($this->state, $intent);
         $this->control->guard(true);
         $this->save('publishing', 'publish', ['publication' => $intent]);
         $this->reconcile();

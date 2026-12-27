@@ -18,6 +18,7 @@ final class WorkflowMediaCoverage
     private array $video;
     private ?array $audio;
     private ?int $sampleRate;
+    private array $verified = [];
 
     public function __construct(private string $ffprobe, private WorkflowControl $control, string $source, array $streams)
     {
@@ -81,7 +82,36 @@ final class WorkflowMediaCoverage
             unset($stream['time_base']);
             $stream['nb_read_frames'] = (string) $decoded[$stream['codec_type']]['count'];
         }
+        $this->verified['v'.$track->id()->value()] = [
+            'video' => self::summary($video), 'audio' => self::summary($decoded['audio'] ?? null, $rate),
+        ];
         return [$media, $video['keys']];
+    }
+
+    private static function summary(?array $stats, ?int $rate = null): ?array
+    {
+        if ($stats === null) return null;
+        $result = ['frames' => $stats['count'], 'first' => $stats['first'], 'end' => $stats['end']];
+        return $rate === null ? $result : $result + ['rate' => $rate, 'samples' => $stats['samples']];
+    }
+
+    /** Only a complete pass of rendition() against this decoded source can issue coverage. */
+    public function evidence(array $state, array $intent): array
+    {
+        self::require($this->verified && array_keys($this->verified) === array_keys($state['tracks']));
+        $evidence = ['schema' => 'f24-coverage/1', 'source' => $state['identity']['source'],
+            'period' => $this->period, 'video' => self::summary($this->video),
+            'audio' => self::summary($this->audio, $this->sampleRate), 'tracks' => $this->verified];
+        $evidence['binding'] = self::binding($state, $intent, $evidence);
+        // Checkpoint reconciliation compares the decoded journal strictly (0.0 becomes 0).
+        return json_decode(json_encode($evidence, JSON_THROW_ON_ERROR), true, 16, JSON_THROW_ON_ERROR);
+    }
+
+    /** Bind decoded statistics to the authenticated job, tools, plan, media inventories and publication. */
+    public static function binding(array $state, array $intent, array $evidence): string
+    {
+        unset($intent['coverage'], $evidence['binding']);
+        return hash('sha256', json_encode([$state['identity'], $state['tracks'], $intent, $evidence], JSON_THROW_ON_ERROR));
     }
 
     public function isSubHalfSecond(): bool
@@ -178,6 +208,7 @@ final class WorkflowMediaCoverage
         } else {
             $samples = (int) ($fields['nb_samples'] ?? 0);
             self::require($rate !== null && $samples > 0);
+            $entry['samples'] = ($entry['samples'] ?? 0) + $samples;
             $duration = $samples / $rate;
             self::require($entry['last'] === null || abs($pts - $entry['end']) <= 1 / $rate + self::TIMESTAMP_PRECISION);
         }

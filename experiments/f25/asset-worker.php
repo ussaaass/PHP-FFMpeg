@@ -13,6 +13,8 @@ require $argv[1];
 [, , $root, $action, $version, $fault] = $argv;
 $job = $root.'/'.$version;
 $remote = $root.'/store';
+$clock = 0;
+$verifying = false;
 $key = getenv('F25_FIXTURE_KEY');
 if (!$key || !is_dir($remote) || !preg_match('/^[A-Za-z0-9_-]+$/D', $version)) exit(2);
 $log = $root.'/trace.ndjson';
@@ -28,7 +30,7 @@ $blockJournal = static function () use ($job): void {
         rename($parked, $path);
     });
 };
-$handler = static function ($request, $options) use ($remote, $record, $fault, $job, $root, $blockJournal) {
+$handler = static function ($request, $options) use ($remote, $record, $fault, $job, $root, $blockJournal, &$clock, &$verifying) {
     $method = $request->getMethod();
     $name = substr($request->getUri()->getPath(), strlen('/test-bucket/'));
     if ($request->getUri()->getHost() !== 'example.invalid' || !str_starts_with($name, 'assets/demo/')) throw new LogicException('fixture target');
@@ -41,6 +43,9 @@ $handler = static function ($request, $options) use ($remote, $record, $fault, $
     $failure = $method === 'PUT' && (($fault === 'manifest-unavailable' && str_ends_with($name, '/manifest.json'))
         || ($fault === 'object-unavailable' && $faultPath !== false && $name === $faultPath));
     $record(compact('method', 'name', 'condition', 'create', 'range', 'failure') + ['bytes' => (int) $request->getHeaderLine('Content-Length')]);
+    if ($pointer && $method === 'PUT' && $fault === 'lost-before-write') {
+        return new RejectedPromise(['connection_error' => true, 'exception' => new RuntimeException('fixture')]);
+    }
     if ($failure) return new FulfilledPromise(new Response(503));
     if ($pointer && $method === 'PUT' && $fault === 'race') {
         touch($job.'/ready');
@@ -70,12 +75,15 @@ $handler = static function ($request, $options) use ($remote, $record, $fault, $
             file_put_contents($path.'.json', json_encode($headers));
             if ($pointer && $fault === 'killed') exit(72);
             if ($pointer && $fault === 'late-cancel') touch($job.'/cancelled');
+            if ($pointer && in_array($fault, ['late-deadline', 'lost-deadline'], true)) $clock = 2000000000;
             if ($pointer && $fault === 'save-after-pointer') $blockJournal();
-            if ($pointer && $fault === 'lost') return new RejectedPromise(['connection_error' => true, 'exception' => new RuntimeException('fixture')]);
+            if ($pointer && in_array($fault, ['lost', 'lost-deadline'], true)) return new RejectedPromise(['connection_error' => true, 'exception' => new RuntimeException('fixture')]);
             return new FulfilledPromise(new Response(200, array_diff_key($headers, ['Content-Length' => 1])));
         }
         if (!$headers) return new FulfilledPromise(new Response(404));
         if ($method === 'HEAD') {
+            if ($verifying && (($fault === 'asset-head-deadline' && str_ends_with($name, '/vhigh/segment_00014.m4s'))
+                || ($fault === 'manifest-deadline' && str_ends_with($name, '/manifest.json')))) $clock = 2000000000;
             if ($fault === 'replaced' && $name === 'assets/demo/versions/V2/master.m3u8') {
                 $headers['x-amz-version-id'] = 'replacement';
             }
@@ -103,20 +111,39 @@ $client = new S3Client(['region' => 'us-east-1', 'version' => 'latest', 'endpoin
 $storage = new S3ObjectStorage($client, 'fixture', true, 5, true, true);
 $publisher = new AssetPublisher($storage, 'test-bucket');
 $checkpoint = new PublicationCheckpoint($job.'/jobs', 'publish', $key);
-$control = new TransferControl(static function (string $stage) use ($fault, $blockJournal, $job): ?string {
+$control = new TransferControl(static function (string $stage) use ($fault, $blockJournal, $job, &$clock, &$verifying): ?string {
+    if ($stage === 'asset_verify') $verifying = true;
+    if ($stage === 'publish_commit' && $fault === 'before-deadline') $clock = 2000000000;
     if ($fault === 'late-cancel' && file_exists($job.'/cancelled')) return 'cancelled';
     if ($fault === 'cancel-before-pointer' && $stage === 'publish_commit') return 'cancelled';
     if ($stage === 'publish_prepare' && $fault === 'save-before-pointer') $blockJournal();
     return $fault === 'pause-before-pointer' && $stage === 'publish_commit' ? 'paused' : null;
-}, 240, static function (array $event) use ($record, $fault) {
+}, $fault === 'before-deadline' ? 1 : 240, static function (array $event) use ($record, $fault) {
     $record(['progress' => $event]);
     if ($fault === 'interrupt' && ($event['verifiedObjects'] ?? 0) === 4) exit(71);
-});
+}, str_ends_with($fault, '-deadline') ? ['publish_commit' => 1, 'asset_verify' => 1] : [],
+    clock: str_ends_with($fault, '-deadline') ? static function () use (&$clock): int { return $clock; } : null);
 $start = hrtime(true);
 try {
-    if ($action === 'publish') {
+    if ($action === 'inspect-legacy') {
+        $result = $publisher->inspectLegacy($checkpoint);
+    } elseif ($action === 'rollback-current') {
+        $session = $publisher->open('demo');
+        $session->read($session->entry(), static function (): void {});
+        if ($session->hasMediaCoverage()) throw new LogicException('expected legacy session');
+        $result = $publisher->rollback($session, new PublicationCheckpoint($job.'/jobs', 'rollback', $key));
+    } elseif ($action === 'resume-sealed') {
+        $result = $publisher->publish(AssetManifest::restore(file_get_contents($job.'/sealed'), $key), $checkpoint, $control);
+    } elseif ($action === 'publish-against-legacy') {
+        $result = $publisher->publish(AssetManifest::restore(file_get_contents($root.'/V1/sealed'), $key), $checkpoint, $control);
+    } elseif ($action === 'publish') {
         $manifest = AssetManifest::fromWorkflow($job.'/published', new WorkflowCheckpoint($job.'/private', 'demo', $key), 'demo', $version);
         $sealed = $manifest->seal($key);
+        if ($fault === 'seal-only') {
+            file_put_contents($job.'/sealed', $sealed);
+            echo json_encode(['status' => 'sealed'])."\n";
+            exit;
+        }
         if ($fault === 'bad-seal') $sealed[0] = $sealed[0] === 'a' ? 'b' : 'a';
         $manifest = AssetManifest::restore($sealed, $key);
         $result = $publisher->publish($manifest, $checkpoint, $control);
@@ -157,7 +184,8 @@ try {
         $result = ['version' => $publisher->open('demo')->version()];
     }
 } catch (UploadException $error) {
-    echo json_encode(['reason' => $error->reason(), 'stage' => $error->stage(), 'pid' => getmypid()])."\n";
+    echo json_encode(['reason' => $error->reason(), 'stage' => $error->stage(), 'pid' => getmypid(),
+        'diagnosis' => $error->diagnosis()])."\n";
     exit(10);
 } catch (RuntimeException $error) {
     if ($action !== 'publish' || $fault !== 'local-invalid') throw $error;

@@ -41,6 +41,7 @@ final class VerifiedRead
             hash_update($hash, $chunk);
             $consume($chunk);
         });
+        $control?->guard('read');
         $digestActual = hash_final($hash);
         if ($remaining !== 0 || !$receipt->matches($actual) || ($digest !== null && $digest !== $digestActual)) {
             throw new UploadException('invalid_content', 'read');

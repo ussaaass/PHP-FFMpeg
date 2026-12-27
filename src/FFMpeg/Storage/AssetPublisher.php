@@ -26,6 +26,7 @@ final class AssetPublisher
     public function publish(AssetManifest $manifest, PublicationCheckpoint $checkpoint, ?TransferControl $control = null): array
     {
         $inventory = $manifest->body();
+        AssetManifest::validate($inventory, false);
         $binding = hash('sha256', self::json([$this->storage->identity(), $this->bucket, $inventory]));
         return $checkpoint->locked(function (?array $state) use ($manifest, $checkpoint, $inventory, $binding, $control): array {
             $asset = $inventory['asset'];
@@ -58,6 +59,8 @@ final class AssetPublisher
                     'verifiedBytes' => $verified, 'verifiedObjects' => $index, 'reusedObjectBytes' => $reused,
                     'percent' => min(95, 95 * $verified / $planned)]);
             }
+            $control?->guard('asset_upload');
+            $control?->guard('manifest');
             $text = self::json($inventory);
             if (strlen($text) > AssetManifest::MAX_BYTES) throw new UploadException('budget', 'manifest');
             $control?->guard('manifest');
@@ -72,6 +75,7 @@ final class AssetPublisher
             } finally {
                 fclose($file);
             }
+            $control?->guard('manifest');
             $ref = ['sha256' => $digest, 'receipt' => VerifiedRead::encode($result->receipt())];
             $state = $this->prepare($state, $ref, $checkpoint, $control);
             return $this->reconcile($state, $checkpoint, $control) + ['metrics' => $metrics + ['reusedObjectBytes' => $reused]];
@@ -86,9 +90,12 @@ final class AssetPublisher
         $ref = $session->reference();
         $binding = hash('sha256', self::json([$this->storage->identity(), $this->bucket, $asset, $version, $ref, 'rollback']));
         return $checkpoint->locked(function (?array $state) use ($asset, $version, $ref, $binding, $checkpoint, $control): array {
+            if ($state === null || ($state['schema'] === 'f25-publication/2' && $state['status'] === 'building')) {
+                $candidate = $this->loadVersion($asset, $version, $ref, $control, true);
+            }
             $state = $this->begin($asset, $version, $binding, $state, $checkpoint, $control);
             if ($state['status'] === 'building') {
-                $this->loadVersion($asset, $version, $ref, $control)->assertCurrentObjects($control, true);
+                $candidate->assertCurrentObjects($control, true);
                 $state = $this->prepare($state, $ref, $checkpoint, $control);
             }
             return $this->reconcile($state, $checkpoint, $control);
@@ -100,6 +107,34 @@ final class AssetPublisher
         $current = $this->current($asset, $control);
         if ($current === null) throw new UploadException('unpublished_asset', 'read');
         return $this->loadVersion($asset, $current['value']['version'], $current['value']['manifest'], $control);
+    }
+
+    /** Read-only diagnosis for pre-coverage intents. A different current cannot prove a negative. */
+    public function inspectLegacy(PublicationCheckpoint $checkpoint): array
+    {
+        return $checkpoint->locked(function (?array $state): array {
+            if (($state['schema'] ?? null) !== 'f25-publication/1') throw new UploadException('not_legacy', 'publish');
+            return $this->legacyResult($state);
+        });
+    }
+
+    private function legacyResult(array $state): array
+    {
+        $observed = 'not_submitted';
+        if (in_array($state['status'], ['attempted', 'published'], true)) {
+            $observed = 'publication_unknown';
+            try {
+                $current = $this->current($state['asset'], null);
+                if ($current !== null && $current['value'] === $state['pointer']) $observed = 'current';
+                elseif ($current !== null && $state['status'] === 'published') $observed = 'superseded';
+            } catch (UploadException $error) {
+                // An unavailable or inconsistent current cannot settle the historical intent.
+            }
+        } elseif ($state['status'] === 'conflict') {
+            $observed = 'conflict';
+        }
+        return ['status' => $observed, 'intent' => $state['status'], 'asset' => $state['asset'],
+            'version' => $state['version'], 'reason' => 'media_coverage_required', 'percent' => null];
     }
 
     private function upload(string $file, ObjectTarget $target, UploadCheckpoint $child, string $digest,
@@ -115,19 +150,26 @@ final class AssetPublisher
         PublicationCheckpoint $checkpoint, ?TransferControl $control): array
     {
         if ($state !== null) {
+            if ($state['schema'] === 'f25-publication/1') {
+                $diagnosis = $this->legacyResult($state);
+                throw new UploadException('media_coverage_required', 'publish', false, $diagnosis);
+            }
             if ($state['binding'] !== $binding) throw new UploadException('identity_conflict', 'publish');
+            if ($state['status'] !== 'attempted') $control?->guard('publish');
             return $state;
         }
+        $control?->guard('publish');
         $current = $this->current($asset, $control);
         if ($current !== null) {
             $this->loadVersion($asset, $current['value']['version'], $current['value']['manifest'], $control);
         }
-        $state = ['schema' => 'f25-publication/1', 'status' => 'building', 'binding' => $binding,
+        $state = ['schema' => 'f25-publication/2', 'status' => 'building', 'binding' => $binding,
             'asset' => $asset, 'version' => $version, 'expected' => $current['receipt'] ?? null,
             'revision' => ($current['value']['revision'] ?? 0) + 1, 'commit' => bin2hex(random_bytes(32)),
             'pointer' => null];
         if (!is_int($state['revision'])) throw new UploadException('revision_limit', 'publish');
         $checkpoint->save($state);
+        $control?->guard('publish_prepare');
         return $state;
     }
 
@@ -139,6 +181,7 @@ final class AssetPublisher
         $state['pointer']['checksum'] = hash('sha256', self::json($state['pointer']));
         $state['status'] = 'prepared';
         $checkpoint->save($state);
+        $control?->guard('publish_prepare');
         return $state;
     }
 
@@ -148,24 +191,35 @@ final class AssetPublisher
         $asset = $state['asset'];
         $pending = $state['status'] === 'attempted';
         // Once issued, even a cancelled caller must reconcile the remote observation before returning.
-        $current = $this->current($asset, $pending ? null : $control);
+        if ($pending) {
+            try {
+                $current = $this->current($asset, null);
+            } catch (UploadException $error) {
+                return $this->result($state, 'publication_unknown', $control, 'publish_commit');
+            }
+        } else {
+            $current = $this->current($asset, $control);
+        }
         if (($current['value'] ?? null) === $state['pointer']) {
             $state['status'] = 'published';
             $checkpoint->save($state);
-            return $this->result($state, 'published', $control);
+            return $this->result($state, 'published', $control, $pending ? 'publish_commit' : 'publish');
         }
         if ($state['status'] === 'published') return $this->result($state, 'superseded', $control);
         if (($current['receipt'] ?? null) !== $state['expected']) {
-            if ($pending) return $this->result($state, 'publication_unknown', $control);
+            if ($pending) return $this->result($state, 'publication_unknown', $control, 'publish_commit');
             $state['status'] = 'conflict';
             $checkpoint->save($state);
             return $this->result($state, 'conflict', $control);
         }
         $ref = $state['pointer']['manifest'];
-        $this->loadVersion($asset, $state['version'], $ref, $control)->assertCurrentObjects($control);
+        $this->loadVersion($asset, $state['version'], $ref, $control, true)->assertCurrentObjects($control);
+        $control?->guard('publish');
         $control?->guard('publish_commit');
         $state['status'] = 'attempted';
         $checkpoint->save($state);
+        $control?->checkTime('publish');
+        $control?->guard('publish_commit');
         $rejected = false;
         try {
             $this->storage->putPointer($this->target('assets/'.$asset.'/current.json'), self::json($state['pointer']),
@@ -173,23 +227,41 @@ final class AssetPublisher
         } catch (UploadException $error) {
             $rejected = $error->reason() === 'conflict';
         }
-        $current = $this->current($asset, null);
+        try {
+            $current = $this->current($asset, null);
+        } catch (UploadException $error) {
+            return $this->result($state, 'publication_unknown', $control, 'publish_commit');
+        }
         if (($current['value'] ?? null) === $state['pointer']) {
             $state['status'] = 'published';
         } elseif (!$pending && $rejected) {
             $state['status'] = 'conflict';
         } else {
-            return $this->result($state, 'publication_unknown', $control);
+            return $this->result($state, 'publication_unknown', $control, 'publish_commit');
         }
         $checkpoint->save($state);
-        return $this->result($state, $state['status'], $control);
+        return $this->result($state, $state['status'], $control, 'publish_commit');
     }
 
-    private function result(array $state, string $status, ?TransferControl $control): array
+    private function result(array $state, string $status, ?TransferControl $control, string $stage = 'publish'): array
     {
         $result = ['status' => $status, 'asset' => $state['asset'], 'version' => $state['version'],
             'revision' => $state['revision'], 'commit' => $state['commit'], 'percent' => $status === 'published' ? 100 : null];
+        try {
+            $control?->checkTime($stage);
+            $control?->checkTime('publish');
+        } catch (UploadException $error) {
+            $result['percent'] = null;
+            $result['controlOutcome'] = $error->reason();
+        }
         $control?->report($result + ['scope' => 'asset', 'stage' => 'publish']);
+        try {
+            $control?->checkTime($stage);
+            $control?->checkTime('publish');
+        } catch (UploadException $error) {
+            $result['percent'] = null;
+            $result['controlOutcome'] = $error->reason();
+        }
         return $result;
     }
 
@@ -199,6 +271,7 @@ final class AssetPublisher
         $control?->guard('current');
         $target = $this->target('assets/'.$asset.'/current.json');
         $receipt = $this->storage->head($target);
+        $control?->guard('current');
         if ($receipt === null) return null;
         $value = VerifiedRead::json(VerifiedRead::text($this->storage, $target, $receipt, self::MAX_POINTER_BYTES, null, $control));
         if (array_keys($value) !== ['schema', 'asset', 'version', 'revision', 'commit', 'manifest', 'checksum']
@@ -209,7 +282,9 @@ final class AssetPublisher
             || $value['checksum'] !== hash('sha256', self::json(array_slice($value, 0, -1, true)))) throw new UploadException('invalid_pointer', 'publish');
         $this->manifestReceipt($value['manifest']);
         $control?->guard('current');
-        if (!$receipt->matches($this->storage->head($target))) throw new UploadException('current_changed', 'publish', true);
+        $actual = $this->storage->head($target);
+        $control?->guard('current');
+        if (!$receipt->matches($actual)) throw new UploadException('current_changed', 'publish', true);
         return ['receipt' => VerifiedRead::encode($receipt), 'value' => $value];
     }
 
@@ -221,25 +296,34 @@ final class AssetPublisher
         return VerifiedRead::receipt($ref['receipt']);
     }
 
-    private function loadVersion(string $asset, string $version, array $ref, ?TransferControl $control): VersionSession
+    private function loadVersion(string $asset, string $version, array $ref, ?TransferControl $control, bool $requireCoverage = false): VersionSession
     {
+        $control?->guard('asset_verify');
         $target = $this->target(self::prefix($asset, $version).'manifest.json');
         $receipt = $this->manifestReceipt($ref);
         $body = VerifiedRead::json(VerifiedRead::text($this->storage, $target, $receipt, AssetManifest::MAX_BYTES, $ref['sha256'], $control));
-        if (($body['schema'] ?? null) !== 'f25-asset/1' || ($body['asset'] ?? null) !== $asset
+        if (($body['asset'] ?? null) !== $asset
             || ($body['version'] ?? null) !== $version || ($body['entry'] ?? null) !== 'master.m3u8'
-            || ($body['validation'] ?? null) !== 'f24/1' || !VerifiedRead::digest($body['source'] ?? null)
+            || !VerifiedRead::digest($body['source'] ?? null)
             || !is_array($body['files'] ?? null) || count($body['files']) > AssetManifest::MAX_OBJECTS) {
             throw new UploadException('invalid_manifest', 'read');
         }
         if (!is_array($body['timingUs'] ?? null)) throw new UploadException('invalid_manifest', 'read');
-        self::validateFiles($body['files'], $body['timingUs']);
+        if (($body['schema'] ?? null) === 'f25-asset/1' && ($body['validation'] ?? null) === 'f24/1') {
+            if ($requireCoverage) throw new UploadException('media_coverage_required', 'publish');
+            self::validateFiles($body['files'], $body['timingUs']);
+        } else {
+            AssetManifest::validate($body, true);
+        }
         $control?->guard('asset_verify');
-        if (!$receipt->matches($this->storage->head($target))) throw new UploadException('conflict', 'asset_verify');
+        $actual = $this->storage->head($target);
+        $control?->guard('asset_verify');
+        if (!$receipt->matches($actual)) throw new UploadException('conflict', 'asset_verify');
         return new VersionSession($this->storage, $this->bucket, $body, $ref);
     }
 
-    private static function validateFiles(array $files, array $timing): void
+    /** @internal */
+    public static function validateFiles(array $files, array $timing, bool $remote = true): void
     {
         $bad = static function (): void { throw new UploadException('invalid_manifest', 'read'); };
         $variants = $files['master.m3u8']['refs'] ?? null;
@@ -269,12 +353,14 @@ final class AssetPublisher
         $total = 0;
         foreach ($paths as $path => $type) {
             $entry = $files[$path] ?? [];
-            if (($entry['type'] ?? null) !== $type || !VerifiedRead::digest($entry['sha256'] ?? null)
+            $fields = ['bytes', 'sha256', 'type', 'refs', 'mime'];
+            if ($remote) $fields[] = 'receipt';
+            if (!is_array($entry) || array_keys($entry) !== $fields || $entry['type'] !== $type || !VerifiedRead::digest($entry['sha256'])
                 || ($entry['mime'] ?? null) !== AssetManifest::mime($type)
                 || ($type !== 'playlist' && ($entry['refs'] ?? null) !== [])
-                || !is_array($entry['receipt'] ?? null) || !is_int($entry['bytes'] ?? null)
+                || !is_int($entry['bytes'] ?? null)
                 || $entry['bytes'] < 1 || $entry['bytes'] > AssetManifest::MAX_OBJECT_BYTES
-                || VerifiedRead::receipt($entry['receipt'])->bytes() !== $entry['bytes']) $bad();
+                || ($remote && (!is_array($entry['receipt']) || VerifiedRead::receipt($entry['receipt'])->bytes() !== $entry['bytes']))) $bad();
             $total += $entry['bytes'];
             if ($total > AssetManifest::MAX_MEDIA_BYTES) $bad();
         }

@@ -17,6 +17,7 @@ final class VersionSession
     public function version(): string { return $this->manifest['version']; }
     public function files(): array { return array_keys($this->manifest['files']); }
     public function entry(): string { return $this->manifest['entry']; }
+    public function hasMediaCoverage(): bool { return $this->manifest['schema'] === 'f25-asset/2'; }
 
     /** Stream and verify the entire object. Consumers must discard output if this call throws. */
     public function read(string $path, \Closure $consume, ?TransferControl $control = null): void
@@ -38,10 +39,13 @@ final class VersionSession
     public function assertCurrentObjects(?TransferControl $control = null, bool $readback = false): void
     {
         foreach ($this->files() as $path) {
+            $control?->guard('asset_verify');
             [$target, $receipt] = $this->object($path);
             if ($readback) $this->read($path, static function (): void {}, $control);
             $control?->guard('asset_verify');
-            if (!$receipt->matches($this->storage->head($target))) throw new UploadException('conflict', 'asset_verify');
+            $actual = $this->storage->head($target);
+            $control?->guard('asset_verify');
+            if (!$receipt->matches($actual)) throw new UploadException('conflict', 'asset_verify');
         }
     }
 

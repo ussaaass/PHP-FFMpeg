@@ -6,6 +6,8 @@ namespace Tests\FFMpeg\Functional;
 
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Process\Process;
+use FFMpeg\Format\Hls\Workflow\WorkflowCheckpoint;
+use FFMpeg\Storage\AssetManifest;
 
 final class WorkflowIntegrityTest extends TestCase
 {
@@ -160,9 +162,26 @@ SH
                 array_push($args, '-t', (string) ($frames / 25), '-c:v', 'libx264', '-movflags', '+faststart', $dir.'/input.mp4');
                 (new Process($args))->mustRun();
                 $entry = dirname(__DIR__, 3).'/experiments/f24/recovery.php';
+                $key = bin2hex(random_bytes(32));
                 $start = new Process([PHP_BINARY, $entry, $dir, 'start'], null,
-                    ['F24_KEY' => bin2hex(random_bytes(32)), 'F24_LADDER' => 'one']);
+                    ['F24_KEY' => $key, 'F24_LADDER' => 'one']);
                 self::assertSame(0, $start->run(), $start->getOutput());
+                $checkpoint = new WorkflowCheckpoint($dir.'/private', 'demo', $key);
+                $asset = AssetManifest::fromWorkflow(realpath($dir.'/published'), $checkpoint, 'demo', $name);
+                $coverage = $asset->body()['coverage'];
+                self::assertSame('f24-coverage/1', $coverage['schema']);
+                self::assertSame(hash_file('sha256', $dir.'/input.mp4'), $coverage['source']);
+                self::assertSame($frames, $coverage['video']['frames']);
+                self::assertSame($frames, $coverage['tracks']['vlow']['video']['frames']);
+                if ($name === 'short') {
+                    self::assertNull($coverage['audio']);
+                } else {
+                    self::assertGreaterThan(0, $coverage['video']['first']);
+                    self::assertGreaterThan(0, $coverage['audio']['samples']);
+                }
+                $sealed = $asset->seal($key);
+                $checkpoint->cleanup();
+                self::assertSame($asset->body(), AssetManifest::restore($sealed, $key)->body());
                 $playlist = $dir.'/published/vlow/index.m3u8';
                 self::assertStringContainsString($name === 'short' ? '#EXT-X-TARGETDURATION:1' : '#EXTINF:0.040000,', file_get_contents($playlist));
                 $probe = new Process(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-count_frames', '-show_entries',

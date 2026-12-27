@@ -75,6 +75,7 @@ final class UploadSource
             if (!@fflush($body) || !rewind($body)) {
                 throw new UploadException('spool_io', 'source');
             }
+            $this->control?->guard('source');
             return $body;
         } catch (\Throwable $error) {
             fclose($body);

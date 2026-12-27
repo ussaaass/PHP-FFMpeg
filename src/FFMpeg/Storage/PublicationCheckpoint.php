@@ -68,12 +68,14 @@ final class PublicationCheckpoint
         } finally {
             fclose($file);
         }
-        if (!is_string($text) || strlen($text) > 32768 || ($text[64] ?? '') !== "\n"
-            || !hash_equals(substr($text, 0, 64), $this->mac(substr($text, 65)))) {
+        if (!is_string($text) || strlen($text) > 32768 || ($text[64] ?? '') !== "\n") {
             throw new UploadException('invalid_checkpoint', 'publish');
         }
-        $state = json_decode(substr($text, 65), true, 16);
-        if (!is_array($state) || ($state['schema'] ?? null) !== 'f25-publication/1') {
+        $json = substr($text, 65);
+        $state = json_decode($json, true, 16);
+        $schema = $state['schema'] ?? null;
+        if (!in_array($schema, ['f25-publication/1', 'f25-publication/2'], true)
+            || !hash_equals(substr($text, 0, 64), $this->mac($json, $schema))) {
             throw new UploadException('invalid_checkpoint', 'publish');
         }
         return $state;
@@ -85,7 +87,7 @@ final class PublicationCheckpoint
         if (!$this->locked) throw new \LogicException('Publication lock required.');
         $this->checkDirectory();
         $json = json_encode($state, JSON_THROW_ON_ERROR);
-        $text = $this->mac($json)."\n".$json;
+        $text = $this->mac($json, 'f25-publication/2')."\n".$json;
         $path = $this->base.'.tmp-'.bin2hex(random_bytes(12));
         $file = strlen($text) <= 32768 ? @fopen($path, 'xb') : false;
         if (!$file) throw new UploadException('checkpoint_io', 'publish');
@@ -98,9 +100,9 @@ final class PublicationCheckpoint
         }
     }
 
-    private function mac(string $json): string
+    private function mac(string $json, string $schema): string
     {
-        return hash_hmac('sha256', "php-ffmpeg:f25-publication/1\0".basename($this->base)."\0".$json, $this->key);
+        return hash_hmac('sha256', 'php-ffmpeg:'.$schema."\0".basename($this->base)."\0".$json, $this->key);
     }
 
     private function checkDirectory(): void

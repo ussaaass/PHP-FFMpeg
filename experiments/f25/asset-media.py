@@ -57,7 +57,7 @@ try:
     first = pointer()
     assert finish(start('V2',fault='bad-seal'),10)['reason']=='invalid_asset'
     assert pointer()==first
-    old = start('V1','session')
+    old = start('V1','session',fault='late-cancel')
     barrier('V1','opened',old)
     for relative in ['master.m3u8','vlow/index.m3u8','vlow/init_low.mp4','vlow/segment_00000.m4s']:
         file = root/'V2'/'published'/relative
@@ -94,10 +94,14 @@ try:
     assert pointer()==first
     assert finish(start('V2',fault='cancel-before-pointer'),10)['reason']=='cancelled'
     assert pointer()==first
+    for fault, stage in [('asset-head-deadline', 'asset_verify'), ('manifest-deadline', 'asset_verify'), ('before-deadline', 'publish_commit')]:
+        error = finish(start('V2',fault=fault),10)
+        assert error['reason']=='deadline' and error['stage']==stage and pointer()==first
     assert finish(start('V2',fault='replaced'),10)['reason']=='conflict'
     assert pointer()==first
-    assert finish(start('V2',fault='late-cancel'))['status']=='published'
-    assert (root/'V2'/'cancelled').exists()
+    late = finish(start('V2',fault='lost-deadline'))
+    assert late['status']=='published' and late['controlOutcome']=='deadline' and late['percent'] is None
+    assert finish(start('V2'))['status']=='published'
     assert finish(start('V1'))['status']=='superseded'
     second = start('V2','session')
     barrier('V2','opened',second)
@@ -119,6 +123,7 @@ try:
         if name == 'V1':
             rolled = restored['rollback']
             assert rolled['status']=='published' and rolled['version']=='V1' and rolled['revision']==4
+            assert (root/'V1'/'cancelled').exists()
             assert pointer()!=first and json.loads(pointer()[1])['ETag']!=json.loads(first[1])['ETag']
         for playlist in sorted((root/name/'restore-media').glob('v*/index.m3u8')):
             probe = subprocess.check_output(['ffprobe','-v','error','-count_frames','-show_entries','stream=codec_type,nb_read_frames,width,height','-of','json',playlist])

@@ -30,6 +30,7 @@ $handler = static function ($request) use ($dir, $mode, &$trace, &$signal, &$clo
         $headers = ['ETag' => '"fixture"', 'x-amz-version-id' => '1', 'Content-Length' => (string) strlen($body),
             'x-amz-meta-ffmpeg-upload' => $request->getHeaderLine('x-amz-meta-ffmpeg-upload')];
         file_put_contents($dir.'/headers', json_encode($headers));
+        if ($mode === 'put') usleep(280000);
         return new FulfilledPromise(new Response(200, array_diff_key($headers, ['Content-Length' => 1])));
     }
     if (!file_exists($file)) return new FulfilledPromise(new Response(404));
@@ -46,16 +47,18 @@ $handler = static function ($request) use ($dir, $mode, &$trace, &$signal, &$clo
     if ($method !== 'HEAD') throw new LogicException('method');
     if (count($trace) === 5) {
         if (in_array($mode, ['cancelled', 'paused'], true)) $signal = $mode;
-        elseif ($mode !== 'get') usleep(280000);
+        elseif (!in_array($mode, ['get', 'observer'], true)) usleep(280000);
     }
     return new FulfilledPromise(new Response(200, $headers));
 };
 $client = new S3Client(['version' => 'latest', 'region' => 'us-east-1', 'endpoint' => 'https://example.invalid',
     'use_path_style_endpoint' => true, 'retries' => 0, 'credentials' => false, 'http_handler' => $handler]);
 $uploader = new MultipartUploader(new S3ObjectStorage($client, 'fixture', true));
-$control = new TransferControl(static function () use (&$signal) { return $signal; }, $mode === 'overall' || $mode === 'get' ? 0.15 : null,
-    static function ($event) use (&$progress) { $progress[] = [$event['stage'], $event['percent'], $event['elapsedSeconds']]; },
-    $mode === 'stage' ? ['verify' => 0.15] : [], $mode === 'object' ? 0.15 : null);
+$control = new TransferControl(static function () use (&$signal) { return $signal; }, in_array($mode, ['overall', 'get', 'put'], true) ? 0.15 : null,
+    static function ($event) use (&$progress, $mode) {
+        if ($mode === 'observer' && $event['percent'] === 100) throw new RuntimeException('fixture observer');
+        $progress[] = [$event['stage'], $event['percent'], $event['elapsedSeconds']];
+    }, $mode === 'stage' ? ['verify' => 0.15] : ($mode === 'request' ? ['request' => 0.15] : []), $mode === 'object' ? 0.15 : null);
 if ($mode === 'object') $control = $control->forObject();
 $reason = null;
 try {
@@ -67,6 +70,11 @@ $state = $job->status()->state();
 $elapsed = $control->elapsed();
 echo json_encode(['pid' => getmypid()] + compact('mode', 'reason', 'trace', 'state', 'progress', 'elapsed', 'closed'))."\n";
 $expected = $resume ? null : (in_array($mode, ['cancelled', 'paused'], true) ? $mode : 'deadline');
-if ($reason !== $expected || $closed !== 1 || $state !== ($resume ? 'verified' : 'verifying')
+$expectedTrace = $resume ? ['HEAD', 'GET', 'HEAD'] : ['HEAD', 'PUT', 'HEAD', 'GET', 'HEAD'];
+if ($mode === 'get') array_pop($expectedTrace);
+if ($mode === 'put') $expectedTrace = ['HEAD', 'PUT'];
+if ($mode === 'observer') $expected = 'observer_failed';
+if ($reason !== $expected || $closed !== ($mode === 'put' ? 0 : 1)
+    || $state !== ($resume || $mode === 'observer' ? 'verified' : 'verifying')
     || in_array(100, array_column($progress, 1), true) !== $resume
-    || $trace !== ($resume ? ['HEAD', 'GET', 'HEAD'] : ($mode === 'get' ? ['HEAD', 'PUT', 'HEAD', 'GET'] : ['HEAD', 'PUT', 'HEAD', 'GET', 'HEAD']))) exit(1);
+    || $trace !== $expectedTrace) exit(1);

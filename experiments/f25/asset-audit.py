@@ -35,6 +35,11 @@ def audit_version(version):
     manifest = json.loads(stored(prefix + 'manifest.json').read_text())
     assert manifest['asset'] == 'demo' and manifest['version'] == version
     assert manifest['source'] == digest(root / version / 'input.mp4')
+    assert manifest['schema'] == 'f25-asset/2' and manifest['validation'] == 'f24-coverage/1'
+    coverage = manifest['coverage']
+    assert coverage['source'] == manifest['source'] and coverage['video']['frames'] == 750 and coverage['audio']['samples'] > 0
+    assert list(coverage['tracks']) == ['vlow', 'vmid', 'vhigh']
+    assert all(track['video']['frames'] == 750 and track['audio']['samples'] > 0 for track in coverage['tracks'].values())
     files = manifest['files']
     assert set(files) == {p.relative_to(source).as_posix() for p in source.rglob('*') if p.is_file()}
     for name, entry in files.items():

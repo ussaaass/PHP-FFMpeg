@@ -374,7 +374,7 @@ final class WorkflowRunner
                     if ($sourcePath !== $firstInput->value() && dirname($sourcePath) === $clearStage) {
                         WorkflowCheckpoint::check(!is_link($sourcePath) && is_file($sourcePath) && unlink($sourcePath));
                     }
-                    $checkpoint->publish($clearStage);
+                    $checkpoint->publish($clearStage, $this->coverage);
                 } elseif (!rename($clearStage, $directory)) { throw new \RuntimeException('Unable to atomically publish the HLS output directory.'); }
                 $published = true;
                 $master = $directory . substr($master, strlen($clearStage));

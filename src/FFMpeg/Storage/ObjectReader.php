@@ -64,6 +64,7 @@ final class ObjectReader
                     if ($requireCurrent) {
                         $this->checkCurrent($target, $expected, $metrics);
                     }
+                    $control?->guard('range');
                     break;
                 } catch (UploadException $error) {
                     if (!$error->retryable() || $attempt >= $this->maxRetries) {
@@ -73,6 +74,7 @@ final class ObjectReader
                 }
             }
             $metrics['validatedBytes'] = $seen;
+            $control?->guard('range_delivery');
             $control?->report($metrics + ['scope' => 'range', 'stage' => 'range_delivery', 'plannedBytes' => $seen, 'percent' => 0]);
             if (!rewind($file)) {
                 throw new UploadException('spool_failure', 'range');
@@ -85,12 +87,14 @@ final class ObjectReader
                 }
                 $continue = $consume($chunk);
                 $metrics['deliveredBytes'] += strlen($chunk);
+                $control?->guard('range_delivery');
                 if ($continue === false) {
                     return $metrics;
                 }
             }
             $metrics['complete'] = true;
             $control?->report($metrics + ['scope' => 'range', 'stage' => 'complete', 'plannedBytes' => $seen, 'percent' => 100]);
+            $control?->checkTime('range_delivery');
             return $metrics;
         } catch (UploadException $error) {
             throw $error->withMetrics($metrics);

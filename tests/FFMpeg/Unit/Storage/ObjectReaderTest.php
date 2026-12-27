@@ -57,6 +57,33 @@ final class ObjectReaderTest extends TestCase
         }
     }
 
+    /** @dataProvider rangeDeadlines */
+    public function testDeadlineAtDeliveryBoundary(bool $insideConsumer): void
+    {
+        $now = 0;
+        $progress = [];
+        $control = new TransferControl(seconds: 1, observe: static function ($event) use (&$progress): void {
+            $progress[] = $event['percent'];
+        }, clock: static function () use (&$now): int { return $now; });
+        $storage = $this->createMock(RangeObjectStorage::class);
+        $storage->expects(self::once())->method('readRange')->willReturnCallback(
+            static function ($target, $receipt, $range, $consume) use (&$now, $insideConsumer): void {
+                $consume('B');
+                if (!$insideConsumer) $now = 1000000000;
+            });
+        try {
+            (new ObjectReader($storage))->read(new ObjectTarget('test-bucket', 'sample'), new ObjectReceipt(2, '"sample"', '1', null),
+                new ObjectRange(1, 1), static function () use (&$now): void { $now = 1000000000; }, $control);
+            self::fail('Deadline ignored');
+        } catch (UploadException $error) {
+            self::assertSame('deadline', $error->reason());
+            self::assertSame($insideConsumer ? 1 : 0, $error->metrics()['deliveredBytes']);
+            self::assertNotContains(100, $progress);
+        }
+    }
+
+    public static function rangeDeadlines(): array { return [[false], [true]]; }
+
     public function testStopAcknowledgesExactlyOneChunk(): void
     {
         $storage = $this->createMock(RangeObjectStorage::class);

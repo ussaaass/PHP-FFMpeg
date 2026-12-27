@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import sys
 
-sdk, historical, original, destination = sys.argv[1:]
+sdk, historical, original, destination, *baseline_storage = sys.argv[1:]
 root = Path(destination).resolve()
 root.mkdir(mode=0o700)
 store = root / 'store'
@@ -35,7 +35,8 @@ require getcwd().'/experiments/f24/recovery.php';
 def run(args, expected=0, **options):
     child = subprocess.run(args, env=dict(env, **options), capture_output=True)
     result = json.loads(child.stdout)
-    print(json.dumps(result), flush=True)
+    summary = {key: value for key, value in result.items() if key not in ('tracks', 'files', 'deleted')}
+    print(json.dumps(summary), flush=True)
     assert child.returncode == expected, (args, result, child.stderr[-1000:])
     return result
 
@@ -89,3 +90,94 @@ for file in [bad/'input.mp4', *sorted((bad/'published').glob('v*/index.m3u8'))]:
     assert int(probe['streams'][0]['nb_read_frames']) == (750 if file.name == 'input.mp4' else 100)
     assert float(probe['format']['duration']) == (30 if file.name == 'input.mp4' else 4)
 reject(bad)
+complete = encode('LegacyComplete', True)
+reject(complete)
+source_file = complete/'input.mp4'
+parked = complete/'original.mp4'
+source_file.rename(parked)
+reject(complete)
+shutil.copyfile(parked, source_file)
+with source_file.open('r+b') as stream:
+    byte = stream.read(1)
+    stream.seek(0)
+    stream.write(bytes([byte[0] ^ 255]))
+assert source_file.stat().st_size == parked.stat().st_size and digest(source_file) != digest(parked)
+reject(complete)
+parked.replace(source_file)
+for name, trim, fault in [('ShortVideo', 'mid', 'video'), ('ShortAudio', 'mid', 'audio'), ('AllShortAudio', 'all', 'audio')]:
+    encode(name, False, trim, fault, 1)
+
+normal = encode('V1', False)
+worker = ['php', 'experiments/f25/asset-worker.php', sdk, root]
+assert run([*worker, 'publish', 'V1', 'seal-only'])['status'] == 'sealed'
+run(['php', 'experiments/f24/recovery.php', normal, 'cleanup'])
+session = None
+if baseline_storage:
+    old_worker = root/'old-storage.php'
+    old_worker.write_text(r'''<?php
+require getcwd().'/vendor/autoload.php';
+foreach (['AssetManifest', 'AssetPublisher', 'PublicationCheckpoint'] as $name) {
+    require getenv('F25_OLD').'/'.$name.'.php';
+}
+require getcwd().'/experiments/f25/asset-worker.php';
+''')
+    old = ['php', old_worker, sdk, root]
+    baseline_env = {'F25_OLD': str(Path(baseline_storage[0]).resolve())}
+    trace = root/'trace.ndjson'
+    journal = bad/'jobs/publication-publish.json'
+
+    def check_intent(intent, finding, remote_reads):
+        previous = snapshot(bad), snapshot(store)
+        length = trace.stat().st_size
+        error = run([*worker, 'publish-against-legacy', 'V2', 'normal'], 10)
+        diagnosis = run([*worker, 'inspect-legacy', 'V2', 'normal'])
+        assert error['reason'] == 'media_coverage_required' and error['diagnosis']['status'] == finding
+        assert diagnosis['intent'] == intent and diagnosis['status'] == finding and diagnosis['percent'] is None
+        assert previous == (snapshot(bad), snapshot(store))
+        with trace.open() as stream:
+            stream.seek(length)
+            requests = [json.loads(line) for line in stream]
+        assert len(requests) == remote_reads and all(row['method'] in ('HEAD', 'GET') for row in requests)
+
+    assert run([*old, 'publish', 'V2', 'seal-only'], **baseline_env)['status'] == 'sealed'
+    assert run([*worker, 'resume-sealed', 'V2', 'normal'], 10)['reason'] == 'media_coverage_required'
+    interrupted = subprocess.run([*old, 'publish', 'V2', 'interrupt'], env=dict(env, **baseline_env))
+    assert interrupted.returncode == 71 and journal.is_file()
+    check_intent('building', 'not_submitted', 0)
+    assert run([*old, 'publish', 'V2', 'pause-before-pointer'], 10, **baseline_env)['reason'] == 'paused'
+    check_intent('prepared', 'not_submitted', 0)
+    assert run([*old, 'publish', 'V2', 'lost-before-write'], **baseline_env)['status'] == 'publication_unknown'
+    check_intent('attempted', 'publication_unknown', 2)
+    assert run([*old, 'publish', 'V2', 'normal'], **baseline_env)['status'] == 'published'
+    check_intent('published', 'current', 6)
+    length = trace.stat().st_size
+    assert run([*worker, 'rollback-current', 'V2', 'normal'], 10)['reason'] == 'media_coverage_required'
+    assert not (bad/'jobs/publication-rollback.json').exists()
+    with trace.open() as stream:
+        stream.seek(length)
+        assert all(json.loads(line)['method'] in ('HEAD', 'GET') for line in stream)
+    session = subprocess.Popen([*worker, 'session', 'V2', 'normal'], env=env, stdout=subprocess.PIPE)
+
+try:
+    if session:
+        from time import monotonic, sleep
+        until = monotonic() + 10
+        while not (bad/'opened').exists():
+            assert session.poll() is None and monotonic() < until
+            sleep(.01)
+    baseline = run([*worker, 'resume-sealed', 'V1', 'late-deadline'])
+    assert baseline['status'] == 'published' and baseline['controlOutcome'] == 'deadline' and baseline['percent'] is None
+    if session:
+        check_intent('published', 'superseded', 6)
+        (bad/'restore').touch()
+        output, _ = session.communicate(timeout=30)
+        result = json.loads(output)
+        assert session.returncode == 0 and result['objects'] == 13 and result['ranges'] > 0
+        print(json.dumps(result), flush=True)
+finally:
+    if session and session.poll() is None:
+        session.terminate()
+        session.communicate(timeout=10)
+if not baseline_storage:
+    reject(bad)
+assert run([*worker, 'open', 'V1', 'normal'])['version'] == 'V1'
