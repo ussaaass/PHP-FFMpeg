@@ -353,6 +353,7 @@ final class WorkflowRunner
                 foreach ($result->getSegments() as $segment) { $keyIds[] = $segment['keyId']; }
             } else {
                 if ($checkpoint) {
+                    $checkpoint->stage('publish_prepare');
                     clearstatcache();
                     WorkflowCheckpoint::check($checkpoint->status()['identity'] === $this->workflowIdentity($firstInput->value(), $output));
                     if ($sourcePath !== $firstInput->value() && dirname($sourcePath) === $clearStage) {

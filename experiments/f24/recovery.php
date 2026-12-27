@@ -43,8 +43,14 @@ $signal = static function () use ($dir) {
     if (is_file($dir.'/pause')) return 'pause';
     return null;
 };
-$observer = static function (array $event) use ($dir) {
+$cancelPercent = getenv('F24_CANCEL_PERCENT');
+$observer = static function (array $event) use ($dir, $cancelPercent) {
+    if ($event['stage'] === 'publish_prepare' && $event['status'] === 'running' && getenv('F24_EXPIRE_PREPARE') === 'yes') {
+        usleep(2200000);
+    }
     if ($event['status'] === 'running' && $event['stage'] === getenv('F24_PAUSE_AT')) touch($dir.'/pause');
+    if ($cancelPercent !== false && $event['stage'] === 'encode:high' && $event['status'] === 'running'
+        && $event['renditionPercent'] >= (float) $cancelPercent) touch($dir.'/cancel');
     if ($event['stage'] === getenv('F24_BREAK') && $event['status'] === 'publishing') {
         if (getenv('F24_HOLD') === 'yes') {
             touch($dir.'/ready');
@@ -63,7 +69,8 @@ $observer = static function (array $event) use ($dir) {
     }
     if (getenv('F24_EVENTS') === 'yes') fwrite(STDERR, json_encode($event, JSON_THROW_ON_ERROR)."\n");
 };
-$control = new WorkflowControl($observer, $signal);
+$control = new WorkflowControl($observer, $signal, interval: $cancelPercent === false ? 0.2 : 0.0,
+    stageTimeout: getenv('F24_EXPIRE_PREPARE') === 'yes' ? 2.0 : null);
 try {
     if ($argv[2] === 'default') (new WorkflowRunner())->execute($plan, $report);
     else (new WorkflowRunner())->executeResumable($plan, $checkpoint, $argv[2] === 'resume', $report, $control);
@@ -77,5 +84,6 @@ try {
 }
 $state = $checkpoint->status();
 echo json_encode(['pid' => getmypid(), 'code' => $code, 'status' => $state['status'] ?? null, 'stage' => $state['stage'] ?? null,
-    'attempt' => $state['attempt'] ?? null, 'reused' => $state['reused'] ?? [], 'report' => $report], JSON_THROW_ON_ERROR), "\n";
+    'attempt' => $state['attempt'] ?? null, 'reused' => $state['reused'] ?? [], 'report' => $report,
+    'phpPeakBytes' => memory_get_peak_usage(true)], JSON_THROW_ON_ERROR), "\n";
 exit($code);

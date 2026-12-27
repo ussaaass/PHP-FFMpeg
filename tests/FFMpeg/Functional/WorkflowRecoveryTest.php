@@ -19,13 +19,31 @@ final class WorkflowRecoveryTest extends TestCase
         try {
             (new Process(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=25',
                 '-t', '3', '-c:v', 'libx264', '-movflags', '+faststart', $root.'/source.mp4']))->mustRun();
-            foreach (['publish', 'published', 'write'] as $boundary) {
+            foreach (['publish_prepare', 'publish', 'published', 'write'] as $boundary) {
                 $dir = $root.'/'.$boundary;
                 mkdir($dir, 0700);
                 mkdir($dir.'/private', 0700);
                 copy($root.'/source.mp4', $dir.'/input.mp4');
                 $process = static fn ($mode, $env = []) => new Process([PHP_BINARY, $entry, $dir, $mode], null,
                     $env + ['F24_KEY' => $key, 'F24_BREAK' => false, 'F24_HOLD' => false]);
+                if ($boundary === 'publish_prepare') {
+                    $expired = $process('start', ['F24_EXPIRE_PREPARE' => 'yes', 'F24_EVENTS' => 'yes']);
+                    self::assertSame(1, $expired->run());
+                    $events = array_map(static fn ($line) => json_decode($line, true, 32, JSON_THROW_ON_ERROR),
+                        explode("\n", trim($expired->getErrorOutput())));
+                    $terminal = end($events);
+                    self::assertSame('timed_out', $terminal['status']);
+                    self::assertSame('stage_timeout', $terminal['reason']);
+                    self::assertSame('publish_prepare', $terminal['stage']);
+                    self::assertNull($terminal['etaSeconds']);
+                    self::assertLessThan(100.0, $terminal['percent']);
+                    self::assertDirectoryDoesNotExist($dir.'/published');
+                    $resume = $process('resume', ['F24_EVENTS' => 'yes']);
+                    $resume->mustRun();
+                    self::assertSame(['low', 'high'], json_decode($resume->getOutput(), true, 32, JSON_THROW_ON_ERROR)['reused']);
+                    self::assertStringNotContainsString('encode:', $resume->getErrorOutput());
+                    continue;
+                }
                 $snapshot = static fn () => json_decode($process('status')->mustRun()->getOutput(), true, 32, JSON_THROW_ON_ERROR);
                 if ($boundary === 'write') {
                     $write = $process('start', ['F24_BREAK' => 'published', 'F24_WRITE_FAILURE' => 'yes']);
