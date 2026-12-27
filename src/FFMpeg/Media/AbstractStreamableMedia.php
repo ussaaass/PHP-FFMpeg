@@ -13,10 +13,32 @@ namespace FFMpeg\Media;
 
 use FFMpeg\FFProbe\DataMapping\Format;
 use FFMpeg\FFProbe\DataMapping\StreamCollection;
+use FFMpeg\Metadata\MetadataPolicy;
+use FFMpeg\Metadata\MetadataReport;
+use FFMpeg\Metadata\MetadataSanitizer;
 
 abstract class AbstractStreamableMedia extends AbstractMediaType
 {
     private $streams;
+
+    public function inspectMetadata(?MetadataPolicy $policy = null): MetadataReport
+    {
+        return $this->metadataSanitizer()->inspect($this->pathfile, $policy);
+    }
+
+    public function sanitizeMetadata(string $target, ?MetadataPolicy $policy = null): MetadataReport
+    {
+        return $this->metadataSanitizer()->sanitize($this->pathfile, $target, $policy);
+    }
+
+    private function metadataSanitizer(): MetadataSanitizer
+    {
+        return new MetadataSanitizer(
+            $this->driver->getProcessBuilderFactory()->getBinary(),
+            $this->ffprobe->getFFProbeDriver()->getProcessBuilderFactory()->getBinary(),
+            (float) $this->driver->getConfiguration()->get('timeout', 300)
+        );
+    }
 
     /**
      * @return StreamCollection
