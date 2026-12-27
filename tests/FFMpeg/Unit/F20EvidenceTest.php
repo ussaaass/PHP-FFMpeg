@@ -272,7 +272,7 @@ final class F20EvidenceTest extends TestCase
         yield 'invalid color type' => ['hardware_required', 'color_transfer', true];
     }
 
-    #[\PHPUnit\Framework\Attributes\DataProvider('conflictingColors')]
+    /** @dataProvider conflictingColors */
     public function testConflictingColor(string $mode, string $field, mixed $value): void
     {
         $row = self::observed($mode);
@@ -315,7 +315,7 @@ final class F20EvidenceTest extends TestCase
             'quality.overall.ssim.mean' => '0.99', 'quality.format.height' => 720] as $key => $value) yield 'row '.$key => [2, $key, $value];
     }
 
-    #[\PHPUnit\Framework\Attributes\DataProvider('corruptions')]
+    /** @dataProvider corruptions */
     public function testRejectsContradictoryEvidence(int $index, string $path, mixed $value): void
     {
         $rows = self::report();

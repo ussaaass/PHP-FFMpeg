@@ -20,7 +20,7 @@ function frozen(string $path): array
     $before = hash_file('sha256', $path);
     $rows = [];
     foreach (new SplFileObject($path, 'rb') as $line) {
-        if ($line === '') continue;
+        if ($line === false || $line === '') continue;
         if (!str_ends_with($line, "\n")) throw new UnexpectedValueException('unterminated_record');
         $row = json_decode($line, true, 100, JSON_THROW_ON_ERROR);
         if (!is_array($row)) throw new UnexpectedValueException('invalid_record');
