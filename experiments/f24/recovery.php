@@ -9,7 +9,7 @@ use FFMpeg\Format\Hls\RunReport;
 require dirname(__DIR__, 2).'/vendor/autoload.php';
 
 // Private test workspace only. 仅使用独立测试目录。
-if ($argc !== 3 || !in_array($argv[2], ['start', 'resume', 'status'], true)) exit(2);
+if ($argc !== 3 || !in_array($argv[2], ['start', 'resume', 'status', 'default', 'previewCleanup', 'cleanup', 'abandon'], true)) exit(2);
 $dir = realpath($argv[1]);
 if (!$dir || !is_dir($dir.'/private')) exit(2);
 $key = getenv('F24_KEY');
@@ -21,9 +21,20 @@ if ($argv[2] === 'status') {
     echo json_encode($checkpoint->status(), JSON_THROW_ON_ERROR), "\n";
     exit;
 }
+if (in_array($argv[2], ['previewCleanup', 'cleanup', 'abandon'], true)) {
+    $summary = $checkpoint->{$argv[2]}();
+    echo json_encode($summary, JSON_THROW_ON_ERROR), "\n";
+    exit;
+}
 $output = HlsOutput::create(ContainerPath::from($dir.'/published'))
     ->rendition(Rendition::create(RenditionId::named('low'), 320, 180, 300000))
     ->rendition(Rendition::create(RenditionId::named('high'), 640, 360, 750000));
+if (getenv('F24_LADDER') === 'three') {
+    $output = HlsOutput::create(ContainerPath::from($dir.'/published'))
+        ->rendition(Rendition::create(RenditionId::named('low'), 640, 360, 700000))
+        ->rendition(Rendition::create(RenditionId::named('mid'), 960, 540, 1500000))
+        ->rendition(Rendition::create(RenditionId::named('high'), 1280, 720, 3000000));
+}
 $plan = WorkflowPlan::create()->input(InputId::named('source'), ContainerPath::from($dir.'/input.mp4'))->output($output);
 $report = new RunReport();
 $signal = static function () use ($dir) {
@@ -33,6 +44,7 @@ $signal = static function () use ($dir) {
     return null;
 };
 $observer = static function (array $event) use ($dir) {
+    if ($event['status'] === 'running' && $event['stage'] === getenv('F24_PAUSE_AT')) touch($dir.'/pause');
     if ($event['stage'] === getenv('F24_BREAK') && $event['status'] === 'publishing') {
         if (getenv('F24_HOLD') === 'yes') {
             touch($dir.'/ready');
@@ -53,7 +65,8 @@ $observer = static function (array $event) use ($dir) {
 };
 $control = new WorkflowControl($observer, $signal);
 try {
-    (new WorkflowRunner())->executeResumable($plan, $checkpoint, $argv[2] === 'resume', $report, $control);
+    if ($argv[2] === 'default') (new WorkflowRunner())->execute($plan, $report);
+    else (new WorkflowRunner())->executeResumable($plan, $checkpoint, $argv[2] === 'resume', $report, $control);
     $code = 0;
 } catch (Throwable $error) {
     if (getenv('F24_WRITE_FAILURE') === 'yes') {
