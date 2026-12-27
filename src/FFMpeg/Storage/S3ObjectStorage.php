@@ -1,0 +1,269 @@
+<?php
+
+declare(strict_types=1);
+
+namespace FFMpeg\Storage;
+
+use Aws\Exception\AwsException;
+use Aws\S3\S3Client;
+use GuzzleHttp\Psr7\Utils;
+use Psr\Http\Message\StreamInterface;
+
+/** Optional bridge for general-purpose S3 buckets. The caller owns credentials and client configuration. */
+final class S3ObjectStorage implements ObjectStorage
+{
+    private S3Client $client;
+    private string $identity;
+
+    public function __construct(object $client, string $scope, bool $conditionalWrites, private int $requestTimeout = 120)
+    {
+        if (!class_exists(S3Client::class)) {
+            throw new UploadException('missing_aws_sdk', 'configuration');
+        }
+        if (!$client instanceof S3Client || !$conditionalWrites || !extension_loaded('curl')
+            || !preg_match('/\A[A-Za-z0-9._-]{1,128}\z/', $scope) || $requestTimeout < 1 || $requestTimeout > 3600) {
+            throw new UploadException('unsupported_s3_configuration', 'configuration');
+        }
+        $handlers = $client->getHandlerList();
+        $api = $client->getApi();
+        if (!method_exists($handlers, 'hasMiddleware') || $handlers->hasMiddleware('retry')
+            || !$api->getOperation('CompleteMultipartUpload')->getInput()->hasMember('IfNoneMatch')
+            || !$api->getOperation('PutObject')->getInput()->hasMember('IfNoneMatch')
+            || !$api->getOperation('UploadPart')->getOutput()->hasMember('ChecksumSHA256')) {
+            throw new UploadException('unsupported_s3_configuration', 'configuration');
+        }
+        $endpoint = $client->getEndpoint();
+        if (!in_array($endpoint->getScheme(), ['https', 'http'], true) || $endpoint->getHost() === ''
+            || $endpoint->getUserInfo() !== '' || $endpoint->getQuery() !== '' || $endpoint->getFragment() !== '') {
+            throw new UploadException('invalid_endpoint', 'configuration');
+        }
+        $this->client = $client;
+        $this->identity = 's3:'.hash('sha256', serialize([$scope, (string) $endpoint, $client->getRegion(),
+            $client->getConfig('use_path_style_endpoint'), $client->getConfig('use_accelerate_endpoint'),
+            $client->getConfig('use_dual_stack_endpoint'), $client->getConfig('use_fips_endpoint')]));
+    }
+
+    public function identity(): string { return $this->identity; }
+
+    public function initiate(ObjectTarget $target, string $marker): string
+    {
+        $result = $this->call('CreateMultipartUpload', $target, ['Metadata' => ['ffmpeg-upload' => $marker],
+            'ChecksumAlgorithm' => 'SHA256']);
+        if (!UploadCheckpoint::validUploadId($result['UploadId'])) {
+            throw new UploadException('invalid_response', 'initiate');
+        }
+        return $result['UploadId'];
+    }
+
+    public function uploadPart(ObjectTarget $target, string $uploadId, int $number, $body, int $bytes, string $sha256): string
+    {
+        $sum = self::encodeDigest($sha256);
+        $result = $this->send('UploadPart', $target, $body, $bytes, ['UploadId' => $uploadId, 'PartNumber' => $number,
+            'ChecksumSHA256' => $sum]);
+        if ($result['ChecksumSHA256'] !== $sum || !is_string($result['ETag']) || !StoredPart::validTag($result['ETag'])) {
+            throw new UploadException('invalid_response', 'part');
+        }
+        return $result['ETag'];
+    }
+
+    public function listParts(ObjectTarget $target, string $uploadId, ?int $after): PartPage
+    {
+        $args = ['UploadId' => $uploadId, 'MaxParts' => 1000];
+        if ($after !== null) {
+            $args['PartNumberMarker'] = (string) $after;
+        }
+        $result = $this->call('ListParts', $target, $args);
+        if (!is_bool($result['IsTruncated']) || !is_array($result['Parts'] ?? [])) {
+            throw new UploadException('invalid_response', 'list');
+        }
+        $parts = [];
+        foreach ($result['Parts'] ?? [] as $row) {
+            if (!is_array($row) || !is_int($row['PartNumber'] ?? null) || !is_string($row['ETag'] ?? null)) {
+                throw new UploadException('invalid_response', 'list');
+            }
+            $digest = null;
+            if (isset($row['ChecksumSHA256'])) {
+                $value = $row['ChecksumSHA256'];
+                $raw = is_string($value) ? base64_decode($value, true) : false;
+                if ($raw === false || strlen($raw) !== 32 || base64_encode($raw) !== $value) {
+                    throw new UploadException('invalid_response', 'list');
+                }
+                $digest = bin2hex($raw);
+            }
+            $parts[] = new StoredPart($row['PartNumber'], self::byteCount($row['Size'] ?? null, 'list'), $row['ETag'], $digest);
+        }
+        $next = $result['NextPartNumberMarker'];
+        if ($result['IsTruncated'] && !((is_string($next) || is_int($next)) && preg_match('/\A[1-9][0-9]{0,4}\z/', (string) $next))) {
+            throw new UploadException('invalid_response', 'pagination');
+        }
+        return new PartPage($parts, $result['IsTruncated'] ? (int) $next : null);
+    }
+
+    public function complete(ObjectTarget $target, string $uploadId, array $parts): void
+    {
+        $manifest = [];
+        foreach ($parts as $part) {
+            $manifest[] = ['PartNumber' => $part->number(), 'ETag' => $part->etag(),
+                'ChecksumSHA256' => self::encodeDigest($part->sha256())];
+        }
+        $result = $this->call('CompleteMultipartUpload', $target, ['UploadId' => $uploadId, 'IfNoneMatch' => '*',
+            'MultipartUpload' => ['Parts' => $manifest]]);
+        if (!is_string($result['ETag']) || !StoredPart::validTag($result['ETag'])
+            || $result['Bucket'] !== $target->bucket() || $result['Key'] !== $target->key()) {
+            throw new UploadException('invalid_response', 'complete');
+        }
+    }
+
+    public function put(ObjectTarget $target, $body, int $bytes, string $sha256, string $marker): void
+    {
+        $result = $this->send('PutObject', $target, $body, $bytes, ['IfNoneMatch' => '*',
+            'Metadata' => ['ffmpeg-upload' => $marker], 'ChecksumSHA256' => self::encodeDigest($sha256)]);
+        if (!is_string($result['ETag']) || !StoredPart::validTag($result['ETag'])) {
+            throw new UploadException('invalid_response', 'put');
+        }
+    }
+
+    public function head(ObjectTarget $target): ?ObjectReceipt
+    {
+        try {
+            return $this->receipt($this->call('HeadObject', $target));
+        } catch (UploadException $error) {
+            if ($error->reason() === 'missing_object') {
+                return null;
+            }
+            throw $error;
+        }
+    }
+
+    public function read(ObjectTarget $target, ObjectReceipt $expected, \Closure $consume): ObjectReceipt
+    {
+        $start = hrtime(true);
+        $args = ['IfMatch' => $expected->etag()];
+        if ($expected->version() !== null && $expected->version() !== 'null') {
+            $args['VersionId'] = $expected->version();
+        }
+        $result = $this->call('GetObject', $target, $args, true);
+        $body = $result['Body'];
+        if (!$body instanceof StreamInterface) {
+            throw new UploadException('invalid_response', 'verify');
+        }
+        try {
+            $actual = $this->receipt($result);
+            if ($actual != $expected || isset($result['ContentRange'])) {
+                throw new UploadException('conflict', 'verify');
+            }
+            while (!$body->eof()) {
+                if (hrtime(true) - $start >= $this->requestTimeout * 1e9) {
+                    throw new UploadException('transport_timeout', 'verify', true);
+                }
+                $chunk = $body->read(65536);
+                if ($chunk === '' && !$body->eof()) {
+                    throw new UploadException('transport_error', 'verify', true);
+                }
+                $consume($chunk);
+            }
+            if (hrtime(true) - $start >= $this->requestTimeout * 1e9) {
+                throw new UploadException('transport_timeout', 'verify', true);
+            }
+            return $actual;
+        } catch (UploadException $error) {
+            throw $error;
+        } catch (\RuntimeException $error) {
+            throw new UploadException('transport_error', 'verify', true);
+        } finally {
+            $body->close();
+        }
+    }
+
+    private function receipt(\ArrayAccess $result): ObjectReceipt
+    {
+        $version = $result['VersionId'];
+        $marker = $result['Metadata']['ffmpeg-upload'] ?? null;
+        if (!is_string($result['ETag'])
+            || ($version !== null && !is_string($version)) || ($marker !== null && !is_string($marker))) {
+            throw new UploadException('invalid_response', 'verify');
+        }
+        return new ObjectReceipt(self::byteCount($result['ContentLength'], 'verify'), $result['ETag'], $version, $marker);
+    }
+
+    private static function byteCount($value, string $stage): int
+    {
+        if (is_int($value) && $value >= 0) {
+            return $value;
+        }
+        // AWS models some 64-bit XML counts as decimal strings.
+        if (is_string($value) && strlen($value) <= strlen((string) PHP_INT_MAX) && (string) (int) $value === $value
+            && (int) $value >= 0) {
+            return (int) $value;
+        }
+        throw new UploadException('invalid_response', $stage);
+    }
+
+    /** @param resource $body */
+    private function send(string $operation, ObjectTarget $target, $body, int $bytes, array $args): \ArrayAccess
+    {
+        $stream = Utils::streamFor($body);
+        try {
+            return $this->call($operation, $target, $args + ['Body' => $stream, 'ContentLength' => $bytes]);
+        } finally {
+            $stream->detach();
+        }
+    }
+
+    private function call(string $operation, ObjectTarget $target, array $args = [], bool $stream = false): \ArrayAccess
+    {
+        $http = ['connect_timeout' => min(10, $this->requestTimeout), 'timeout' => $this->requestTimeout,
+            'read_timeout' => min(5, $this->requestTimeout), 'stream' => $stream, 'decode_content' => false,
+            'allow_redirects' => false, 'debug' => false];
+        try {
+            if ($this->client->getHandlerList()->hasMiddleware('retry')) {
+                throw new UploadException('unsupported_s3_configuration', 'configuration');
+            }
+            $result = $this->client->execute($this->client->getCommand($operation, $args + [
+                'Bucket' => $target->bucket(), 'Key' => $target->key(), '@http' => $http]));
+            $status = $result['@metadata']['statusCode'] ?? null;
+            if ($status !== 200) {
+                if ($stream && $result['Body'] instanceof StreamInterface) {
+                    $result['Body']->close();
+                }
+                throw $this->failure($operation, is_int($status) ? $status : null);
+            }
+            return $result;
+        } catch (AwsException $error) {
+            throw $this->failure($operation, $error->getStatusCode(), $error->getAwsErrorCode(), $error->isConnectionError());
+        } catch (UploadException $error) {
+            throw $error;
+        } catch (\Exception $error) {
+            throw new UploadException('transport_error', $operation, true);
+        }
+    }
+
+    private function failure(string $operation, ?int $status, ?string $code = null, bool $connection = false): UploadException
+    {
+        if ($code === 'NoSuchUpload') {
+            return new UploadException('missing_upload', $operation);
+        }
+        if ($status === 412 || $status === 409 || ($operation === 'GetObject' && $status === 404)) {
+            return new UploadException('conflict', $operation);
+        }
+        if ($operation === 'HeadObject' && $status === 404 && $code !== 'NoSuchBucket') {
+            return new UploadException('missing_object', $operation);
+        }
+        if ($connection || $status === 408 || $status === 429 || ($status >= 500 && $status <= 599)
+            || in_array($code, ['SlowDown', 'RequestTimeout', 'InternalError', 'ServiceUnavailable', 'Throttling'], true)) {
+            return new UploadException('transport_error', $operation, true);
+        }
+        if (in_array($status, [401, 403], true)) {
+            return new UploadException('permission', $operation);
+        }
+        return new UploadException($status === null || $status === 200 ? 'invalid_response' : 'service_rejected', $operation);
+    }
+
+    private static function encodeDigest(string $digest): string
+    {
+        if (!preg_match('/\A[a-f0-9]{64}\z/', $digest)) {
+            throw new UploadException('invalid_checksum', 'configuration');
+        }
+        return base64_encode(hex2bin($digest));
+    }
+}

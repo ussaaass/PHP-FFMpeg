@@ -57,7 +57,8 @@
         "symfony/cache": "^5.4 || ^6.0 || ^7.0 || ^8.0"
     },
     "suggest": {
-        "php-ffmpeg/extras": "A compilation of common audio & video drivers for PHP-FFMpeg"
+        "php-ffmpeg/extras": "A compilation of common audio & video drivers for PHP-FFMpeg",
+        "aws/aws-sdk-php": "Optional S3 object transfer with conditional PUT/Complete and SHA-256 multipart support; see the F25 specification"
     },
     "require-dev": {
         "phpunit/phpunit": "^9.5.10 || ^10.0",
