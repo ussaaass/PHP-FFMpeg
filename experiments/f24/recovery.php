@@ -57,6 +57,7 @@ $observer = static function (array $event) use ($dir, $cancelPercent) {
         usleep(2200000);
     }
     if ($event['status'] === 'running' && $event['stage'] === getenv('F24_PAUSE_AT')) touch($dir.'/pause');
+    if ($event['status'] === 'running' && $event['stage'] === getenv('F24_CANCEL_AT')) touch($dir.'/cancel');
     if ($cancelPercent !== false && $event['stage'] === 'encode:high' && $event['status'] === 'running'
         && $event['renditionPercent'] >= (float) $cancelPercent) touch($dir.'/cancel');
     if ($event['stage'] === getenv('F24_BREAK') && $event['status'] === 'publishing') {
@@ -76,6 +77,9 @@ $observer = static function (array $event) use ($dir, $cancelPercent) {
         exit(73);
     }
     if (getenv('F24_EVENTS') === 'yes') fwrite(STDERR, json_encode($event, JSON_THROW_ON_ERROR)."\n");
+    if ($event['status'] === 'completed' && getenv('F24_THROW_AFTER_COMPLETE') === 'yes') {
+        throw new RuntimeException('synthetic observer failure');
+    }
 };
 $control = new WorkflowControl($observer, $signal, interval: $cancelPercent === false ? 0.2 : 0.0,
     stageTimeout: getenv('F24_EXPIRE_PREPARE') === 'yes' ? 2.0 : null);
