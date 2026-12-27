@@ -161,6 +161,7 @@ final class VideoQualityComparator
         $values = ['ssim' => [], 'psnrDb' => []];
         $i = -1;
         foreach (new \SplFileObject($directory.'/metrics.txt') as $line) {
+            if ($line === false) break;
             if (preg_match('/^frame:(\d+)/', $line, $m)) {
                 if ((int) $m[1] !== ++$i) throw new \UnexpectedValueException('Invalid metric frame order.');
             } elseif (preg_match('/^lavfi\.(ssim\.All|psnr\.psnr_avg)=(\S+)/', $line, $m)) {
