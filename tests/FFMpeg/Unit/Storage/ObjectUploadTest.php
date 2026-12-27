@@ -160,6 +160,174 @@ final class ObjectUploadTest extends TestCase
             'lost Complete' => [1, 27, 'version-2', true]];
     }
 
+    /** @dataProvider snapshotIdentityChanges */
+    public function testResumeChecksEverySnapshotField(string $firstFault, string $secondFault, ?string $version, int $readBytes): void
+    {
+        $this->source(27);
+        $first = $this->worker(fault: $firstFault, exit: 10, threshold: 100);
+        self::assertSame($version, $first['evidence']['version']);
+        self::assertSame(27, $first['evidence']['bytes']);
+        $resume = $this->worker('resume', $secondFault, exit: 11, threshold: 100);
+        self::assertSame('conflict', $resume['state']);
+        self::assertNull($resume['object']);
+        self::assertSame($readBytes, $resume['metrics']['readbackBytes']);
+        self::assertSame($readBytes === 0 ? 1 : 2, $resume['metrics']['requests']);
+        self::assertSame(0, $resume['metrics']['submittedBytes']);
+        self::assertSame(1, $this->countOp('put'));
+    }
+
+    public static function snapshotIdentityChanges(): array
+    {
+        return [['short-100', 'version-1e2', '100', 0], ['short-absent', 'version-null', null, 0],
+            ['short', 'etag-swap', '1', 0], ['short', 'marker-swap', '1', 0], ['short', 'length-swap', '1', 0],
+            ['short', 'read-corrupt', '1', 27]];
+    }
+
+    /** @dataProvider repeatedRecovery */
+    public function testRepeatedShortReadsRetainFirstSnapshot(string $lastFault, int $lastExit): void
+    {
+        $this->source(27);
+        $first = $this->worker(fault: 'short', exit: 10, threshold: 100);
+        $second = $this->worker('resume', 'short', exit: 10, threshold: 100);
+        self::assertSame($first['evidence'], $second['evidence']);
+        self::assertSame($first['checkpointBytes'], $second['checkpointBytes']);
+        self::assertSame(1, $second['metrics']['checkpointWrites']);
+        self::assertSame(7, $second['metrics']['readbackBytes']);
+        $last = $this->worker('resume', $lastFault, exit: $lastExit, threshold: 100);
+        self::assertSame(3, $last['attempt']);
+        self::assertSame(0, $last['metrics']['submittedBytes']);
+        self::assertSame($lastExit === 0 ? 27 : 0, $last['metrics']['readbackBytes']);
+        self::assertSame($lastExit === 0 ? 'verified' : 'conflict', $last['state']);
+        self::assertSame(1, $this->countOp('put'));
+    }
+
+    public static function repeatedRecovery(): array { return [['', 0], ['version-2', 11]]; }
+
+    /** @dataProvider snapshotWindows */
+    public function testSnapshotSurvivesVerificationWindow(string $fault, int $exit, bool $pinned, array $requests): void
+    {
+        $this->source(27);
+        $this->worker(fault: $fault, exit: $exit, threshold: 100);
+        $path = $this->root.'/private/job.json';
+        $state = json_decode(substr(file_get_contents($path), 65), true, 12, JSON_THROW_ON_ERROR);
+        self::assertSame('verifying', $state['state']);
+        self::assertNull($state['object']);
+        self::assertSame($pinned ? '1' : null, $state['evidence']['version'] ?? null);
+        self::assertSame($requests, array_column($this->requests(), 0));
+        if (is_file($this->root.'/private/previous')) {
+            self::assertFileEquals($this->root.'/private/previous', $path);
+        }
+        $changed = $pinned && $fault !== 'exit-before-get';
+        $resume = $this->worker('resume', $changed ? 'version-2' : '', exit: $changed ? 11 : 0, threshold: 100);
+        self::assertSame($changed ? 'conflict' : 'verified', $resume['state']);
+        self::assertSame($changed ? 1 : 3, $resume['metrics']['requests']);
+        self::assertSame(0, $resume['metrics']['submittedBytes']);
+        self::assertSame(1, $this->countOp('put'));
+    }
+
+    public static function snapshotWindows(): array
+    {
+        $before = ['head', 'put', 'head'];
+        return [['exit-before-snapshot', 76, false, $before], ['snapshot-write', 10, false, $before],
+            ['exit-before-get', 77, true, $before], ['exit-in-get', 78, true, [...$before, 'read']],
+            ['exit-before-final-head', 79, true, [...$before, 'read', 'head']],
+            ['exit-before-verified', 80, true, [...$before, 'read', 'head']],
+            ['verified-write', 10, true, [...$before, 'read', 'head']]];
+    }
+
+    /** @dataProvider badEvidence */
+    public function testRejectsMalformedSnapshot(string $damage): void
+    {
+        $this->source(27);
+        $this->worker(fault: 'short', exit: 10, threshold: 100);
+        $path = $this->root.'/private/job.json';
+        [$mac, $json] = explode("\n", file_get_contents($path), 2);
+        $state = json_decode($json, true, 12, JSON_THROW_ON_ERROR);
+        switch ($damage) {
+            case 'mac':
+                $state['evidence']['version'] = '2';
+                break;
+            case 'type':
+                $state['evidence']['version'] = 1;
+                break;
+            case 'missing':
+                unset($state['evidence']['version']);
+                break;
+            case 'extra':
+                $state['evidence']['unknown'] = true;
+                break;
+            case 'length':
+                $state['evidence']['bytes'] = 26;
+                break;
+            case 'run':
+                $state['evidence']['marker'] = str_repeat('1', 64);
+                break;
+            case 'phase':
+                $state['state'] = 'ready';
+                break;
+            case 'verified':
+                $state['state'] = 'verified';
+                break;
+        }
+        $this->writeFixtureCheckpoint($state, $damage === 'mac' ? $mac : null);
+        $this->expectExceptionMessage('invalid_checkpoint');
+        $this->checkpoint()->status();
+    }
+
+    public static function badEvidence(): array
+    {
+        return [['mac'], ['type'], ['missing'], ['extra'], ['length'], ['run'], ['phase'], ['verified']];
+    }
+
+    /** @dataProvider legacyStates */
+    public function testLegacyCheckpointPolicy(string $fault, int $firstExit, int $threshold, string $phase, string $resumeFault,
+        int $resumeExit, string $expected, bool $unchanged): void
+    {
+        $this->source(27);
+        $this->worker(fault: $fault, exit: $firstExit, threshold: $threshold);
+        $path = $this->root.'/private/job.json';
+        $old = json_decode(substr(file_get_contents($path), 65), true, 12, JSON_THROW_ON_ERROR);
+        self::assertSame($phase, $old['state']);
+        $old['schema'] = 'f25/1';
+        unset($old['evidence']);
+        $this->writeFixtureCheckpoint($old);
+        $before = file_get_contents($path);
+        $requests = $this->requests();
+        $resume = $this->worker('resume', $resumeFault, exit: $resumeExit, threshold: $threshold);
+        self::assertSame($expected, $resume['reason'] ?? $resume['state']);
+        if ($unchanged) {
+            self::assertSame($before, file_get_contents($path));
+            self::assertSame($requests, $this->requests());
+        } else {
+            $next = json_decode(substr(file_get_contents($path), 65), true, 12, JSON_THROW_ON_ERROR);
+            self::assertSame('f25/2', $next['schema']);
+            self::assertSame($old['run'], $next['run']);
+        }
+    }
+
+    public static function legacyStates(): array
+    {
+        return [
+            ['ready-write', 10, 100, 'ready', '', 0, 'verified', false],
+            ['create-lost', 11, 1, 'initiating', '', 11, 'initiating', false],
+            ['fail-1', 10, 1, 'uploading', '', 0, 'verified', false],
+            ['exit-complete', 75, 1, 'completing', '', 0, 'verified', false],
+            ['complete-lost', 11, 1, 'completion_unknown', '', 0, 'verified', false],
+            ['short', 10, 100, 'verifying', '', 10, 'legacy_snapshot_unknown', true],
+            ['', 0, 100, 'verified', '', 0, 'verified', false],
+            ['', 0, 100, 'verified', 'version-2', 11, 'conflict', false],
+            ['read-corrupt', 11, 100, 'conflict', '', 11, 'conflict', true],
+            ['', 0, 100, 'verified', 'migration-write', 10, 'checkpoint_io', true],
+        ];
+    }
+
+    private function writeFixtureCheckpoint(array $state, ?string $mac = null): void
+    {
+        $json = json_encode($state, JSON_THROW_ON_ERROR);
+        $mac ??= hash_hmac('sha256', "php-ffmpeg:f25/1\0job\0".$json, str_repeat('f25-test-key-', 4));
+        file_put_contents($this->root.'/private/job.json', $mac."\n".$json);
+    }
+
     public function testReverificationShortReadKeepsOnlyTheHistoricalReceipt(): void
     {
         $this->source(27);
@@ -463,7 +631,7 @@ final class ObjectUploadTest extends TestCase
         [$mac, $json] = explode("\n", file_get_contents($path), 2);
         $state = json_decode($json, true, 12, JSON_THROW_ON_ERROR);
         if ($damage === 'schema') {
-            $state['schema'] = 'f25/2';
+            $state['schema'] = 'f25/unknown';
         } elseif ($damage === 'part') {
             $state['parts'][2] = $state['parts'][1];
             unset($state['parts'][1]);

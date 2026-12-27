@@ -98,6 +98,10 @@ function run(string $root, array $case, string $mode): array
             $headers['x-amz-version-id'] = $version;
         }
         if ($method === 'HEAD') {
+            if ($case['headUnavailable'] ?? false) {
+                return new RejectedPromise(['exception' => new RuntimeException('fixture HEAD unavailable'),
+                    'response' => new Response(503)]);
+            }
             if (++$heads === 2 && isset($case['last'])) {
                 $headers['x-amz-version-id'] = $case['last'];
             }
@@ -165,15 +169,35 @@ function run(string $root, array $case, string $mode): array
     }
     $status = $checkpoint->status();
     $saved = json_decode(substr(file_get_contents($root.'/job.json'), 65), true, 12, JSON_THROW_ON_ERROR);
+    $operations = ['put' => 0, 'create' => 0, 'part' => 0, 'complete' => 0, 'delete' => 0];
+    foreach ($trace as $index => $method) {
+        $query = $queries[$index];
+        $operation = match ($method) {
+            'PUT' => $query === '' ? 'put' : 'part',
+            'POST' => $query === 'uploads' ? 'create' : 'complete',
+            'DELETE' => 'delete',
+            default => null,
+        };
+        if ($operation !== null) {
+            ++$operations[$operation];
+        }
+    }
     return ['pid' => getmypid(), 'state' => $status->state(), 'object' => $status->verifiedObject(), 'reason' => $reason,
         'retryable' => $retryable, 'methods' => $trace, 'queries' => $queries, 'ifMatches' => $ifMatches, 'closed' => $closed,
         'attempt' => $status->attempt(), 'revision' => $status->revision(), 'parts' => $status->confirmedParts(),
-        'evidence' => $saved['evidence'] ?? null, 'metrics' => $metrics];
+        'evidence' => $saved['evidence'] ?? null, 'operations' => $operations, 'checkpointBytes' => filesize($root.'/job.json'),
+        'phpPeakBytes' => memory_get_peak_usage(true), 'metrics' => $metrics];
 }
 
 if (in_array($argv[3] ?? '', ['upload', 'resume'], true)) {
-    echo json_encode(run($argv[2], json_decode($argv[4], true, 12, JSON_THROW_ON_ERROR), $argv[3]), JSON_THROW_ON_ERROR), PHP_EOL;
-    exit(0);
+    $case = json_decode($argv[4], true, 12, JSON_THROW_ON_ERROR);
+    if ($case['commitSaveFails'] ?? false) {
+        require dirname(__DIR__, 2).'/tests/FFMpeg/Unit/Storage/checkpoint-fault.php';
+        $GLOBALS['fault'] = 'commit-evidence-write';
+    }
+    $result = run($argv[2], $case, $argv[3]);
+    echo json_encode($result, JSON_THROW_ON_ERROR), PHP_EOL;
+    exit(($argv[5] ?? '') === 'status-exit' ? ($result['reason'] !== null ? 10 : ($result['state'] === 'verified' ? 0 : 11)) : 0);
 }
 
 $root = $argv[2] ?? throw new InvalidArgumentException('Supply a new results directory.');

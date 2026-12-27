@@ -129,6 +129,9 @@ final class FileObjectStorage implements ObjectStorage
     {
         $this->log('head');
         ++$this->heads;
+        if ($this->fault === 'exit-before-final-head' && $this->reads > 0) {
+            exit(79);
+        }
         if ($this->fault === 'missing' || ($this->fault === 'final-missing' && $this->heads === 3)) {
             return null;
         }
@@ -138,14 +141,23 @@ final class FileObjectStorage implements ObjectStorage
     private function receipt(ObjectTarget $target): ?ObjectReceipt
     {
         $path = $this->object($target);
-        $version = str_starts_with($this->fault, 'version-') ? substr($this->fault, 8)
-            : (($this->fault === 'final-version' && $this->heads === 3) ? '01' : '1');
-        return is_dir($path) ? new ObjectReceipt(filesize($path.'/data'), self::tag($path.'/data'),
-            $version, file_get_contents($path.'/marker')) : null;
+        $version = match (true) {
+            str_starts_with($this->fault, 'version-') => substr($this->fault, 8),
+            $this->fault === 'short-100' => '100',
+            $this->fault === 'short-absent' => null,
+            $this->fault === 'final-version' && $this->heads === 3 => '01',
+            default => '1',
+        };
+        return is_dir($path) ? new ObjectReceipt(filesize($path.'/data') + (int) ($this->fault === 'length-swap'),
+            $this->fault === 'etag-swap' ? '"other"' : self::tag($path.'/data'), $version,
+            $this->fault === 'marker-swap' ? 'other' : file_get_contents($path.'/marker')) : null;
     }
 
     public function read(ObjectTarget $target, ObjectReceipt $expected, \Closure $consume): ObjectReceipt
     {
+        if ($this->fault === 'exit-before-get') {
+            exit(77);
+        }
         $this->log('read');
         ++$this->reads;
         $actual = $this->receipt($target);
@@ -154,14 +166,18 @@ final class FileObjectStorage implements ObjectStorage
         }
         $body = fopen($this->object($target).'/data', 'rb');
         try {
-            if ($this->fault === 'short' || (in_array($this->fault, ['short-twice', 'short-then-version', 'short-then-corrupt'], true)
+            if ($this->fault === 'exit-in-get') {
+                $consume(fread($body, 7));
+                exit(78);
+            }
+            if (in_array($this->fault, ['short', 'short-100', 'short-absent'], true) || (in_array($this->fault, ['short-twice', 'short-then-version', 'short-then-corrupt'], true)
                 && $this->reads <= ($this->fault === 'short-twice' ? 2 : 1))) {
                 $consume(fread($body, $this->reads === 1 ? 7 : 11));
                 return $actual;
             }
             while (!feof($body)) {
                 $chunk = fread($body, 65536);
-                if ($this->fault === 'short-then-corrupt' && ftell($body) === strlen($chunk)) {
+                if (in_array($this->fault, ['short-then-corrupt', 'read-corrupt'], true) && ftell($body) === strlen($chunk)) {
                     $chunk[0] = ~$chunk[0];
                 }
                 $consume($chunk);

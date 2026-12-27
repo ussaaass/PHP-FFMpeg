@@ -30,9 +30,9 @@ final class UploadTransfer
         }
         $binding = hash('sha256', json_encode([$identity, $this->target->bucket(), $this->target->key(), $plan, $digest], JSON_THROW_ON_ERROR));
         if ($state === null) {
-            $state = ['schema' => 'f25/1', 'binding' => $binding, 'run' => bin2hex(random_bytes(32)),
+            $state = ['schema' => 'f25/2', 'binding' => $binding, 'run' => bin2hex(random_bytes(32)),
                 'attempt' => 1, 'revision' => 0, 'state' => 'ready', 'source' => $digest, 'plan' => $plan,
-                'upload' => null, 'parts' => [], 'object' => null];
+                'upload' => null, 'parts' => [], 'object' => null, 'evidence' => null];
             $this->save($state);
         } else {
             if ($state['binding'] !== $binding || $state['source'] !== $digest || $state['plan'] !== $plan) {
@@ -50,6 +50,13 @@ final class UploadTransfer
             if ($state['attempt'] >= 1000) {
                 throw new UploadException('attempt_limit', 'checkpoint');
             }
+            if ($state['schema'] === 'f25/1') {
+                if ($state['state'] === 'verifying') {
+                    throw new UploadException('legacy_snapshot_unknown', 'checkpoint');
+                }
+                $state['schema'] = 'f25/2';
+                $state['evidence'] = null;
+            }
             ++$state['attempt'];
             $this->save($state);
         }
@@ -62,6 +69,7 @@ final class UploadTransfer
                 throw $error->withMetrics($this->metrics);
             }
             $state['object'] = null;
+            $state['evidence'] = null;
             $this->save($state, 'conflict');
         }
         $this->metrics['elapsedSeconds'] = (hrtime(true) - $begin) / 1e9;
@@ -95,10 +103,14 @@ final class UploadTransfer
             $body = $this->body($source, 0, $state['plan']['bytes'], $state['source']);
             try {
                 $this->checkSource($source, $state);
-                $this->commit($state, function () use ($state, $body, $phase): void {
+                $this->commit($state, function () use ($state, $body, $phase): ?CommitReceipt {
                     $bytes = $state['plan']['bytes'];
                     $this->submitted($bytes, $phase !== 'ready');
+                    if ($this->storage instanceof ObjectStorageCommitReceipts) {
+                        return $this->storage->putWithReceipt($this->target, $body, $bytes, $state['source'], $state['run']);
+                    }
                     $this->storage->put($this->target, $body, $bytes, $state['source'], $state['run']);
+                    return null;
                 });
             } finally {
                 fclose($body);
@@ -145,7 +157,13 @@ final class UploadTransfer
             [$bytes, $sha, $etag] = $state['parts'][$number];
             $parts[] = new StoredPart($number, $bytes, $etag, $sha);
         }
-        $this->commit($state, fn () => $this->storage->complete($this->target, $state['upload'], $parts));
+        $this->commit($state, function () use ($state, $parts): ?CommitReceipt {
+            if ($this->storage instanceof ObjectStorageCommitReceipts) {
+                return $this->storage->completeWithReceipt($this->target, $state['upload'], $parts);
+            }
+            $this->storage->complete($this->target, $state['upload'], $parts);
+            return null;
+        });
     }
 
     private function parts(array &$state, UploadSource $source, array $digests, array $remote): void
@@ -233,8 +251,11 @@ final class UploadTransfer
     {
         $this->save($state, 'completing');
         try {
-            $this->request($write);
+            $committed = $this->request($write);
         } catch (UploadException $error) {
+            if ($error->reason() === 'invalid_commit_identity') {
+                throw new UploadException('conflict', 'commit');
+            }
             if ($error->reason() === 'conflict') {
                 // A competing task may have won, or a previous request from this task completed.
                 $this->save($state, 'verifying');
@@ -246,6 +267,9 @@ final class UploadTransfer
                 }
             }
             return;
+        }
+        if ($committed !== null) {
+            $state['evidence'] = ['etag' => $committed->etag(), 'version' => $committed->version()];
         }
         $this->save($state, 'verifying');
         $this->verifyIfPresent($state);
@@ -264,13 +288,25 @@ final class UploadTransfer
         $begin = hrtime(true);
         $bytes = $state['plan']['bytes'];
         $previous = $state['object'];
+        $evidence = $state['evidence'];
         if ($head->marker() !== $state['run'] || $head->bytes() !== $bytes
             || ($previous !== null && !$head->matches(new ObjectReceipt($previous['bytes'], $previous['etag'],
                 $previous['version'], $state['run'])))) {
             throw new UploadException('conflict', 'verify');
         }
-        if ($state['state'] === 'completing' || $state['state'] === 'completion_unknown') {
-            // Once we observe our committed object, a later resume must stay read-only.
+        if (isset($evidence['bytes'])) {
+            $expected = new ObjectReceipt($evidence['bytes'], $evidence['etag'], $evidence['version'], $evidence['marker']);
+            if (!$expected->matches($head)) {
+                throw new UploadException('conflict', 'verify');
+            }
+            $head = $expected;
+        } elseif ($previous === null) {
+            if ($evidence !== null && ($evidence['etag'] !== $head->etag()
+                || ($evidence['version'] !== null && $evidence['version'] !== $head->version()))) {
+                throw new UploadException('conflict', 'verify');
+            }
+            // Persist the first trusted observation before issuing any readback request.
+            $state['evidence'] = ['bytes' => $bytes, 'etag' => $head->etag(), 'version' => $head->version(), 'marker' => $head->marker()];
             $this->save($state, 'verifying');
         }
         $digest = $state['source'];
@@ -300,6 +336,7 @@ final class UploadTransfer
             throw new UploadException('conflict', 'verify');
         }
         $state['object'] = ['bytes' => $bytes, 'sha256' => $digest, 'etag' => $head->etag(), 'version' => $head->version()];
+        $state['evidence'] = null;
         $this->save($state, 'verified');
         $this->metrics['verifySeconds'] += (hrtime(true) - $begin) / 1e9;
     }

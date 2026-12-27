@@ -10,7 +10,7 @@ use GuzzleHttp\Psr7\Utils;
 use Psr\Http\Message\StreamInterface;
 
 /** Optional bridge for general-purpose S3 buckets. The caller owns credentials and client configuration. */
-final class S3ObjectStorage implements ObjectStorage
+final class S3ObjectStorage implements ObjectStorageCommitReceipts
 {
     private S3Client $client;
     private string $identity;
@@ -101,6 +101,11 @@ final class S3ObjectStorage implements ObjectStorage
 
     public function complete(ObjectTarget $target, string $uploadId, array $parts): void
     {
+        $this->completeWithReceipt($target, $uploadId, $parts);
+    }
+
+    public function completeWithReceipt(ObjectTarget $target, string $uploadId, array $parts): CommitReceipt
+    {
         $manifest = [];
         foreach ($parts as $part) {
             $manifest[] = ['PartNumber' => $part->number(), 'ETag' => $part->etag(),
@@ -108,19 +113,28 @@ final class S3ObjectStorage implements ObjectStorage
         }
         $result = $this->call('CompleteMultipartUpload', $target, ['UploadId' => $uploadId, 'IfNoneMatch' => '*',
             'MultipartUpload' => ['Parts' => $manifest]]);
+        $version = $this->version($result, 'commit');
         if (!is_string($result['ETag']) || !StoredPart::validTag($result['ETag'])
             || $result['Bucket'] !== $target->bucket() || $result['Key'] !== $target->key()) {
-            throw new UploadException('invalid_response', 'complete');
+            throw new UploadException($version === null ? 'invalid_response' : 'invalid_commit_identity', 'complete');
         }
+        return new CommitReceipt($result['ETag'], $version);
     }
 
     public function put(ObjectTarget $target, $body, int $bytes, string $sha256, string $marker): void
     {
+        $this->putWithReceipt($target, $body, $bytes, $sha256, $marker);
+    }
+
+    public function putWithReceipt(ObjectTarget $target, $body, int $bytes, string $sha256, string $marker): CommitReceipt
+    {
         $result = $this->send('PutObject', $target, $body, $bytes, ['IfNoneMatch' => '*',
             'Metadata' => ['ffmpeg-upload' => $marker], 'ChecksumSHA256' => self::encodeDigest($sha256)]);
+        $version = $this->version($result, 'commit');
         if (!is_string($result['ETag']) || !StoredPart::validTag($result['ETag'])) {
-            throw new UploadException('invalid_response', 'put');
+            throw new UploadException($version === null ? 'invalid_response' : 'invalid_commit_identity', 'put');
         }
+        return new CommitReceipt($result['ETag'], $version);
     }
 
     public function head(ObjectTarget $target): ?ObjectReceipt
@@ -182,7 +196,6 @@ final class S3ObjectStorage implements ObjectStorage
     {
         // The SDK omits empty headers and casts Content-Length before exposing it in the result.
         $headers = $result['@metadata']['headers'] ?? [];
-        $version = $result['VersionId'];
         $marker = $result['Metadata']['ffmpeg-upload'] ?? null;
         $rawLength = $headers['content-length'] ?? '';
         if (!preg_match('/\A[0-9]+\z/', $rawLength)) {
@@ -191,11 +204,21 @@ final class S3ObjectStorage implements ObjectStorage
         $length = self::byteCount(ltrim($rawLength, '0') ?: '0', 'verify');
         if (!is_string($result['ETag'])
             || $length !== self::byteCount($result['ContentLength'], 'verify')
-            || (array_key_exists('x-amz-version-id', $headers) && $headers['x-amz-version-id'] !== $version)
-            || ($version !== null && !is_string($version)) || ($marker !== null && !is_string($marker))) {
+            || ($marker !== null && !is_string($marker))) {
             throw new UploadException('invalid_response', 'verify');
         }
-        return new ObjectReceipt($length, $result['ETag'], $version, $marker);
+        return new ObjectReceipt($length, $result['ETag'], $this->version($result, 'verify'), $marker);
+    }
+
+    private function version(\ArrayAccess $result, string $stage): ?string
+    {
+        $headers = $result['@metadata']['headers'] ?? [];
+        $version = $result['VersionId'];
+        if ((array_key_exists('x-amz-version-id', $headers) && $headers['x-amz-version-id'] !== $version)
+            || ($version !== null && !is_string($version))) {
+            throw new UploadException($stage === 'commit' ? 'invalid_commit_identity' : 'invalid_response', $stage);
+        }
+        return $version;
     }
 
     private static function byteCount($value, string $stage): int

@@ -178,8 +178,13 @@ final class UploadCheckpoint
 
     private function valid(array $state): bool
     {
-        if (array_keys($state) !== ['schema', 'binding', 'run', 'attempt', 'revision', 'state', 'source', 'plan', 'upload', 'parts', 'object']
-            || $state['schema'] !== 'f25/1' || !self::digest($state['binding']) || !self::digest($state['run'])
+        $schema = $state['schema'] ?? null;
+        $keys = ['schema', 'binding', 'run', 'attempt', 'revision', 'state', 'source', 'plan', 'upload', 'parts', 'object'];
+        if ($schema === 'f25/2') {
+            $keys[] = 'evidence';
+        }
+        if (array_keys($state) !== $keys || !in_array($schema, ['f25/1', 'f25/2'], true)
+            || !self::digest($state['binding']) || !self::digest($state['run'])
             || !self::digest($state['source']) || !is_int($state['attempt']) || $state['attempt'] < 1 || $state['attempt'] > 1000
             || !is_int($state['revision']) || $state['revision'] < $state['attempt'] || $state['revision'] > 11000000
             || !in_array($state['state'], ['ready', 'initiating', 'uploading', 'completing', 'completion_unknown', 'verifying', 'verified', 'conflict'], true)
@@ -215,12 +220,24 @@ final class UploadCheckpoint
                 return false;
             }
         }
+        $evidence = $state['evidence'] ?? null;
+        if ($evidence !== null && ($phase !== 'verifying' || !is_array($evidence)
+            || !in_array(array_keys($evidence), [['etag', 'version'], ['bytes', 'etag', 'version', 'marker']], true)
+            || !is_string($evidence['etag']) || !StoredPart::validTag($evidence['etag']) || !self::version($evidence['version'])
+            || (array_key_exists('bytes', $evidence) && ($evidence['bytes'] !== $plan['bytes'] || $evidence['marker'] !== $state['run'])))) {
+            return false;
+        }
         $object = $state['object'];
         return $phase === 'verified' ? is_array($object) && array_keys($object) === ['bytes', 'sha256', 'etag', 'version']
             && $object['bytes'] === $plan['bytes'] && $object['sha256'] === $state['source']
             && is_string($object['etag']) && StoredPart::validTag($object['etag'])
-            && ($object['version'] === null || (is_string($object['version']) && ObjectReceipt::validVersion($object['version'])))
+            && self::version($object['version'])
             : $object === null;
+    }
+
+    private static function version($value): bool
+    {
+        return $value === null || (is_string($value) && ObjectReceipt::validVersion($value));
     }
 
     private static function digest($value): bool

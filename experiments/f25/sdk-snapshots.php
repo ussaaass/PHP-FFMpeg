@@ -15,6 +15,16 @@ $cases = [
     'multipart-commit-swap' => [['multipart' => true, 'commitVersion' => '1', 'version' => '2'], null, 'conflict'],
     'put-commit-etag-swap' => [['commitTag' => '"other"'], null, 'conflict'],
     'no-commit-version' => [[], '1', 'verified'],
+    'unversioned' => [['version' => null], null, 'verified'],
+    'service-null-version' => [['version' => 'null', 'commitVersion' => 'null'], 'null', 'verified'],
+    'zero-swap' => [['version' => '0', 'commitVersion' => '0'], '00', 'conflict'],
+    'lost-put' => [['commitLost' => true], '2', 'conflict'],
+    'lost-complete' => [['multipart' => true, 'commitLost' => true], '2', 'conflict'],
+    'commit-pinned-before-head' => [['multipart' => true, 'commitVersion' => '1', 'headUnavailable' => true], '2', 'conflict'],
+    'stream-throw' => [['gets' => ['throw'], 'firstReason' => 'transport_error', 'firstBytes' => 7], '2', 'conflict'],
+    'head-after-stream-timeout' => [['gets' => ['timeout'], 'timeout' => 1, 'firstReason' => 'transport_timeout'], '2', 'conflict'],
+    'get-503' => [['gets' => [503], 'firstReason' => 'transport_error', 'firstBytes' => 0], '2', 'conflict'],
+    'complete-commit-save-failure' => [['multipart' => true, 'commitVersion' => '1', 'commitSaveFails' => true], '1', 'verified'],
 ];
 $errors = $requests = 0;
 $data = file_get_contents(dirname(__DIR__, 2).'/composer.json');
@@ -24,27 +34,51 @@ foreach ($cases as $name => [$case, $resumeVersion, $expected]) {
     file_put_contents($directory.'/source', $data);
     $invoke = static function (string $mode, array $options) use ($argv, $name, $directory, &$requests): array {
         $child = new Process([PHP_BINARY, __DIR__.'/sdk-readback.php', $argv[1], $directory, $mode,
-            json_encode($options, JSON_THROW_ON_ERROR)], timeout: 15);
-        $child->mustRun();
+            json_encode($options, JSON_THROW_ON_ERROR), 'status-exit'], timeout: 15);
+        $child->run();
         $result = json_decode($child->getOutput(), true, 12, JSON_THROW_ON_ERROR);
+        check($child->getExitCode() === ($result['reason'] !== null ? 10 : ($result['state'] === 'verified' ? 0 : 11)), 'worker exit code');
         echo json_encode(['case' => $name, 'mode' => $mode, 'exit' => $child->getExitCode()] + $result, JSON_THROW_ON_ERROR), PHP_EOL;
         $requests += count($result['methods']);
         return $result;
     };
     try {
-        $first = $invoke('upload', $case + ($resumeVersion === null ? [] : ['gets' => ['short'], 'retries' => 0]));
-        $prefix = ($case['multipart'] ?? false) ? ['HEAD', 'POST', 'GET', 'PUT', 'GET', 'POST', 'HEAD'] : ['HEAD', 'PUT', 'HEAD'];
-        if ($resumeVersion === null) {
+        $multipart = $case['multipart'] ?? false;
+        $commitOnly = $resumeVersion === null && $expected === 'conflict';
+        $prefix = $multipart ? ['HEAD', 'POST', 'GET', 'PUT', 'GET', 'POST', 'HEAD'] : ['HEAD', 'PUT', 'HEAD'];
+        $first = $invoke('upload', $case + ($commitOnly ? [] : ['gets' => ['short'], 'retries' => 0]));
+        if ($commitOnly) {
             check($first['methods'] === $prefix && $first['state'] === 'conflict' && $first['object'] === null
                 && $first['metrics']['readbackBytes'] === 0, 'commit evidence must constrain first HEAD');
             continue;
         }
-        check($first['methods'] === [...$prefix, 'GET'] && $first['reason'] === 'short_read' && $first['state'] === 'verifying'
-            && $first['object'] === null && $first['metrics']['readbackBytes'] === 7 && $first['metrics']['submittedBytes'] === strlen($data), 'initial short read');
-        $again = $invoke('resume', ['version' => $resumeVersion, 'multipart' => $case['multipart'] ?? false]);
+        $resumeOptions = ['multipart' => $multipart];
+        $initialVersion = array_key_exists('version', $case) ? $case['version'] : '1';
+        if ($case['commitLost'] ?? false) {
+            check($first['state'] === 'completion_unknown' && $first['evidence'] === null && $first['methods'] === array_slice($prefix, 0, -1), 'no response evidence after response loss');
+            $first = $invoke('resume', $resumeOptions + ['gets' => ['short'], 'retries' => 0]);
+            $prefix = ['HEAD'];
+        }
+        if ($case['commitSaveFails'] ?? false) {
+            check($first['reason'] === 'checkpoint_io' && $first['state'] === 'completing' && $first['evidence'] === null
+                && $first['methods'] === array_slice($prefix, 0, -1)
+                && file_get_contents($directory.'/previous') === file_get_contents($directory.'/job.json'), 'failed commit save retains previous intent and makes no GET');
+        } elseif ($case['headUnavailable'] ?? false) {
+            check($first['state'] === 'verifying' && $first['evidence'] === ['etag' => '"same"', 'version' => '1']
+                && $first['methods'] === $prefix && $first['object'] === null, 'commit evidence saved before failed HEAD');
+        } else {
+            $received = $case['firstBytes'] ?? ($name === 'head-after-stream-timeout' ? strlen($data) : 7);
+            check($first['methods'] === [...$prefix, 'GET'] && $first['reason'] === ($case['firstReason'] ?? 'short_read')
+                && $first['state'] === 'verifying' && $first['object'] === null && $first['metrics']['readbackBytes'] === $received, 'initial interrupted verification');
+            check($first['evidence']['version'] === $initialVersion && $first['evidence']['etag'] === '"same"'
+                && $first['evidence']['bytes'] === strlen($data)
+                && $first['evidence']['marker'] === file_get_contents($directory.'/remote-marker'), 'authenticated pending snapshot');
+        }
+        $again = $invoke('resume', $resumeOptions + ['version' => $resumeVersion]);
         $verified = $expected === 'verified';
         check($again['pid'] !== $first['pid'] && $again['attempt'] === $first['attempt'] + 1
-            && $again['revision'] > $first['revision'] && $again['metrics']['submittedBytes'] === 0, 'new process and no submission');
+            && $again['revision'] > $first['revision'] && $again['metrics']['submittedBytes'] === 0
+            && array_sum($again['operations']) === 0, 'new process and no remote writes');
         check($again['state'] === $expected && $again['methods'] === ($verified ? ['HEAD', 'GET', 'HEAD'] : ['HEAD'])
             && $again['metrics']['readbackBytes'] === ($verified ? strlen($data) : 0)
             && ($verified ? $again['object']['version'] === $resumeVersion && $again['object']['sha256'] === hash('sha256', $data)
