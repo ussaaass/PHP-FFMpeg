@@ -203,6 +203,31 @@ final class WorkflowControl
     /** @internal */
     public function run(Process $process, ?float $duration = null): void
     {
+        $this->supervise($process, $duration, null);
+    }
+
+    /** @internal Stream probe records without retaining Symfony's output buffers. */
+    public function stream(Process $process, \Closure $consume): void
+    {
+        $process->disableOutput();
+        $this->supervise($process, null, $consume);
+    }
+
+    /** @internal Deadline for a read-only check before resuming an existing publication. */
+    public function checkPublication(\Closure $check): void
+    {
+        $this->stageStart = self::now();
+        try {
+            $this->guard(true);
+            $check();
+            $this->guard(true);
+        } finally {
+            $this->stageStart = null;
+        }
+    }
+
+    private function supervise(Process $process, ?float $duration, ?\Closure $consume): void
+    {
         $this->guard();
         $process->setTimeout(null);
         if ($duration !== null) {
@@ -212,7 +237,7 @@ final class WorkflowControl
             $process->disableOutput();
         }
         try {
-            $process->start($duration === null ? null : function ($type, $data) use ($duration) {
+            $process->start($duration === null ? $consume : function ($type, $data) use ($duration) {
                 if ($type === Process::OUT) $this->progress($data, $duration);
             });
             while ($process->isRunning()) {

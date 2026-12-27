@@ -81,20 +81,26 @@ final class WorkflowPublication
     }
 
     /** Publishing is past the last cancellation boundary. Never replace even an empty foreign directory. */
-    public function commit(array $state): void
+    public function commit(array $state, ?\Closure $validate = null): void
     {
         clearstatcache(true);
         $intent = $state['publication'] ?? null;
         WorkflowCheckpoint::check(is_resource($this->lock) && is_array($intent) && $intent['plan'] === $state['identity']['plan']
             && $intent['job'] === $state['job'] && $intent['run'] === $state['run'] && is_string($intent['nonce']));
         $stage = $this->stage($intent['nonce']);
-        if (!file_exists($this->target) && !is_link($this->target)) {
+        $targetExists = file_exists($this->target) || is_link($this->target);
+        if (!$targetExists) {
             WorkflowCheckpoint::check($state['status'] === 'publishing' && $state['stage'] === 'publish'
                 && $intent['proof'] === $this->proof($stage, $state, null));
+            if ($validate) {
+                $validate($stage, $state);
+                WorkflowCheckpoint::check($intent['proof'] === $this->proof($stage, $state, null));
+            }
             $this->requireVacant();
             WorkflowCheckpoint::check(@rename($stage, $this->target));
         }
         clearstatcache(true);
         WorkflowCheckpoint::check(!file_exists($stage) && !is_link($stage) && $intent['proof'] === $this->proof($this->target, $state, null));
+        if ($validate && $targetExists) $validate($this->target, $state);
     }
 }

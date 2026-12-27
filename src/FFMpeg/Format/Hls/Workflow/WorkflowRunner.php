@@ -15,6 +15,7 @@ final class WorkflowRunner
     private ?WorkflowControl $control = null;
     private ?WorkflowPublication $publication = null;
     private float $duration = 0;
+    private ?WorkflowMediaCoverage $coverage = null;
     private $verifier;
     private $ffmpegBinary;
     private $ffprobeBinary;
@@ -163,18 +164,29 @@ final class WorkflowRunner
         $this->control->guard();
         $identity = $this->workflowIdentity($source, $output);
         $this->control->guard();
+        $validatePublication = function (string $directory, array $state) use ($source, $output, $identity): void {
+            $this->control->checkPublication(function () use ($directory, $source, $output, $identity, $state): void {
+                $coverage = new WorkflowMediaCoverage($this->ffprobeBinary, $this->control, $source, $identity['streams']);
+                foreach ($output->renditions() as $track) {
+                    $id = $track->id()->value();
+                    $inventory = $state['tracks']['v'.$id]['inventory'];
+                    $coverage->rendition($directory.'/v'.$id.'/index.m3u8', $inventory['times'], $track);
+                }
+            });
+        };
         $this->publication = new WorkflowPublication($output->directory()->value());
         try {
             // Signal callbacks during admission may have used the same report.
             $runReport?->assertFresh();
-            $checkpoint->begin($identity, $resume, $this->control, $this->publication);
-            return $this->runAdmitted($plan, $checkpoint, $runReport);
+            $checkpoint->begin($identity, $resume, $this->control, $this->publication, $validatePublication);
+            return $this->runAdmitted($plan, $checkpoint, $runReport, $source, $identity['streams'], $validatePublication);
         } finally {
             $this->publication->release();
         }
     }
 
-    private function runAdmitted(WorkflowPlan $plan, WorkflowCheckpoint $checkpoint, ?RunReport $runReport): WorkflowResult
+    private function runAdmitted(WorkflowPlan $plan, WorkflowCheckpoint $checkpoint, ?RunReport $runReport,
+        string $source, array $streams, \Closure $validatePublication): WorkflowResult
     {
         $success = false;
         try {
@@ -184,13 +196,15 @@ final class WorkflowRunner
                 if ($state['status'] === 'publishing') $runReport?->stage('publish');
                 $this->control->bind($state, $this->duration);
                 if ($state['status'] === 'publishing') {
-                    $checkpoint->reconcile();
+                    $checkpoint->reconcile($validatePublication);
                     $directory = $this->publication->target();
                     $files = $this->listFiles($directory);
                     $result = new WorkflowResult($directory, $directory.'/master.m3u8', null, [], new VerificationReport([]),
                         $files, [], null, null, ['reconciled' => true]);
                 } else {
                     $this->control->guard(true);
+                    $checkpoint->stage('source_coverage');
+                    $this->coverage = new WorkflowMediaCoverage($this->ffprobeBinary, $this->control, $source, $streams);
                     $result = $this->executePlan($plan, $runReport, $checkpoint);
                 }
                 $success = true;
@@ -199,6 +213,7 @@ final class WorkflowRunner
             }
         } catch (\Throwable $error) {
             if ($runReport?->isRunning()) $runReport->fail($error);
+            if ($error instanceof WorkflowMediaCoverageException) throw $error;
             throw new \RuntimeException('Resumable workflow failed; inspect checkpoint status.');
         }
         if (!$runReport) return $result;
@@ -310,7 +325,7 @@ final class WorkflowRunner
                 $runReport->stage('encode', ['settings' => $settings]);
             }
             if ($checkpoint) {
-                $this->encodeStages($checkpoint, $sourcePath, $clearStage, $output, $hasAudio, $gopFrames);
+                $this->encodeStages($checkpoint, $sourcePath, $clearStage, $output, $hasAudio, $gopFrames, $runReport);
             } else {
                 $process = new Process($arguments);
                 $this->runProcess($process);
@@ -375,7 +390,8 @@ final class WorkflowRunner
         }
     }
 
-    private function encodeStages(WorkflowCheckpoint $checkpoint, string $source, string $stage, HlsOutput $output, bool $audio, int $gop): void
+    private function encodeStages(WorkflowCheckpoint $checkpoint, string $source, string $stage, HlsOutput $output, bool $audio, int $gop,
+        ?RunReport $runReport): void
     {
         $master = $stage.'/master.m3u8';
         $lines = ['#EXTM3U', '#EXT-X-VERSION:7'];
@@ -389,47 +405,45 @@ final class WorkflowRunner
                 $checkpoint->stage('encode:'.$id);
                 $args = $this->buildArguments($source, $stage, $single, $audio, [], null, $gop);
                 array_splice($args, 1, 0, ['-nostats', '-progress', 'pipe:1']);
+                // Preserve one output frame per input frame when timestamp normalization
+                // starts video later than audio. The ordinary executor retains its defaults.
+                array_splice($args, -1, 0, ['-fps_mode', 'passthrough']);
                 $process = new Process($args);
                 $this->control->run($process, $this->duration);
                 WorkflowCheckpoint::check($process->isSuccessful());
+                WorkflowCheckpoint::check(is_file($master) && !is_link($master) && filesize($master) <= 131072);
                 $variants = file($master, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-                $variant = $variants[count($variants) - 2];
-                WorkflowCheckpoint::check(end($variants) === 'v'.$id.'/index.m3u8');
+                if ($variants === ['#EXTM3U', '#EXT-X-VERSION:7'] && $this->coverage->isSubHalfSecond()) {
+                    $variant = null;
+                } else {
+                    WorkflowCheckpoint::check(is_array($variants) && count($variants) >= 2 && end($variants) === 'v'.$id.'/index.m3u8');
+                    $variant = $variants[count($variants) - 2];
+                }
             } else {
                 $variant = $saved['variant'];
             }
-            WorkflowCheckpoint::check(preg_match('/^#EXT-X-STREAM-INF:[^\r\n]+$/D', $variant)
-                && str_contains($variant, 'RESOLUTION='.$track->width().'x'.$track->height()) && str_contains($variant, 'avc1.'));
             $checkpoint->stage('validate:'.$id);
             $inventory = RenditionFiles::inspect($stage, $id, $this->control);
+            if (!$saved && $this->coverage->isSubHalfSecond() && count($inventory['times']) === 1 && $inventory['times'][0] < 500000) {
+                $inventory = RenditionFiles::normalizeShortTarget($stage, $id, $inventory);
+            }
+            $playlist = $stage.'/v'.$id.'/index.m3u8';
+            try {
+                [$media, $points] = $this->coverage->rendition($playlist, $inventory['times'], $track);
+                $variant ??= $this->coverage->shortVariant($stage.'/v'.$id.'/init_'.$id.'.mp4', $track, $inventory);
+            } catch (WorkflowMediaCoverageException $error) {
+                $runReport?->stage('validate');
+                throw $error;
+            }
+            WorkflowCheckpoint::check(preg_match('/^#EXT-X-STREAM-INF:[^\r\n]+$/D', $variant)
+                && str_contains($variant, 'RESOLUTION='.$track->width().'x'.$track->height()) && str_contains($variant, 'avc1.'));
             $reference ??= $inventory['times'];
             WorkflowCheckpoint::check($reference === $inventory['times']);
-            $playlist = $stage.'/v'.$id.'/index.m3u8';
-            $probe = new Process([$this->ffprobeBinary, '-v', 'error', '-count_frames', '-show_entries',
-                'stream=codec_type,codec_name,width,height,nb_read_frames,start_time,avg_frame_rate,pix_fmt,sample_rate,channels', '-of', 'json', $playlist]);
-            $this->runProcess($probe);
-            WorkflowCheckpoint::check($probe->isSuccessful() && $probe->getErrorOutput() === '');
-            $media = json_decode($probe->getOutput(), true, 16, JSON_THROW_ON_ERROR)['streams'];
-            WorkflowCheckpoint::check(count($media) === ($audio ? 2 : 1) && $media[0]['codec_name'] === 'h264'
-                && $media[0]['width'] === $track->width() && $media[0]['height'] === $track->height()
-                && (int) $media[0]['nb_read_frames'] > 0 && (!$audio || ($media[1]['codec_name'] === 'aac' && (int) $media[1]['nb_read_frames'] > 0)));
             $timing = array_map(static fn ($stream) => array_intersect_key($stream, array_flip(['start_time', 'nb_read_frames', 'avg_frame_rate', 'sample_rate', 'channels'])), $media);
-            $keys = new Process([$this->ffprobeBinary, '-v', 'error', '-select_streams', 'v:0', '-skip_frame', 'nokey',
-                '-show_entries', 'frame=pts_time', '-of', 'csv=p=0', $playlist]);
-            $this->runProcess($keys);
-            WorkflowCheckpoint::check($keys->isSuccessful() && $keys->getErrorOutput() === '');
-            $points = preg_split('/\R/', trim($keys->getOutput()));
-            WorkflowCheckpoint::check(count($points) === count($reference));
-            $boundary = (float) $media[0]['start_time'];
-            foreach ($points as $i => $pts) {
-                $value = explode(',', $pts)[0];
-                WorkflowCheckpoint::check(is_numeric($value) && abs((float) $value - $boundary) <= 0.05);
-                $boundary += $reference[$i] / 1000000;
-            }
             $timing[] = $points;
             $baseline ??= $timing;
             WorkflowCheckpoint::check($baseline === $timing);
-            $checkpoint->accept($id, $stage, $variant, $media, $saved !== null);
+            $checkpoint->accept($id, $stage, $variant, $media, $saved !== null, $inventory);
             $lines[] = $variant;
             $lines[] = 'v'.$id.'/index.m3u8';
         }

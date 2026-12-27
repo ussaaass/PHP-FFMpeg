@@ -140,7 +140,8 @@ final class WorkflowCheckpoint
     }
 
     /** @internal */
-    public function begin(array $identity, bool $resume, ?WorkflowControl $control = null, ?WorkflowPublication $publication = null): void
+    public function begin(array $identity, bool $resume, ?WorkflowControl $control = null, ?WorkflowPublication $publication = null,
+        ?\Closure $validateCompleted = null): void
     {
         self::check(!$this->lock && !is_link($this->directory));
         if (!is_dir($this->directory)) self::check(!$resume && mkdir($this->directory, 0700));
@@ -155,7 +156,7 @@ final class WorkflowCheckpoint
             if ($old && in_array($old['status'], ['publishing', 'completed'], true)) {
                 self::check($publication !== null && $old['identity'] === $identity && isset($old['publication']));
                 if ($old['status'] === 'completed') {
-                    $publication->commit($old);
+                    $publication->commit($old, $validateCompleted);
                     throw new \RuntimeException('Workflow already completed and verified.');
                 }
                 $this->state = $old;
@@ -222,11 +223,11 @@ final class WorkflowCheckpoint
     }
 
     /** @internal Continue the original commit, not another encoding attempt. */
-    public function reconcile(): void
+    public function reconcile(?\Closure $validate = null): void
     {
         self::check($this->lock && $this->publication && $this->state['status'] === 'publishing');
         self::check($this->status() === $this->state);
-        $this->publication->commit($this->state);
+        $this->publication->commit($this->state, $validate);
         if ($this->state['stage'] !== 'published') $this->save('publishing', 'published');
     }
 
@@ -256,10 +257,11 @@ final class WorkflowCheckpoint
     }
 
     /** @internal */
-    public function accept(string $id, string $stage, string $variant, array $media, bool $reused): void
+    public function accept(string $id, string $stage, string $variant, array $media, bool $reused, ?array $verifiedInventory = null): void
     {
         self::check($this->lock && $this->state['status'] === 'running' && preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/D', $id));
         $inventory = RenditionFiles::inspect($stage, $id, $this->control);
+        self::check($verifiedInventory === null || $inventory === $verifiedInventory);
         $index = 'v'.$id;
         if ($reused) {
             $entry = $this->state['tracks'][$index];

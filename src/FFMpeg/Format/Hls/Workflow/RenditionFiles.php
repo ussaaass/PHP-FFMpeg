@@ -68,4 +68,17 @@ final class RenditionFiles
         }
         WorkflowCheckpoint::check(self::inspect($to, $id, $control) === $inventory);
     }
+
+    /** A positive finite HLS target duration is required even for a single sub-half-second segment. */
+    public static function normalizeShortTarget(string $base, string $id, array $inventory): array
+    {
+        WorkflowCheckpoint::check(count($inventory['times']) === 1 && $inventory['times'][0] > 0 && $inventory['times'][0] < 500000);
+        $path = $base.'/v'.$id.'/index.m3u8';
+        $body = file_get_contents($path);
+        WorkflowCheckpoint::check(is_string($body));
+        $normalized = preg_replace('/^#EXT-X-TARGETDURATION:0$/m', '#EXT-X-TARGETDURATION:1', $body);
+        if ($normalized === $body) return $inventory;
+        WorkflowCheckpoint::check(file_put_contents($path, $normalized) === strlen($normalized));
+        return self::inspect($base, $id);
+    }
 }
