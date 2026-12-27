@@ -16,6 +16,9 @@ final class WorkflowControl
     private ?string $stopReason = null;
     private array $weights = [];
     private float $total = 0;
+    private array $credited = [];
+    private int $samples = 0;
+    private float $lastEmission = 0;
     private float $completed = 0;
     private float $fraction = 0;
     private float $lastTime = 0;
@@ -28,8 +31,9 @@ final class WorkflowControl
     private string $buffer = '';
 
     public function __construct(private ?\Closure $observer = null, private ?\Closure $signal = null,
-        private ?float $timeout = null, private ?float $renditionTimeout = null)
+        private ?float $timeout = null, private ?float $renditionTimeout = null, private float $interval = 0.2)
     {
+        if (!is_finite($interval) || $interval < 0) throw new \InvalidArgumentException('Invalid event interval.');
         foreach ([$timeout, $renditionTimeout] as $limit) {
             if ($limit !== null && (!is_finite($limit) || $limit <= 0)) {
                 throw new \InvalidArgumentException('Deadlines must be finite positive seconds.');
@@ -67,33 +71,54 @@ final class WorkflowControl
     {
         $this->stage = $state['stage'];
         [$phase, $id] = array_pad(explode(':', $this->stage, 2), 2, null);
-        if ($phase === 'restore') {
-            $this->track = $id;
+        $running = $state['status'] === 'running';
+        if ($running && $phase === 'restore') {
             $this->trackStart = self::now();
             $this->fraction = 0;
             $this->buffer = '';
+        }
+        $this->track = $id;
+        if ($phase !== 'encode' || !$running) {
+            $this->speed = null;
+            $this->samples = 0;
         }
         $this->context['reason'] = $state['reason'] ?? null;
         $this->context['revision'] = $state['revision'];
         $this->context['status'] = $state['status'];
         $this->context['reused'] = $state['reused'];
-        if ($phase === 'validated' && $state['status'] === 'running') {
+        if ($phase === 'validated' && $running && !isset($this->credited['v'.$id])) {
+            $this->credited['v'.$id] = true;
             $this->completed += $this->weights['v'.$id];
             $this->fraction = 0;
             $this->trackStart = null;
         }
         $this->emit();
-        if ($phase === 'validated') $this->track = null;
+
     }
 
     private function emit(): void
     {
         if (!$this->observer || $this->observerFailed) return;
-        $work = $this->completed + $this->fraction * ($this->weights['v'.$this->track] ?? 0);
+        $weight = $this->weights['v'.$this->track] ?? 0;
+        $work = $this->completed + $this->fraction * $weight;
         $done = $this->context['status'] === 'completed';
+        $running = $this->context['status'] === 'running';
+        $encoding = str_starts_with($this->stage, 'encode:');
+        $validated = $this->track !== null && isset($this->credited['v'.$this->track]);
+        $eta = null;
+        $local = null;
+        if ($running && $encoding && $this->samples >= 2 && $this->speed > 0 && $this->fraction < 1) {
+            $local = (1 - $this->fraction) * $weight / $this->speed;
+            $eta = ($this->total - $work) / $this->speed;
+        }
+        $percent = 100.0 * $this->fraction;
         $event = $this->context + ['sequence' => ++$this->sequence, 'stage' => $this->stage, 'rendition' => $this->track,
             'elapsedSeconds' => self::now() - $this->start, 'percent' => $done ? 100.0 : min(99.9, 100 * $work / $this->total),
-            'etaSeconds' => $done ? 0.0 : ($this->speed && $work < $this->total ? ($this->total - $work) / $this->speed : null)];
+            'renditionPercent' => $validated ? 100.0 : ($encoding ? $percent : null),
+            'stagePercent' => $done || $validated ? 100.0 : ($encoding ? $percent : null),
+            'renditionEtaSeconds' => $local, 'stageEtaSeconds' => $local,
+            'etaScope' => $eta === null ? null : 'remaining_encoding_at_current_pixel_rate',
+            'etaSeconds' => $done ? 0.0 : $eta];
         try {
             ($this->observer)($event);
         } catch (\Throwable $error) {
@@ -104,6 +129,7 @@ final class WorkflowControl
     /** @internal Parse only the machine-readable stdout stream. */
     public function progress(string $chunk, float $duration): void
     {
+        if (($this->context['status'] ?? null) !== 'running' || $this->track === null || $duration <= 0 || !is_finite($duration)) return;
         $this->buffer .= $chunk;
         while (($end = strpos($this->buffer, "\n")) !== false) {
             $line = rtrim(substr($this->buffer, 0, $end), "\r");
@@ -117,10 +143,14 @@ final class WorkflowControl
             if ($now - $this->lastTime >= 0.2) {
                 $rate = ($work - $this->lastWork) / ($now - $this->lastTime);
                 $this->speed = $this->speed === null ? $rate : 0.75 * $this->speed + 0.25 * $rate;
+                ++$this->samples;
                 $this->lastTime = $now;
                 $this->lastWork = $work;
             }
-            $this->emit();
+            if ($now - $this->lastEmission >= $this->interval || $next === 1.0) {
+                $this->lastEmission = $now;
+                $this->emit();
+            }
         }
         if (strlen($this->buffer) > 4096) $this->buffer = '';
     }
@@ -164,6 +194,7 @@ final class WorkflowControl
         if ($duration !== null) {
             $this->lastTime = self::now();
             $this->lastWork = 0;
+            $this->lastEmission = 0;
             $process->disableOutput();
         }
         try {

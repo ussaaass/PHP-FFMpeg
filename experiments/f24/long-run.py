@@ -58,6 +58,18 @@ def attempt(mode):
     assert [e['sequence'] for e in events] == list(range(1, len(events) + 1))
     assert [e['percent'] for e in events] == sorted(e['percent'] for e in events)
     assert all(e['percent'] < 100 for e in events[:-1])
+    snapshot = subprocess.run(['php', str(entry), str(root), 'status'], env=env, capture_output=True, check=True)
+    state = json.loads(snapshot.stdout)
+    assert all(events[-1][k] == state[k] for k in ['job', 'run', 'attempt', 'revision', 'stage', 'status', 'reason'])
+    assert len({e['run'] for e in events}) == 1
+    assert [e['status'] for e in events if e['status'] not in ('running', 'publishing')] == [result['status']]
+    assert [e['revision'] for e in events] == sorted(e['revision'] for e in events)
+    assert all(e['attempt'] == result['attempt'] for e in events)
+    assert all(e['etaSeconds'] is None or e['stage'].startswith('encode:') or e['status'] == 'completed' for e in events)
+    assert all(e['etaSeconds'] is None or e['etaScope'] == 'remaining_encoding_at_current_pixel_rate' for e in events[:-1])
+    assert all(e['etaSeconds'] is None for e in events if e['stage'].startswith('restore:'))
+    assert all(e['renditionEtaSeconds'] is None and e['stageEtaSeconds'] is None for e in events[-1:])
+    assert [e['percent'] for e in events if e['stage'] == 'validated:low'] == ([20, 20] if mode == 'start' else [20])
     return child.returncode, result, events
 
 
@@ -67,6 +79,9 @@ def hashes(directory):
 
 code, first, samples = attempt('start')
 assert code == 1 and first['status'] == 'paused' and not (root / 'published').exists()
+assert samples[-1]['percent'] == 20 and samples[-1]['etaSeconds'] is None
+assert samples[-1]['stage'] == 'validated:low' and samples[-1]['renditionPercent'] == 100
+first_run = samples[-1]['run']
 clock = [e['elapsedSeconds'] for e in samples if e['stage'] == 'encode:low']
 assert clock[-1] - clock[0] > 60 and any(e['etaSeconds'] is not None for e in samples)
 original = hashes(next((root / 'private').glob('*/*/vlow')))
@@ -74,6 +89,7 @@ assert len(original) == 1027
 (root / 'pause').unlink()
 code, second, samples = attempt('resume')
 assert code == 0 and first['pid'] != second['pid'] and second['reused'] == ['low']
+assert samples[0]['run'] != first_run and samples[-1]['etaSeconds'] == 0
 assert samples[-1]['percent'] == 100 and all(e['stage'] != 'encode:low' for e in samples)
 assert hashes(root / 'published/vlow') == original
 assert len(list((root / 'published/vhigh').glob('*.m4s'))) == 1025
