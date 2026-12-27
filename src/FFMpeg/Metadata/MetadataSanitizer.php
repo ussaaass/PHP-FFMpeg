@@ -40,7 +40,7 @@ final class MetadataSanitizer
         };
         $process = new MediaProcess($this->timeout);
         $probe = new MediaProbe($process, $this->ffprobe);
-        $directory = $temp = null;
+        $directory = $temp = $staged = null;
         try {
             if (str_contains($source, "\0") || str_contains($source, '://') || is_link($source)
                 || !($source = realpath($source)) || !is_file($source) || !is_readable($source)) {
@@ -70,16 +70,19 @@ final class MetadataSanitizer
             $temp = $directory.'/media.'.strtolower(pathinfo($source, PATHINFO_EXTENSION));
             $advance('remux');
             $process->run($plan->command($this->ffmpeg, $source, $temp));
-            clearstatcache(true, $temp);
-            if (is_link($temp) || !is_file($temp) || !filesize($temp) || !chmod($temp, 0600)) {
-                throw new RuntimeException('No private output.');
-            }
+            $staged = new StagedOutput($temp);
+            $staged->pin();
+            $advance('digestBefore');
+            $digest = $staged->digest($process);
             $advance('probeOutput');
             $output = $probe->read($temp);
             $advance('verify');
+            $staged->check();
             $generated = RemuxVerifier::verify($plan, $output);
             $before = $probe->packets($source, array_column($plan->streams, 'index'));
+            $staged->check();
             $after = $probe->packets($temp, array_keys($plan->streams));
+            $staged->check();
             if ($before !== $after) {
                 throw new RuntimeException('Packet mismatch.');
             }
@@ -90,28 +93,31 @@ final class MetadataSanitizer
                 }
             }
             $process->run([...$decode, '-f', 'null', '-']);
+            $staged->check();
+            $advance('digestAfter');
+            if ($digest !== $staged->digest($process)) {
+                throw new RuntimeException('Output content changed.');
+            }
             clearstatcache(true, $source);
             $current = stat($source);
             $identity = array_flip(['dev', 'ino', 'size', 'mtime', 'ctime']);
             if (!$current || array_intersect_key($original, $identity) !== array_intersect_key($current, $identity)) {
                 throw new RuntimeException('Source changed.');
             }
-            $size = filesize($temp);
             $advance('publish');
             $process->check();
-            if (!@link($temp, $destination)) {
-                throw new RuntimeException('Publication conflict.');
-            }
+            $size = $staged->publish($destination);
             $advance('done');
 
             return new MetadataReport($summary + ['status' => 'published', 'verified' => true, 'generated' => $generated,
-                'checks' => ['freshProbe', 'tags', 'playback', 'packetTimelineAndPayload', 'audioVideoDecode'],
+                'checks' => ['freshProbe', 'tags', 'playback', 'packetTimelineAndPayload', 'audioVideoDecode', 'fileDigest', 'publishedIdentity'],
                 'outputBytes' => $size, 'seconds' => $times, 'totalSeconds' => ($last - $start) / 1e9]);
         } catch (\Throwable $error) {
             // Do not chain process diagnostics, source paths or retained values.
             throw new RuntimeException('Metadata sanitization failed: '.$stage.'.');
         } finally {
-            if ($temp !== null && (is_file($temp) || is_link($temp))) {
+            $staged?->close();
+            if ($temp !== null) {
                 @unlink($temp);
             }
             if ($directory !== null) {
