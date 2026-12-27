@@ -47,11 +47,20 @@ Startup, probe, nonzero exit, timeouts, PCM alignment and nonfinite values raise
 ## 5. 验证与验收
 ## 5. Verification and acceptance
 
-A01～A30、十种封装或编码、窗口漂移及 24 组长短输入/声道/分辨率对照均使用独立样本或解码基准。另测收集、提前退出及异常、PHP 与子进程 RSS、首窗、读入字节和临时磁盘。核心验收是每个样本只计一次、尾窗不失真、流式内存不随原始 PCM 字节数线性增长。
-Use independent fixtures or decode references for A01–A30, ten container/codec rows, drift and 24 duration/channel/resolution groups. Also measure collection, early exit and exceptions, PHP and child RSS, first-window latency, bytes read and scratch disk. Every sample must be accounted for once, tails must remain intact, and streaming memory must not grow linearly with PCM size.
+A01～A30、十种封装或编码、窗口漂移及 24 组时长/声道/分辨率对照（各测流式与完整收集）均使用独立样本或解码基准。另测收集、提前退出及异常、PHP 与子进程 RSS、首窗、读入字节和临时磁盘。核心验收是每个样本只计一次、尾窗不失真、流式内存不随原始 PCM 字节数线性增长。
+Use independent fixtures or decode references for A01–A30, ten container/codec rows, drift and 24 duration/channel/resolution groups (each in stream and collect modes). Also measure collection, early exit and exceptions, PHP and child RSS, first-window latency, bytes read and scratch disk. Every sample must be accounted for once, tails must remain intact, and streaming memory must not grow linearly with PCM size.
 
 ## 6. 风险、兼容与实施记录
 ## 6. Risks, compatibility and implementation notes
 
 原有图像和媒体接口不变；不增加强制依赖。F01 过滤器清单适合选功能，不能证明时序或精度。原生 `asetnsamples` + `astats` + `ametadata` 可打印整数帧窗口和真实尾窗，但在实测中将 `0.12345678` 报为 `0.123457`，且单个固定窗大小不能实现有理分辨率。PCM 实验保留超幅值与精度，因此使用 PCM。
 Existing image and media APIs are unchanged; there are no new mandatory dependencies. F01 filter inventory identifies available features but cannot establish timing or precision. Native `asetnsamples` + `astats` + `ametadata` emitted fixed integer windows and a real tail but reported `0.12345678` as `0.123457` on trial, and one fixed window size cannot implement rational resolution. PCM retained overs and precision, so it was selected.
+
+## 7. 回退与实施状态
+## 7. Rollback and implementation status
+
+调用方可停止调用新接口，继续用既有图片接口；没有配置、数据库和持久状态迁移。正式验收需独立核对 [A01–A30 和媒体矩阵](../evidence/F08.md)、[48 组资源测量](../evidence/F08-performance.md)及两套串行全量回归，重点核对子进程回收和尾窗。
+Callers can stop using the new API and keep using the existing image API. There is no configuration, database or persistent state migration. Independent acceptance should review the [A01–A30 and media matrix](../evidence/F08.md), [48 resource groups](../evidence/F08-performance.md) and both serial full suites, with close attention to child cleanup and final windows.
+
+剩余决定是独立审查结论。Windows 和时变声道布局是范围限制，没有未决的默认行为。发布和部署不属于这次本地变更。
+Independent review is the remaining decision. Windows and changing channel layouts are scope restrictions, with no undecided default behavior. Release and deployment are outside this local change.

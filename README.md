@@ -464,6 +464,11 @@ $clip->filters()->resize(new FFMpeg\Coordinate\Dimension(320, 240), FFMpeg\Filte
 $clip->save(new FFMpeg\Format\Video\X264(), 'video.avi');
 ```
 
+##### 音频波形峰值数据 / Waveform peak data
+
+`$audio->waveformPeaks(PeakOptions::perSecond(29))` 可逐窗读取带符号、分声道峰值。视频可指定全局音轨索引。参阅[双语指南](doc/F08-waveform-guide.md)和[可运行示例](examples/f08.php)。
+`$audio->waveformPeaks(PeakOptions::perSecond(29))` streams signed peaks for each channel; videos can select a global audio stream index. See the [bilingual guide](doc/F08-waveform-guide.md) and [runnable example](examples/f08.php).
+
 ##### Generate a waveform
 
 You can generate a waveform of an audio file using the `FFMpeg\Media\Audio::waveform`

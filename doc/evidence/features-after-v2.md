@@ -11,6 +11,9 @@
 [F21 编码器基准](F21.md)提供独立 PHP 入口、严格硬编试跑、有限校准和本地复核。下方发行日统计保留原口径。
 [F21 encoder benchmarks](F21.md) provide a separate PHP entry point, strict hardware trials, bounded calibration and local replay. Release-day counts below retain their original scope.
 
+[F08 波形峰值](F08.md)：本地 `feat/f08-waveform-peaks` 首版提供分声道 min/max、精确窗口和有界流式提取。[性能实测](F08-performance.md)已记录，等待独立审查，未发行。
+[F08 Waveform Peaks](F08.md): Local `feat/f08-waveform-peaks` adds per-channel min/max, exact windows and bounded streaming. [Performance results](F08-performance.md) are recorded; independent review is pending and the feature is unreleased.
+
 ## 分支验证
 ## Branch verification
 

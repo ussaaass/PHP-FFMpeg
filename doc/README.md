@@ -27,6 +27,8 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 - [F11 external subtitles and conversion](specs/SDD-20261224-f11-subtitles.md)
 - [F24 阶段恢复及源媒体覆盖](specs/SDD-20261229-f24-stage-recovery.md) · [验收证据](evidence/F24.md) · [清理、故障与缺口](evidence/F24-matrix.md)
 - [F24 recovery and source media coverage](specs/SDD-20261229-f24-stage-recovery.md) · [Acceptance evidence](evidence/F24.md) · [Disposal, faults and gaps](evidence/F24-matrix.md)
+- [F08 音频波形峰值](specs/SDD-20261227-f08-waveform-peaks.md) · [使用指南](F08-waveform-guide.md) · [媒体证据](evidence/F08.md) · [性能](evidence/F08-performance.md)
+- [F08 Waveform Peaks](specs/SDD-20261227-f08-waveform-peaks.md) · [Usage guide](F08-waveform-guide.md) · [Media evidence](evidence/F08.md) · [Performance](evidence/F08-performance.md)
 - [F25 对象存储与续传](specs/SDD-20261230-f25-object-storage-resume.md) · [分轮验收](evidence/F25.md) · [故障矩阵](evidence/F25-matrix.md)
 - [F25 object storage and resume](specs/SDD-20261230-f25-object-storage-resume.md) · [Round-by-round evidence](evidence/F25.md) · [Fault matrix](evidence/F25-matrix.md)
 - [F25 使用指南](F25-storage-guide.md) · [真实 RustFS 资格与限制](evidence/F25-rustfs.md) · [资源实测](evidence/F25-resources.md)
@@ -99,6 +101,7 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 | [SDD-20261224-f05-planning.md](specs/SDD-20261224-f05-planning.md) | Approved | 2026-12-24 | 逐轨转码建议。<br>Per-track transcoding advice. |
 | [F06](specs/SDD-20261224-f06-covers.md) | Implementing | 2026-12-24 | 智能封面 / Cover selection |
 | [F07](specs/SDD-20261224-f07-motion.md) | Implementing | 2026-12-24 | 动态预览 / Motion previews |
+| [F08](specs/SDD-20261227-f08-waveform-peaks.md) | Pending review | 2026-12-27 | 分声道音频峰值 / Per-channel waveform peaks |
 | [F11](specs/SDD-20261224-f11-subtitles.md) | Implementing | 2026-12-24 | 外置字幕与转换 / External subtitles and conversion |
 | [F17](specs/SDD-20261226-f17-quality-metrics.md) | Implementing | 2026-12-26 | 参考视频画质对照 / Reference quality metrics |
 | [F24](specs/SDD-20261229-f24-stage-recovery.md) | Implementing | 2026-12-29 | 明文档位边界 / Clear rendition boundaries |
