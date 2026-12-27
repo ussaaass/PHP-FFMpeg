@@ -1,6 +1,9 @@
 # 实验档案
 # Experiment archive
 
+[F25 对象存储与续传](F25.md) · [故障矩阵](F25-matrix.md) · [规格](../specs/SDD-20261230-f25-object-storage-resume.md) · [隔离 RustFS](F25-rustfs.md) · [资源实测](F25-resources.md)：第三轮部分通过，RustFS 1.0.4 的 ListParts 缺少分块 SHA-256，正式 Multipart 未取得部署资格。
+[F25 object storage and resume](F25.md) · [Fault matrix](F25-matrix.md) · [Specification](../specs/SDD-20261230-f25-object-storage-resume.md) · [Isolated RustFS](F25-rustfs.md) · [Resource measurements](F25-resources.md): round three partially qualified. RustFS 1.0.4 ListParts omits per-part SHA-256, blocking production Multipart qualification.
+
 以下记录共用[单文件规格](../specs/SDD-20261220-hls-ctr-hmac-v2-byterange-single-file.md)（B，尤其 §§24–26）与[编码规格](../specs/SDD-20261031-codec-dimension-in-object-path.md)（C）。`e0c9f26` 是可复查的代码快照，非每次实验的确切提交。C22、C23 以 [f7b3902](https://github.com/ussaaass/PHP-FFMpeg/commit/f7b3902) 和[浏览器断言](../../player/test/v2-mixed-master-browser.mjs)为准。未记录的工具版本或输入散列均未知。
 These records share the [single-file specification](../specs/SDD-20261220-hls-ctr-hmac-v2-byterange-single-file.md) (B, especially §§24–26) and [codec specification](../specs/SDD-20261031-codec-dimension-in-object-path.md) (C). `e0c9f26` is the reviewable code snapshot, not the exact revision of each run. For C22 and C23 use [f7b3902](https://github.com/ussaaass/PHP-FFMpeg/commit/f7b3902) and the [browser assertions](../../player/test/v2-mixed-master-browser.mjs). Unrecorded tool versions and input hashes are unknown.
 

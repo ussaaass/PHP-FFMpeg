@@ -1,6 +1,10 @@
 # F01～F33 开发台账
 # F01 to F33 development tracker
 
+[F25 RustFS 1.1.0 严格 Multipart 复验](F25-native.md)：F25 追加资格仅适用于固定的 RustFS 1.1.0 ARM64 实例。以下台账中的旧阻塞保留历史语境。
+[F25 RustFS 1.1.0 strict Multipart replay](F25-native.md): Additional F25 qualification covers only the pinned RustFS 1.1.0 ARM64 instance. Earlier blocks below retain their historical scope.
+
+
 2026-12-24，基线 [v2.0.0](../releases/v2.0.0-readiness.md) `c5fa7ac9`。按已发行接口统计，保留[原始验收问题](features-after-rc3.md)。以下批次为建议顺序，不承诺发行日期。
 2026-12-24, baseline [v2.0.0](../releases/v2.0.0-readiness.md) `c5fa7ac9`. Counts refer to shipped APIs. Keep the [original acceptance criteria](features-after-rc3.md). Batches indicate priorities, without release dates.
 
@@ -50,3 +54,5 @@ F06 integration: 735 PHPUnit tests, 2537 assertions, eight known skips. Chrome s
 
 - [F24 第三轮及独立审查修复](F24-matrix.md)：显式释放或放弃、阶段时限、按源媒体核对档位覆盖；未发行。
 - [F24 round three and independent-review fix](F24-matrix.md): Explicit release or abandonment, stage deadlines and source-based rendition coverage; unreleased.
+- [F25](F25.md)：阶段 1～7 已通过各轮独立验收，包括中断前持久化首次可信 HEAD。第三轮[隔离 RustFS](F25-rustfs.md)验证了 PUT、Range、真实媒体条件发布与旧会话；缺失 ListParts 分块摘要阻塞正式 Multipart。等待最终独立复审，尚未发行。
+- [F25](F25.md): Stages 1–7 passed their independent reviews, including durability of the first trusted HEAD across interruption. Round three [isolated RustFS](F25-rustfs.md) verified PUT, Range, conditional publication of real media and retained sessions; missing ListParts part digests block production Multipart. Pending final independent review; unreleased.
