@@ -148,8 +148,11 @@ final class S3ObjectStorage implements ObjectStorage
             throw new UploadException('invalid_response', 'verify');
         }
         try {
+            if (isset($result['ContentRange']) || array_key_exists('content-range', $result['@metadata']['headers'] ?? [])) {
+                throw new UploadException('invalid_response', 'verify');
+            }
             $actual = $this->receipt($result);
-            if ($actual != $expected || isset($result['ContentRange'])) {
+            if (!$expected->matches($actual)) {
                 throw new UploadException('conflict', 'verify');
             }
             while (!$body->eof()) {
@@ -177,13 +180,22 @@ final class S3ObjectStorage implements ObjectStorage
 
     private function receipt(\ArrayAccess $result): ObjectReceipt
     {
+        // The SDK omits empty headers and casts Content-Length before exposing it in the result.
+        $headers = $result['@metadata']['headers'] ?? [];
         $version = $result['VersionId'];
         $marker = $result['Metadata']['ffmpeg-upload'] ?? null;
+        $rawLength = $headers['content-length'] ?? '';
+        if (!preg_match('/\A[0-9]+\z/', $rawLength)) {
+            throw new UploadException('invalid_response', 'verify');
+        }
+        $length = self::byteCount(ltrim($rawLength, '0') ?: '0', 'verify');
         if (!is_string($result['ETag'])
+            || $length !== self::byteCount($result['ContentLength'], 'verify')
+            || (array_key_exists('x-amz-version-id', $headers) && $headers['x-amz-version-id'] !== $version)
             || ($version !== null && !is_string($version)) || ($marker !== null && !is_string($marker))) {
             throw new UploadException('invalid_response', 'verify');
         }
-        return new ObjectReceipt(self::byteCount($result['ContentLength'], 'verify'), $result['ETag'], $version, $marker);
+        return new ObjectReceipt($length, $result['ETag'], $version, $marker);
     }
 
     private static function byteCount($value, string $stage): int
@@ -226,10 +238,18 @@ final class S3ObjectStorage implements ObjectStorage
                 if ($stream && $result['Body'] instanceof StreamInterface) {
                     $result['Body']->close();
                 }
+                if ($stream && $status >= 200 && $status < 300) {
+                    throw new UploadException('invalid_response', 'verify');
+                }
                 throw $this->failure($operation, is_int($status) ? $status : null);
             }
             return $result;
         } catch (AwsException $error) {
+            // The SDK can reject an already-open 200 response when the transport breaks mid-body.
+            if ($stream && $error->getStatusCode() === 200) {
+                $error->getResponse()?->getBody()->close();
+                throw new UploadException('transport_error', 'verify', true);
+            }
             throw $this->failure($operation, $error->getStatusCode(), $error->getAwsErrorCode(), $error->isConnectionError());
         } catch (UploadException $error) {
             throw $error;

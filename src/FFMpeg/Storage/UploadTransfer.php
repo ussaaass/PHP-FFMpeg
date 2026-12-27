@@ -263,31 +263,43 @@ final class UploadTransfer
     {
         $begin = hrtime(true);
         $bytes = $state['plan']['bytes'];
-        $object = ['bytes' => $bytes, 'sha256' => $state['source'], 'etag' => $head->etag(), 'version' => $head->version()];
+        $previous = $state['object'];
         if ($head->marker() !== $state['run'] || $head->bytes() !== $bytes
-            || ($state['object'] !== null && $state['object'] !== $object)) {
+            || ($previous !== null && !$head->matches(new ObjectReceipt($previous['bytes'], $previous['etag'],
+                $previous['version'], $state['run'])))) {
             throw new UploadException('conflict', 'verify');
         }
-        $this->retry(function () use ($head, $state, $bytes): void {
+        if ($state['state'] === 'completing' || $state['state'] === 'completion_unknown') {
+            // Once we observe our committed object, a later resume must stay read-only.
+            $this->save($state, 'verifying');
+        }
+        $digest = $state['source'];
+        $this->retry(function () use ($head, $digest, $bytes): void {
             $hash = hash_init('sha256');
             $seen = 0;
             $read = $this->storage->read($this->target, $head, function (string $chunk) use ($hash, $bytes, &$seen): void {
                 $seen += strlen($chunk);
                 $this->metrics['readbackBytes'] += strlen($chunk);
                 if ($seen > $bytes) {
-                    throw new UploadException('conflict', 'verify');
+                    throw new UploadException('invalid_response', 'verify');
                 }
                 hash_update($hash, $chunk);
             });
-            if ($read != $head || $seen !== $bytes || hash_final($hash) !== $state['source']) {
+            if (!$head->matches($read)) {
+                throw new UploadException('conflict', 'verify');
+            }
+            if ($seen < $bytes) {
+                throw new UploadException('short_read', 'verify', true);
+            }
+            if (hash_final($hash) !== $digest) {
                 throw new UploadException('conflict', 'verify');
             }
         });
         // With versioned GET the previous version may still be readable after replacement.
-        if ($this->retry(fn () => $this->storage->head($this->target)) != $head) {
+        if (!$head->matches($this->retry(fn () => $this->storage->head($this->target)))) {
             throw new UploadException('conflict', 'verify');
         }
-        $state['object'] = $object;
+        $state['object'] = ['bytes' => $bytes, 'sha256' => $digest, 'etag' => $head->etag(), 'version' => $head->version()];
         $this->save($state, 'verified');
         $this->metrics['verifySeconds'] += (hrtime(true) - $begin) / 1e9;
     }

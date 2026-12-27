@@ -26,6 +26,6 @@ interface ObjectStorage
     /** Return null only for a definitive missing current object. */
     public function head(ObjectTarget $target): ?ObjectReceipt;
 
-    /** Stream one snapshot matching VersionId (when real) and If-Match, delivering chunks to $consume. */
+    /** Stream one full snapshot from byte zero against the supplied receipt, delivering chunks to $consume. */
     public function read(ObjectTarget $target, ObjectReceipt $expected, \Closure $consume): ObjectReceipt;
 }

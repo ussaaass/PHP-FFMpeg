@@ -19,6 +19,13 @@ final class ObjectReceipt
         return $version === null || (bool) preg_match('/\A[\x21-\x7e]{1,1024}\z/', $version);
     }
 
+    /** Compare the exact values of a remote snapshot; version IDs are opaque. */
+    public function matches(?self $other): bool
+    {
+        return $other !== null && $this->bytes === $other->bytes && $this->etag === $other->etag
+            && $this->version === $other->version && $this->marker === $other->marker;
+    }
+
     public function bytes(): int { return $this->bytes; }
     public function etag(): string { return $this->etag; }
     public function version(): ?string { return $this->version; }

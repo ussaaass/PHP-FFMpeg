@@ -129,7 +129,7 @@ final class FileObjectStorage implements ObjectStorage
     {
         $this->log('head');
         ++$this->heads;
-        if ($this->fault === 'final-missing' && $this->heads === 3) {
+        if ($this->fault === 'missing' || ($this->fault === 'final-missing' && $this->heads === 3)) {
             return null;
         }
         return $this->receipt($target);
@@ -148,7 +148,7 @@ final class FileObjectStorage implements ObjectStorage
         $this->log('read');
         ++$this->reads;
         $actual = $this->receipt($target);
-        if ($actual != $expected) {
+        if (!$expected->matches($actual)) {
             throw new UploadException('conflict', 'verify');
         }
         $body = fopen($this->object($target).'/data', 'rb');
