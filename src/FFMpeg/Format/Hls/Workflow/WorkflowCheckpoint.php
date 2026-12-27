@@ -125,7 +125,7 @@ final class WorkflowCheckpoint
             if ($action !== null) {
                 if (!isset($state['disposal'])) {
                     $this->state = $state;
-                    $this->save($state['status'], $state['stage'], ['disposal' => $mode]);
+                    $this->save($state['status'], $state['stage'], ['disposal' => $mode, 'reason' => $state['reason'] ?? null]);
                 }
                 foreach ($plan as $relative => $bytes) {
                     if (@unlink($this->directory.'/'.$relative)) $deleted[] = $relative;
@@ -278,7 +278,9 @@ final class WorkflowCheckpoint
 
     private function save(string $status, string $stage, array $fields = []): void
     {
-        $next = ['status' => $status, 'stage' => $stage, 'updated' => time(), 'reason' => $this->control?->reason() ?? ($status === 'failed' ? 'stage_failed' : null)] + $fields + $this->state;
+        $reason = $this->control?->reason() ?? ($status === 'failed' ? 'stage_failed' : null);
+        $next = ['status' => $status, 'stage' => $stage, 'updated' => time(),
+            'reason' => $fields['reason'] ?? $reason] + $fields + $this->state;
         ++$next['revision'];
         $json = json_encode($next, JSON_THROW_ON_ERROR, 24);
         $bytes = hash_hmac('sha256', $json, $this->key)."\n".$json;

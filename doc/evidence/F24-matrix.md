@@ -24,6 +24,9 @@ Baseline a89e760c, checked against 7d2be7cc, the specification, code, tests and 
 同机私有 POSIX 根，固定可信写者。预览和变更只取原有任务排他锁，不请求目标锁：只处理私有副本，不操作目标；运行仍按目标、任务顺序。未决 publishing 须先由原计划核实。所有删除前先核实 HMAC、任务、路径、大小和摘要；首个删除前写入签名 disposal，保留原状态作为历史，禁止再恢复或复用 jobId。调用者须分别检查 failed、retained 和 status()['disposal']。空目录、锁、状态和未确认文件不删除。认证冲突抛异常。仅限无非协作并发修改的私有文件系统，不保证断电持久性。
 Private POSIX root with cooperating writers only. Preview and mutation acquire only the existing exclusive job lock, never the target lock: private copies only. Execution keeps target then job order. Reconcile publishing with the original plan first. Check HMAC, job, paths, lengths and hashes before deletion. Sign disposal before first unlink, retain historical status and retire the ID permanently. Inspect failed, retained and status()['disposal']. Keep empty directories, locks, state and unproven entries. Authentication conflicts throw. No hostile concurrent mutation or power loss guarantee.
 
+返回数组 `mode` 为 `release` 或 `abandon`；`files` 为本次已核对且尚在的相对路径到逻辑字节数映射，`bytes` 为其和；`deleted`、`failed` 仅表示本次 unlink 结果，`retained` 列出未确认归属的条目。锁、状态和档位空目录按契约保留，不列为失败。预览不会写标记。重复操作只处理剩余已签名媒体；不会承诺已缺失文件过去是否被库删除。只读列表仍会读完整清单并计算存在文件的摘要。
+Result `mode` is `release` or `abandon`; `files` maps verified remaining relative paths to logical bytes and `bytes` is the sum. `deleted` and `failed` describe unlinks in this call, and `retained` lists unproven entries. Locks, state and empty rendition directories are retained by contract; they are not failures. Preview does not write a marker. Repeated disposal addresses remaining signed copies without claiming who removed a missing file. Preview reads the full inventory and hashes existing files.
+
 |对象 / Object|处置 / Treatment|
 |---|---|
 |A 运行暂存 / Work|Runner finally; after death isolate for manual ownership and child checks / 崩溃后隔离、查子进程及归属|

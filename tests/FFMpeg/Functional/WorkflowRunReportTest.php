@@ -52,6 +52,10 @@ final class WorkflowRunReportTest extends TestCase
                 self::assertSame(['running', 'cancelled'], array_column($bareEvents, 'status'));
                 self::assertDirectoryDoesNotExist($root.'/published');
             }
+            $bare->abandon();
+            self::assertSame('cancelled', $bare->status()['status']);
+            self::assertSame('cancel', $bare->status()['reason']);
+            self::assertSame('abandon', $bare->status()['disposal']);
             foreach (['pause' => 'paused', 'cancel' => 'cancelled', 'timeout' => 'timed_out', 'signal_failed' => 'failed'] as $reason => $expected) {
                 $report = new RunReport();
                 $events = [];
