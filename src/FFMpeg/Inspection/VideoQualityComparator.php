@@ -171,17 +171,22 @@ final class VideoQualityComparator
             }
         }
         if ($vmaf) {
-            $csv = new \SplFileObject($directory.'/vmaf.csv');
-            $csv->setCsvControl(',', '"', '');
-            $header = $csv->fgetcsv();
-            $column = array_search('vmaf', $header, true);
-            if ($column === false || $header[0] !== 'Frame') throw new \UnexpectedValueException('Invalid VMAF header.');
-            $values['vmaf'] = [];
-            while (!$csv->eof()) {
-                $row = $csv->fgetcsv();
-                if (!$row || $row === [null]) continue;
-                if ($row[0] !== (string) count($values['vmaf'])) throw new \UnexpectedValueException('Invalid VMAF frame order.');
-                $values['vmaf'][] = self::number($row[$column] ?? '');
+            $csv = fopen($directory.'/vmaf.csv', 'rb');
+            if ($csv === false) throw new \RuntimeException('Unable to open VMAF metrics.');
+            try {
+                $header = fgetcsv($csv, 0, ',', '"', '');
+                if ($header === false || $header[0] !== 'Frame'
+                    || ($column = array_search('vmaf', $header, true)) === false) {
+                    throw new \UnexpectedValueException('Invalid VMAF header.');
+                }
+                $values['vmaf'] = [];
+                while (($row = fgetcsv($csv, 0, ',', '"', '')) !== false) {
+                    if ($row === [null]) continue;
+                    if ($row[0] !== (string) count($values['vmaf'])) throw new \UnexpectedValueException('Invalid VMAF frame order.');
+                    $values['vmaf'][] = self::number($row[$column] ?? '');
+                }
+            } finally {
+                fclose($csv);
             }
         }
         foreach ($values as $series) if (count($series) !== $count) throw new \UnexpectedValueException('Incomplete metrics.');
