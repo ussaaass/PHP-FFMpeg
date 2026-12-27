@@ -99,5 +99,20 @@ The table below records assertions actually observed in this round. The table ab
 第二轮的矩阵尚未逐格关闭。已注入指针前后日志保存失败、历史提交不可见和旧会话保留。未实测内容包括实际请求阻塞取消时限、跨主机服务行为，以及涉及删除的部分场景；远端版本删除按契约不提供。完整实测范围见[报告](F25.md)。
 Round two does not close each matrix cell. The fixture covers journal failures before and after pointer submission, unavailable commit history and retention of old sessions. Unexercised areas include cancellation latency of blocked requests, cross-host service behavior and some disposal cases. There is no remote version deletion API. See the [report](F25.md) for the exercised scope.
 
+## 第二轮独立审查修复实测
+## Round-two independent-review fix coverage
+
+下列记录对应本轮新增回归，按实际断言列出；既有矩阵的 R/P/C 或前轮 A/B/C 编号不据此自动关闭。见[原始实验与复审命令](F25.md#round-two-independent-review-fixes)。
+The following records list the assertions exercised in this fix. Existing R/P/C or earlier A/B/C matrix entries are not implicitly closed. See the [replays and review commands](F25.md#round-two-independent-review-fixes).
+
+| 范围 / Area | 实测 / Observed | 限制 / Limit |
+|---|---|---|
+| A：覆盖与历史 / Coverage and legacy | 实际历史源码生成三档截断、旧完整媒体；缺源和同大小变更；新版针对部分视频、音频和所有档音频截断失败；短静音、非零起点及合法短尾；新封存释放后恢复；旧封存拒绝；历史 `building`、`prepared`、`attempted`、`published` 诊断，无重提；旧回滚拒绝并保留固定会话。 / Genuine historical truncated and complete media, missing and same-size changed source; current partial video/audio and all-rendition audio truncation failures; short silent media, nonzero start and valid short tail; restore new seal after release, reject old seal; diagnose historical journals without resubmission; refuse old rollback and retain pinned sessions. | 旧输入没有自动补验路径。 / No automatic upgrade path for historical inputs. |
+| B：结束边界 / Completion boundaries | SDK 最终 HEAD、GET 关闭、延迟 PUT，整体/对象/阶段预算，暂停、取消以及终态观察者抛错；父子累计；Range 末次消费回调；清单/资产 HEAD；指针前超时、确认丢失且超时、迟到取消；跨进程核对恢复请求。 / SDK final HEAD, GET close, delayed PUT, overall/object/stage budgets, pause/cancel and terminal observer errors; parent/child accumulation; final Range callback; manifest/asset HEAD; pre-pointer expiry, lost acknowledgement with expiry and late cancellation; recovery traces across processes. | 本地 handler 的阻塞延迟，无真实 socket 时限承诺；不能撤销已运行回调的副作用。 / Blocking waits in a local handler, no live socket guarantee; callback side effects cannot be undone. |
+| C：PHP 兼容 / PHP compatibility | 字符串键阶段预算加对象预算、单独预算、多个阶段、父子与嵌套对象、命名参数、无效限值；Storage 源码检查和 PHP lint。 / String-keyed stage budgets with object limits, standalone limits, multiple stages, parent and nested objects, named arguments, invalid limits, Storage source review and PHP lint. | 仅 PHP 8.5.13 实跑；PHP 8.0 实机未验证。 / Executed on PHP 8.5.13; PHP 8.0 execution unverified. |
+
+本记录未逐号认领 A01–A20、B01–B20、C01–C10；以具名用例、请求轨迹和状态断言为准。
+This record does not claim identifier-by-identifier closure of A01–A20, B01–B20 or C01–C10. Use the named cases, request traces and state assertions for verification.
+
 最终请求轨迹中，七次指针 PUT 前均可在同一进程找到目标版本清单 GET，以及 52 个媒体对象和清单的 HEAD。四个被注入的 503 在独立对象 PUT 上；七次指针尝试和旧会话读取未产生对象 DELETE。
 Before each of the seven pointer PUTs, the trace shows a manifest GET and HEADs for all 52 media objects and the manifest in the same process. Four injected 503s occurred on immutable object PUTs; the pointer attempts and old-session reads issued no object DELETEs.

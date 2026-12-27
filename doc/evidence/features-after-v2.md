@@ -50,5 +50,5 @@ F06 integration: 735 PHPUnit tests, 2537 assertions, eight known skips. Chrome s
 
 - [F24 第三轮及独立审查修复](F24-matrix.md)：显式释放或放弃、阶段时限、按源媒体核对档位覆盖；未发行。
 - [F24 round three and independent-review fix](F24-matrix.md): Explicit release or abandonment, stage deadlines and source-based rendition coverage; unreleased.
-- [F25](F25.md)：第一轮阶段 1～4 已通过最终独立复审。阶段 5～7 增加固定快照 Range、不可变媒体版本条件发布、旧会话和传输处置，等待独立审查；第三轮真实 RustFS 及完整验收未启动。
-- [F25](F25.md): Round-one stages 1–4 passed final independent review. Stages 5–7 add snapshot-pinned Range, conditional immutable publication, old sessions and transfer disposal and await independent review. Round-three RustFS and final acceptance have not started.
+- [F25](F25.md)：第一轮阶段 1～4 已通过最终独立复审。阶段 5～7 增加固定快照 Range、不可变版本条件发布、旧会话与传输处置；第二轮审查修复增加源覆盖准入和阻塞请求后的截止时间检查，等待独立复审。第三轮真实 RustFS 及完整验收未启动。
+- [F25](F25.md): Round-one stages 1–4 passed final independent review. Stages 5–7 add snapshot-pinned Range, conditional immutable publication, retained sessions and transfer disposal. The round-two fixes add source coverage admission and deadline checks after blocking requests and await independent re-review. Round-three RustFS and final acceptance have not started.

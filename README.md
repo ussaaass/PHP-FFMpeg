@@ -243,6 +243,9 @@ F25 第二轮增加固定收据 Range、F24 媒体资产的版本发布与恢复
 
 F25 round two adds receipt-pinned Range reads, versioned F24 media publication and recovery, retained sessions, upload control and explicit abort. The SDK stays optional; verify conditional writes and stable reads before enabling these features. See the [API and limits](doc/specs/SDD-20261230-f25-object-storage-resume.md) and the [media replay](experiments/f25/asset-media.py).
 
+新的远端发布要求 F24 在验收时记录的源覆盖证明。缺少证明的历史媒体不能发布或回滚到该版本；已有的远端版本仍可通过固定会话读取。同步请求到达截止时间后，已确认的写入可由新进程恢复核实。
+New remote publication requires the source coverage proof recorded during F24 validation. Historical media without that proof cannot be published or restored by rollback; existing remote versions remain readable in pinned sessions. If a synchronous request runs past the deadline, a fresh process can reconcile an acknowledged write.
+
 
 ### Package encrypted VOD
 
