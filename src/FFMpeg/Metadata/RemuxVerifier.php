@@ -62,6 +62,7 @@ final class RemuxVerifier
                 continue;
             }
             $valid = match ($scope.':'.$name) {
+                'audio:encoder' => ($item['codec_name'] ?? '') === 'mp3' && $value === 'Lavf',
                 'format:encoder' => preg_match('/^Lavf(?:\d+\.\d+\.\d+)?$/D', $value),
                 'format:major_brand' => in_array($value, ['isom', 'qt  ', 'M4A ', 'iso4', 'iso5', 'iso6', 'mp42'], true),
                 'format:minor_version' => in_array($value, ['0', '512', '1'], true),
