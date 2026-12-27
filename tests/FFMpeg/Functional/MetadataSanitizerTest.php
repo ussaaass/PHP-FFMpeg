@@ -231,7 +231,9 @@ final class MetadataSanitizerTest extends TestCase
     public function testFreshOutputProbeBypassesOldMetadataAndDetectsLateDamage(): void
     {
         $this->fixture();
-        $this->refuse(new MetadataSanitizer($this->wrapper('cp '.escapeshellarg($this->source).' "$last"')), $this->target, 'verify');
+        $stale = $this->root.'/stale.mkv';
+        copy($this->source, $stale);
+        $this->refuse(new MetadataSanitizer('ffmpeg', $this->wrapper('case "$last" in */.f09-*) cp '.escapeshellarg($stale).' "$last";; esac; exec ffprobe "$@"')), $this->target, 'verify');
         $probe = $this->wrapper('case "$last" in */.f09-*) ffprobe "$@"; printf PRIVATE > "$last";; *) exec ffprobe "$@";; esac');
         $this->refuse(new MetadataSanitizer('ffmpeg', $probe), $this->target, 'verify');
         $this->refuse(new MetadataSanitizer('ffmpeg', $this->wrapper('head -c 2200000 /dev/zero')), $this->target, 'input');
