@@ -2,6 +2,7 @@
 import collections, hashlib, json, os, pathlib, resource, secrets, subprocess, sys, time
 
 sdk, destination = sys.argv[1:]
+live = os.environ.get('F25_ASSET_RUSTFS') == '1'
 root = pathlib.Path(destination).resolve()
 root.mkdir(mode=0o700)
 (root/'store').mkdir(mode=0o700)
@@ -46,6 +47,9 @@ def barrier(name, filename, worker):
 
 
 def pointer():
+    if live:
+        result = json.loads(subprocess.check_output(['php', 'experiments/f25/rustfs-inspect.php', sdk, 'pointer'], env=env))
+        return json.dumps(result['pointer']).encode(), json.dumps({'ETag': result['etag'], 'version': result['versionId']}).encode()
     path = root/'store'/hashlib.sha256(b'assets/demo/current.json').hexdigest()
     return path.read_bytes(),path.with_suffix('.json').read_bytes()
 
@@ -59,7 +63,7 @@ try:
     assert pointer()==first
     old = start('V1','session',fault='late-cancel')
     barrier('V1','opened',old)
-    for relative in ['master.m3u8','vlow/index.m3u8','vlow/init_low.mp4','vlow/segment_00000.m4s']:
+    for relative in ([] if live else ['master.m3u8','vlow/index.m3u8','vlow/init_low.mp4','vlow/segment_00000.m4s']):
         file = root/'V2'/'published'/relative
         parked = root/'V2'/'parked'
         file.rename(parked)
@@ -79,28 +83,31 @@ try:
     finally:
         with file.open('r+b') as stream:
             stream.write(byte)
-    assert finish(start('V2',fault='object-unavailable',fault_path='assets/demo/versions/V2/master.m3u8'),10)['stage']=='asset_upload'
-    assert pointer()==first
+    if not live:
+        assert finish(start('V2',fault='object-unavailable',fault_path='assets/demo/versions/V2/master.m3u8'),10)['stage']=='asset_upload'
+        assert pointer()==first
     finish(start('V2',fault='interrupt'),71)
     assert pointer()==first and finish(start('V1','open'))['version']=='V1'
-    for path in ['vmid/segment_00005.m4s','vhigh/segment_00014.m4s']:
+    for path in ([] if live else ['vmid/segment_00005.m4s','vhigh/segment_00014.m4s']):
         assert finish(start('V2',fault='object-unavailable',fault_path='assets/demo/versions/V2/'+path),10)['stage']=='asset_upload'
         assert pointer()==first
-    assert finish(start('V2',fault='manifest-unavailable'),10)['stage']=='asset_upload'
-    assert pointer()==first
+    if not live:
+        assert finish(start('V2',fault='manifest-unavailable'),10)['stage']=='asset_upload'
+        assert pointer()==first
     assert finish(start('V2',fault='save-before-pointer'),10)['reason']=='checkpoint_io'
     assert pointer()==first
     assert finish(start('V2',fault='pause-before-pointer'),10)['reason']=='paused'
     assert pointer()==first
     assert finish(start('V2',fault='cancel-before-pointer'),10)['reason']=='cancelled'
     assert pointer()==first
-    for fault, stage in [('asset-head-deadline', 'asset_verify'), ('manifest-deadline', 'asset_verify'), ('before-deadline', 'publish_commit')]:
+    for fault, stage in ([('before-deadline', 'publish_commit')] if live else [('asset-head-deadline', 'asset_verify'), ('manifest-deadline', 'asset_verify'), ('before-deadline', 'publish_commit')]):
         error = finish(start('V2',fault=fault),10)
         assert error['reason']=='deadline' and error['stage']==stage and pointer()==first
-    assert finish(start('V2',fault='replaced'),10)['reason']=='conflict'
-    assert pointer()==first
-    late = finish(start('V2',fault='lost-deadline'))
-    assert late['status']=='published' and late['controlOutcome']=='deadline' and late['percent'] is None
+    if not live:
+        assert finish(start('V2',fault='replaced'),10)['reason']=='conflict'
+        assert pointer()==first
+        late = finish(start('V2',fault='lost-deadline'))
+        assert late['status']=='published' and late['controlOutcome']=='deadline' and late['percent'] is None
     assert finish(start('V2'))['status']=='published'
     assert finish(start('V1'))['status']=='superseded'
     second = start('V2','session')
@@ -123,7 +130,7 @@ try:
         if name == 'V1':
             rolled = restored['rollback']
             assert rolled['status']=='published' and rolled['version']=='V1' and rolled['revision']==4
-            assert (root/'V1'/'cancelled').exists()
+            assert live or (root/'V1'/'cancelled').exists()
             assert pointer()!=first and json.loads(pointer()[1])['ETag']!=json.loads(first[1])['ETag']
         for playlist in sorted((root/name/'restore-media').glob('v*/index.m3u8')):
             probe = subprocess.check_output(['ffprobe','-v','error','-count_frames','-show_entries','stream=codec_type,nb_read_frames,width,height','-of','json',playlist])
@@ -132,13 +139,19 @@ try:
             subprocess.run(['ffmpeg','-v','error','-xerror','-i',playlist,'-f','null','-'],check=True)
             print(name,playlist.parent.name,streams,flush=True)
     media('V5',4)
-    assert finish(start('V5',fault='save-after-pointer'),10)['reason']=='checkpoint_io'
+    if live:
+        assert finish(start('V5',fault='lost'))['status']=='published'
+    else:
+        assert finish(start('V5',fault='save-after-pointer'),10)['reason']=='checkpoint_io'
     assert json.loads(pointer()[0])['version']=='V5'
     media('V6',5)
-    finish(start('V6',fault='killed'),72)
+    if live:
+        assert finish(start('V6',fault='save-after-pointer'),10)['reason']=='checkpoint_io'
+    else:
+        finish(start('V6',fault='killed'),72)
     assert finish(start('V6'))['status']=='published'
     latest = pointer()
-    assert finish(start('V5'))['status']=='publication_unknown'
+    assert finish(start('V5'))['status']==('superseded' if live else 'publication_unknown')
     assert pointer()==latest
     rows = [json.loads(line) for line in (root/'trace.ndjson').read_text().splitlines()]
     requests = [row for row in rows if 'method' in row]
@@ -150,6 +163,8 @@ try:
     race_writes = [row for row in requests if row['method']=='PUT' and row['name'].endswith('current.json') and row['job'] in ['V3','V4']]
     assert len(race_writes)==2 and race_writes[0]['condition']==race_writes[1]['condition']
     assert sum(row['method']=='PUT' and row['name'].endswith('current.json') and row['job']=='V6' for row in requests)==1
+    if live:
+        subprocess.run(['php', 'experiments/f25/rustfs-inspect.php', sdk, 'snapshot', root/'store'], env=env, check=True)
     print(json.dumps(dict(requests=collections.Counter(row['method'] for row in requests),
                           uploadedBytes=sum(row['bytes'] for row in requests if row['method']=='PUT' and not row['name'].endswith('current.json') and not row['failure']),
                           maxCheckpoint=max(p.stat().st_size for p in root.glob('V*/jobs/*.json')),

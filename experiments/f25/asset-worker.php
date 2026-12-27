@@ -106,10 +106,19 @@ $handler = static function ($request, $options) use ($remote, $record, $fault, $
         fclose($lock);
     }
 };
-$client = new S3Client(['region' => 'us-east-1', 'version' => 'latest', 'endpoint' => 'https://example.invalid',
-    'use_path_style_endpoint' => true, 'credentials' => false, 'retries' => 0, 'http_handler' => $handler]);
+$live = getenv('F25_ASSET_RUSTFS') === '1';
+$bucket = 'test-bucket';
+if ($live) {
+    require __DIR__.'/rustfs-client.php';
+    require __DIR__.'/rustfs-asset-handler.php';
+    $client = rustfsClient(rustfsAssetHandler($fault, $job, $root, $record, $blockJournal));
+    $bucket = 'f25-'.rustfsRunId().'-media';
+} else {
+    $client = new S3Client(['region' => 'us-east-1', 'version' => 'latest', 'endpoint' => 'https://example.invalid',
+        'use_path_style_endpoint' => true, 'credentials' => false, 'retries' => 0, 'http_handler' => $handler]);
+}
 $storage = new S3ObjectStorage($client, 'fixture', true, 5, true, true);
-$publisher = new AssetPublisher($storage, 'test-bucket');
+$publisher = new AssetPublisher($storage, $bucket);
 $checkpoint = new PublicationCheckpoint($job.'/jobs', 'publish', $key);
 $control = new TransferControl(static function (string $stage) use ($fault, $blockJournal, $job, &$clock, &$verifying): ?string {
     if ($stage === 'asset_verify') $verifying = true;
