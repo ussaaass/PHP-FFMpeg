@@ -9,6 +9,33 @@ use PHPUnit\Framework\TestCase;
 
 final class UploadCleanupTest extends TestCase
 {
+    public function testCleanupDoesNotEnterAnActiveUploadLock(): void
+    {
+        $dir = sys_get_temp_dir().'/f25-cleanup-lock-'.bin2hex(random_bytes(10));
+        mkdir($dir, 0700);
+        $key = random_bytes(32);
+        $active = new UploadCheckpoint($dir, 'active', $key);
+        $sameJob = new UploadCheckpoint($dir, 'active', $key);
+        $storage = $this->createMock(AbortableObjectStorage::class);
+        $storage->expects(self::never())->method('abortMultipart');
+        $cleanup = new UploadCleanup($storage);
+        try {
+            $active->exclusive(static function () use ($cleanup, $sameJob): void {
+                try {
+                    $cleanup->cleanup($sameJob);
+                    self::fail('Cleanup acquired an active lock');
+                } catch (UploadException $error) {
+                    self::assertSame('busy', $error->reason());
+                }
+            });
+            $cleanup->cleanup($sameJob);
+            self::assertFileExists($dir.'/active.lock');
+        } finally {
+            foreach (glob($dir.'/*') as $file) unlink($file);
+            rmdir($dir);
+        }
+    }
+
     /** @dataProvider abortOutcomes */
     public function testPausedSessionCanOnlyBeDisposedWithOwnedTarget(bool $lost): void
     {

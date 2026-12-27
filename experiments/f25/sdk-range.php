@@ -25,6 +25,7 @@ $handler = function ($request, $options) use (&$requests, &$responses, &$range, 
     ensure(($query['versionId'] ?? null) === ($version === 'null' ? null : $version), 'version');
     ensure($options['stream'] && !$options['decode_content'] && !$options['allow_redirects'], 'http');
     $response = array_shift($responses);
+    ensure($response instanceof Response, 'unexpected extra request');
     ($options['on_headers'])($response);
     return new FulfilledPromise($response);
 };
@@ -82,10 +83,18 @@ foreach ([200,204,302,416,412,403,'long',['Content-Range'=>null],['Content-Range
     ['Content-Range'=>'bytes 1-4/'.$total],['Content-Range'=>'bytes 1-3/12'],['Content-Length'=>'4'],
     ['Content-Length'=>['3','3']],['Content-Range'=>['bytes 1-3/'.$total,'bytes 1-3/'.$total]],
     ['x-amz-version-id'=>'01'],['x-amz-version-id'=>'2'],['ETag'=>'"other"'],['Content-Encoding'=>'gzip'],
-    ['Content-Type'=>'multipart/byteranges'],['x-amz-meta-ffmpeg-upload'=>'other']] as $fault) {
+    ['Content-Type'=>'multipart/byteranges'],['x-amz-meta-ffmpeg-upload'=>'other'],
+    ['Content-Length'=>null], ['Content-Length'=>'03'], ['Content-Length'=>'3.0'], ['ETag'=>null],
+    ['ETag'=>['"tag"','"tag"']], ['x-amz-version-id'=>null], ['x-amz-version-id'=>['1','1']],
+    ['x-amz-meta-ffmpeg-upload'=>null], ['x-amz-meta-ffmpeg-upload'=>['task','task']],
+    ['Content-Encoding'=>['identity','identity']], ['Content-Range'=>'bytes 1-3/*'], 401, 404] as $fault) {
     $run(1, 3, [$fault], false);
 }
+$run(1, 3, [['x-amz-version-id'=>'null']], false, null);
+$run(1, 3, [['x-amz-version-id'=>null]], false, 'null');
+$run(1, 3, [['Content-Encoding'=>'identity']], true);
 $run(1, 3, ['short','short'], false);
+$run(1, 3, [500,500], false);
 $run(1, 3, ['short',['x-amz-version-id'=>'01']], false);
 foreach (['short',429,503] as $fault) $run(1, 3, [$fault,'ok'], true);
 foreach (['stall', 'disconnect'] as $fault) $run(1, 3, [$fault, 'ok'], true);

@@ -6,6 +6,7 @@ namespace Tests\FFMpeg\Unit\Storage;
 
 use FFMpeg\Storage\{MultipartUploader, ObjectStorage, ObjectTarget, PartPage, S3ObjectStorage, StoredPart, UploadCheckpoint, UploadException, UploadOptions, UploadTransfer};
 use PHPUnit\Framework\TestCase;
+use FFMpeg\Storage\TransferControl;
 use Symfony\Component\Process\{InputStream, Process};
 
 final class ObjectUploadTest extends TestCase
@@ -32,6 +33,56 @@ final class ObjectUploadTest extends TestCase
             $file->isDir() && !$file->isLink() ? rmdir($file->getPathname()) : unlink($file->getPathname());
         }
         rmdir($this->root);
+    }
+
+    public function testCancellationAfterPartRetainsConfirmedBytesAndResumeDoesNotResend(): void
+    {
+        $this->source(self::PART + 1);
+        $storage = new FileObjectStorage($this->root.'/remote');
+        $job = new UploadCheckpoint($this->root.'/private', 'control', random_bytes(32));
+        $target = new ObjectTarget('test-bucket', 'media');
+        $uploader = new MultipartUploader($storage, new UploadOptions(1, self::PART));
+        $progress = [];
+        $control = new TransferControl(static function () use (&$progress): ?string {
+            return ($progress['confirmedParts'] ?? 0) === 1 ? 'cancelled' : null;
+        }, observe: static function (array $event) use (&$progress): void { $progress = $event; });
+        try {
+            $uploader->upload($this->root.'/input', $target, $job, control: $control);
+            self::fail('Cancellation ignored');
+        } catch (UploadException $error) {
+            self::assertSame('cancelled', $error->reason());
+            self::assertSame('uploading', $job->status()->state());
+            self::assertSame(self::PART, $progress['confirmedBytes']);
+            self::assertGreaterThan(0, $progress['etaSeconds']);
+            self::assertLessThan(100, $progress['percent']);
+        }
+        $result = $uploader->resume($this->root.'/input', $target, $job);
+        self::assertSame('verified', $result->status()->state());
+        self::assertSame(1, $result->metrics()['submittedBytes']);
+        self::assertSame(self::PART, $result->metrics()['reusedBytes']);
+    }
+
+    public function testObserverFailureAfterVerificationDoesNotRepeatCommit(): void
+    {
+        $this->source(27);
+        $storage = new FileObjectStorage($this->root.'/remote');
+        $job = new UploadCheckpoint($this->root.'/private', 'control', random_bytes(32));
+        $target = new ObjectTarget('test-bucket', 'media');
+        $uploader = new MultipartUploader($storage);
+        $control = new TransferControl(observe: static function (array $event): void {
+            if ($event['percent'] === 100) throw new \RuntimeException('private observer data');
+        });
+        try {
+            $uploader->upload($this->root.'/input', $target, $job, control: $control);
+            self::fail('Observer failure ignored');
+        } catch (UploadException $error) {
+            self::assertSame('observer_failed', $error->reason());
+            self::assertStringNotContainsString('private observer data', $error->getMessage());
+            self::assertSame('verified', $job->status()->state());
+        }
+        $result = $uploader->resume($this->root.'/input', $target, $job);
+        self::assertSame(0, $result->metrics()['submittedBytes']);
+        self::assertSame(27, $result->metrics()['readbackBytes']);
     }
 
     /** @dataProvider plans */
