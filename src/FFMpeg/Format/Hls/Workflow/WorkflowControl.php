@@ -128,13 +128,7 @@ final class WorkflowControl
     /** @internal */
     public function guard(bool $boundary = false): void
     {
-        if (!$this->context) {
-            if ($this->timeout !== null && self::now() - $this->start >= $this->timeout) {
-                throw new \RuntimeException('Workflow admission deadline exceeded.');
-            }
-            return;
-        }
-        if ($this->signal) {
+        if ($this->signal && $this->request !== 'cancel') {
             try {
                 $value = ($this->signal)();
                 if ($value === 'cancel') $this->cancel();
@@ -149,7 +143,7 @@ final class WorkflowControl
         if ($this->trackStart !== null && $this->renditionTimeout !== null && $now - $this->trackStart >= $this->renditionTimeout) $this->request = 'rendition_timeout';
         if ($this->request && ($boundary || $this->request !== 'pause')) {
             $this->stopReason ??= $this->request;
-            throw new \RuntimeException('Workflow control requested a stop.');
+            throw new \RuntimeException($this->context ? 'Workflow control requested a stop.' : 'Workflow admission stopped: '.$this->outcome().'.');
         }
     }
 

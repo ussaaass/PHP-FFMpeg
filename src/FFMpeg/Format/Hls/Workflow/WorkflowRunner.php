@@ -158,6 +158,7 @@ final class WorkflowRunner
         foreach ($output->renditions() as $track) {
             WorkflowCheckpoint::check((bool) preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/D', $track->id()->value()));
         }
+        $this->control->guard();
         $identity = $this->workflowIdentity($source, $output);
         $this->control->guard();
         $checkpoint->begin($identity, $resume, $this->control);

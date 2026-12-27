@@ -169,7 +169,7 @@ final class WorkflowCheckpoint
             if (function_exists('fsync')) self::check(fsync($stream));
             self::check(fclose($stream) && rename($tmp, $this->directory.'/state.json'));
             $this->state = $next;
-            if ($stage !== 'verify') $this->control?->event($next);
+            if ($status !== 'running' || $stage !== 'verify') $this->control?->event($next);
         } finally {
             if (is_resource($stream)) fclose($stream);
             if (is_file($tmp)) unlink($tmp);

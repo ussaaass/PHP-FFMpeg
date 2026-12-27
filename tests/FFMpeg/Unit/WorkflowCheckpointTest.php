@@ -7,6 +7,7 @@ namespace Tests\FFMpeg\Unit;
 use FFMpeg\Format\Hls\Workflow\WorkflowCheckpoint;
 use FFMpeg\Format\Hls\Workflow\RenditionFiles;
 use PHPUnit\Framework\TestCase;
+use FFMpeg\Format\Hls\Workflow\WorkflowControl;
 
 final class WorkflowCheckpointTest extends TestCase
 {
@@ -36,6 +37,37 @@ final class WorkflowCheckpointTest extends TestCase
             self::fail('Expected conflict');
         } catch (\RuntimeException $e) {
             self::assertStringNotContainsString($this->root, $e->getMessage());
+        }
+    }
+
+    public function testVerifyTerminalEvents(): void
+    {
+        $job = new WorkflowCheckpoint($this->root, 'verify', $this->key);
+        $identity = ['tracks' => [['low', 320, 180]]];
+        foreach (['cancelled', 'paused', 'timed_out', 'failed'] as $index => $status) {
+            $events = [];
+            $control = new WorkflowControl(static function ($event) use (&$events) {
+                $events[] = $event;
+                if ($event['status'] !== 'running') throw new \Exception('observer');
+            }, timeout: $index === 2 ? 0.001 : null);
+            $control->start();
+            $job->begin($identity, $index !== 0, $control);
+            $control->bind($job->status(), 10);
+            if ($index === 0) $control->cancel();
+            if ($index === 1) $control->pause();
+            if ($index === 2) usleep(5000);
+            try {
+                if ($index === 3) throw new \RuntimeException('verification');
+                $control->guard(true);
+            } catch (\RuntimeException $expected) {
+                $job->finish(false);
+            }
+            self::assertSame(['running', $status], array_column($events, 'status'));
+            self::assertSame([1, 2], array_column($events, 'sequence'));
+            $state = $job->status();
+            foreach (['stage', 'revision', 'attempt', 'run', 'status', 'reason'] as $field) {
+                self::assertSame($state[$field], $events[1][$field]);
+            }
         }
     }
 

@@ -20,6 +20,30 @@ final class WorkflowControlTest extends TestCase
         $control->event($state);
     }
 
+    public function testPreAdmissionControl(): void
+    {
+        foreach (['cancel', 'timeout', 'signal_failed', 'during'] as $case) {
+            $polls = 0;
+            $control = new WorkflowControl(signal: static function () use ($case, &$polls) {
+                if ($case === 'signal_failed') throw new \RuntimeException('private');
+                return $case === 'during' && ++$polls >= 3 ? 'cancel' : null;
+            }, timeout: $case === 'timeout' ? 0.001 : null);
+            $control->start();
+            if ($case === 'cancel') $control->cancel();
+            if ($case === 'timeout') usleep(5000);
+            $child = new Process([PHP_BINARY, '-r', $case === 'during' ? 'usleep(300000);' : 'exit(0);']);
+            try {
+                $control->run($child);
+                self::fail('Unexpected launch or completion: '.$case);
+            } catch (\RuntimeException $error) {
+                self::assertSame($case === 'during' ? 'cancel' : $case, $control->reason());
+                self::assertSame($case === 'during', $child->isStarted());
+                self::assertFalse($child->isRunning());
+                if ($case === 'during') self::assertNotNull($child->getExitCode());
+            }
+        }
+    }
+
     public function testFragmentedProgressAndObserverIsolation(): void
     {
         $events = [];
