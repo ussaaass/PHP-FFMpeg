@@ -30,7 +30,12 @@ namespace FFMpeg\Format\Hls\Workflow {
     {
         if ($GLOBALS['f24StorageFault'] === 'unlink-denied') return false;
         $ok = \unlink($path);
-        if ($GLOBALS['f24StorageFault'] === 'unlink-exit' && $ok) exit(83);
+        if ($GLOBALS['f24StorageFault'] === 'unlink-exit' && $ok) {
+            $socket = $GLOBALS['f24DisposalSocket'];
+            \fwrite($socket, 'r');
+            \fread($socket, 1);
+            exit(83);
+        }
         return $ok;
     }
 }
@@ -86,12 +91,31 @@ namespace {
     $job->finish(false);
     $before = $job->previewCleanup();
     check(count($before['files']) === 3 && count($before['retained']) >= 5);
+    [$parentSocket, $childSocket] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+    stream_set_timeout($parentSocket, 5);
+    stream_set_timeout($childSocket, 5);
     $pid = pcntl_fork();
     check($pid !== -1);
     if ($pid === 0) {
+        fclose($parentSocket);
+        $GLOBALS['f24DisposalSocket'] = $childSocket;
         $GLOBALS['f24StorageFault'] = 'unlink-exit';
         (new WorkflowCheckpoint($root, $jobId, $key))->abandon();
         exit(90);
+    }
+    fclose($childSocket);
+    try {
+        check(fread($parentSocket, 1) === 'r');
+        try {
+            $job->abandon();
+        } catch (RuntimeException $error) {
+            $contenderRejected = true;
+        }
+        check($contenderRejected ?? false);
+        check($job->status()['disposal'] === 'abandon');
+    } finally {
+        fwrite($parentSocket, 'x');
+        fclose($parentSocket);
     }
     check(pcntl_waitpid($pid, $status) === $pid && pcntl_wexitstatus($status) === 83);
     check($job->status()['disposal'] === 'abandon');
@@ -102,5 +126,5 @@ namespace {
     $GLOBALS['f24StorageFault'] = null;
     check(count($job->abandon()['deleted']) === 2 && $job->abandon()['deleted'] === []);
     check(file_get_contents($fixture.'/segment_00000.m4s') === 'fixture fragment');
-    echo "cleanup exit 83, then two reported failures, then two removals; unknown entries preserved\n";
+    echo "concurrent cleanup refused; exit 83, then two reported failures, then two removals; unknown entries preserved\n";
 }
