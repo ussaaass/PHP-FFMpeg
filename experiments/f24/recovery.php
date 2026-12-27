@@ -42,6 +42,10 @@ if (getenv('F24_LADDER') === 'three') {
         $output = $output->rendition($rendition);
     }
 }
+if (getenv('F24_LADDER') === 'one') {
+    $output = HlsOutput::create(ContainerPath::from($dir.'/published'))
+        ->rendition(Rendition::create(RenditionId::named('low'), 320, 180, 300000));
+}
 $input = getenv('F24_VARIATION') === 'relocated' ? '/relocated.mp4' : '/input.mp4';
 $plan = WorkflowPlan::create()->input(InputId::named('source'), ContainerPath::from($dir.$input))->output($output);
 $report = new RunReport();
@@ -85,7 +89,7 @@ $control = new WorkflowControl($observer, $signal, interval: $cancelPercent === 
     stageTimeout: getenv('F24_EXPIRE_PREPARE') === 'yes' ? 2.0 : null);
 try {
     if ($argv[2] === 'default') (new WorkflowRunner())->execute($plan, $report);
-    else (new WorkflowRunner())->executeResumable($plan, $checkpoint, $argv[2] === 'resume', $report, $control);
+    else (new WorkflowRunner(ffmpegBinary: getenv('F24_ENCODER') ?: 'ffmpeg'))->executeResumable($plan, $checkpoint, $argv[2] === 'resume', $report, $control);
     $code = 0;
 } catch (Throwable $error) {
     if (getenv('F24_WRITE_FAILURE') === 'yes') {
