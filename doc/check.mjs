@@ -12,6 +12,7 @@ const records = new Set();
 const matrix = 'compliance/standards-matrix.md';
 const register = 'standards/SOURCES.md';
 const files = ['README.md', '../README.md', 'specs/SDD-20261221-standards-evidence-and-traceability.md',
+  'specs/SDD-20261229-f24-stage-recovery.md', 'evidence/F24.md',
   'specs/SDD-20261228-f21-encoder-benchmarks.md',
   'specs/SDD-20261224-f04-quality.md',
   'specs/SDD-20261224-f11-subtitles.md',

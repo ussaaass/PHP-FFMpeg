@@ -30,3 +30,9 @@ Only after original joint validation does sibling directory rename commit. Requi
 
 阶段 5–9 才提供按尝试排序的事件、按已处理时长和分辨率加权的进度、单调时间平滑速度 ETA（样本不足为空，提交前低于 100%）、边界暂停、取消回收、全局与档位截止、显式清理、跨任务发布冲突和崩溃核对。暂停和超时可从完整边界恢复，取消默认保留但不自动重启。测试需注入并发、超时、回调异常、旧版本及提交前后崩溃。
 Stages 5–9 reserve ordered per-attempt events, duration and resolution weighted progress, monotonic smoothed speed ETA (unknown without samples, below 100% before commit), boundary pause, cancellation and reaping, overall and rendition deadlines, explicit cleanup, target arbitration and crash reconciliation. Pause and timeout resume from complete boundaries; cancellation retains evidence without automatic restart. Test concurrent access, timeout, callback failure, old versions and crashes around commit.
+
+## 审查入口
+## Review entry
+
+[复现实验](../evidence/F24.md)。`status()` 中 job 为 jobId 摘要，run 为 runId，revision 为 checkpointRevision，stage 为 stageId，tracks 的 v 前缀后为 renditionId。首次调用之前的输入探测冲突不创建尝试。状态上限 1 MiB、128 次、16 档、每档 1024 段；超限拒绝。失败后由应用保管证据，人工核对无人持锁和发布状态后按清单清理，库不递归删除任务。仅支持受控的单发布者，不能防止合法旧快照整体回滚。工具版本首行摘要不证明二进制相同，需固定部署镜像。
+[Reproduction](../evidence/F24.md). In `status()`, job hashes jobId, run represents runId, revision represents checkpointRevision, stage represents stageId and track keys prefix renditionId with v. Input probe conflicts before admission create no attempt. Reject beyond 1 MiB state, 128 attempts, 16 renditions or 1024 segments per rendition. Retain failed evidence. Operators check lock and publication before inventory-based cleanup; no recursive job deletion. Require a controlled single publisher. Whole valid snapshot rollback is not detected. First-line tool version hashes do not prove binary equality; pin the deployment image.

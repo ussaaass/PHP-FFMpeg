@@ -139,6 +139,9 @@ final class WorkflowRunner
         if (strtolower(pathinfo($source, PATHINFO_EXTENSION)) !== 'mp4' || !is_file($source) || is_link($source)) {
             throw new \InvalidArgumentException('Recovery requires a regular MP4 input.');
         }
+        foreach ($output->renditions() as $track) {
+            WorkflowCheckpoint::check((bool) preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/D', $track->id()->value()));
+        }
         $identity = $this->workflowIdentity($source, $output);
         $checkpoint->begin($identity, $resume);
         $success = false;
@@ -216,6 +219,7 @@ final class WorkflowRunner
         $published = false;
         $keyIds = [];
         try {
+            $checkpoint?->stage('normalize');
             $normalization = $this->normalizeInput($sourcePath, $clearStage);
             $sourcePath = $normalization->path();
             $hasAudio = $this->hasAudio($sourcePath);
@@ -250,10 +254,14 @@ final class WorkflowRunner
                 }
                 $runReport->stage('encode', ['settings' => $settings]);
             }
-            $process = new Process($arguments);
-            $process->run();
-            if (!$process->isSuccessful()) {
-                throw new \RuntimeException(sprintf('FFmpeg HLS execution failed (exit %d): %s', $process->getExitCode(), trim($process->getErrorOutput())));
+            if ($checkpoint) {
+                $this->encodeStages($checkpoint, $sourcePath, $clearStage, $output, $hasAudio, $gopFrames);
+            } else {
+                $process = new Process($arguments);
+                $process->run();
+                if (!$process->isSuccessful()) {
+                    throw new \RuntimeException(sprintf('FFmpeg HLS execution failed (exit %d): %s', $process->getExitCode(), trim($process->getErrorOutput())));
+                }
             }
             $master = $clearStage . DIRECTORY_SEPARATOR . 'master.m3u8';
             $runReport?->stage('validate');
@@ -263,6 +271,7 @@ final class WorkflowRunner
             if ($output->mode()->value() === 'master') {
                 $this->rewriteMasterCodecs($master, $clearStage, $output, $hasAudio);
             }
+            $checkpoint?->stage('validate');
             $this->validatePlaylists($clearStage, $output, $hasAudio);
             $ffmpegVersion = $this->toolVersion($this->ffmpegBinary);
             $ffprobeVersion = $this->toolVersion($this->ffprobeBinary);
@@ -288,6 +297,11 @@ final class WorkflowRunner
                 $versionId = $result->getVersionId();
                 foreach ($result->getSegments() as $segment) { $keyIds[] = $segment['keyId']; }
             } else {
+                if ($checkpoint) {
+                    clearstatcache();
+                    WorkflowCheckpoint::check($checkpoint->status()['identity'] === $this->workflowIdentity($firstInput->value(), $output));
+                    $checkpoint->stage('publish');
+                }
                 if (!rename($clearStage, $directory)) { throw new \RuntimeException('Unable to atomically publish the HLS output directory.'); }
                 $published = true;
                 $master = $directory . substr($master, strlen($clearStage));
@@ -298,6 +312,67 @@ final class WorkflowRunner
         } finally {
             if (!$published && is_dir($clearStage)) { $this->removeTree($clearStage); }
         }
+    }
+
+    private function encodeStages(WorkflowCheckpoint $checkpoint, string $source, string $stage, HlsOutput $output, bool $audio, int $gop): void
+    {
+        $master = $stage.'/master.m3u8';
+        $lines = ['#EXTM3U', '#EXT-X-VERSION:7'];
+        $reference = null;
+        foreach ($output->renditions() as $track) {
+            $id = $track->id()->value();
+            $single = HlsOutput::create($output->directory())->rendition($track);
+            $checkpoint->stage('restore:'.$id);
+            $saved = $checkpoint->restore($id, $stage);
+            if (!$saved) {
+                $checkpoint->stage('encode:'.$id);
+                $process = new Process($this->buildArguments($source, $stage, $single, $audio, [], null, $gop));
+                $process->run();
+                WorkflowCheckpoint::check($process->isSuccessful());
+                $variants = file($master, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+                $variant = $variants[count($variants) - 2];
+                WorkflowCheckpoint::check(end($variants) === 'v'.$id.'/index.m3u8');
+            } else {
+                $variant = $saved['variant'];
+            }
+            WorkflowCheckpoint::check(preg_match('/^#EXT-X-STREAM-INF:[^\r\n]+$/D', $variant)
+                && str_contains($variant, 'RESOLUTION='.$track->width().'x'.$track->height()) && str_contains($variant, 'avc1.'));
+            $checkpoint->stage('validate:'.$id);
+            $inventory = RenditionFiles::inspect($stage, $id);
+            $reference ??= $inventory['times'];
+            WorkflowCheckpoint::check($reference === $inventory['times']);
+            $playlist = $stage.'/v'.$id.'/index.m3u8';
+            $probe = new Process([$this->ffprobeBinary, '-v', 'error', '-count_frames', '-show_entries',
+                'stream=codec_type,codec_name,width,height,nb_read_frames,start_time,avg_frame_rate,pix_fmt,sample_rate,channels', '-of', 'json', $playlist]);
+            $probe->run();
+            WorkflowCheckpoint::check($probe->isSuccessful() && $probe->getErrorOutput() === '');
+            $media = json_decode($probe->getOutput(), true, 16, JSON_THROW_ON_ERROR)['streams'];
+            WorkflowCheckpoint::check(count($media) === ($audio ? 2 : 1) && $media[0]['codec_name'] === 'h264'
+                && $media[0]['width'] === $track->width() && $media[0]['height'] === $track->height()
+                && (int) $media[0]['nb_read_frames'] > 0 && (!$audio || ($media[1]['codec_name'] === 'aac' && (int) $media[1]['nb_read_frames'] > 0)));
+            $timing = array_map(static fn ($stream) => array_intersect_key($stream, array_flip(['start_time', 'nb_read_frames', 'avg_frame_rate', 'sample_rate', 'channels'])), $media);
+            $keys = new Process([$this->ffprobeBinary, '-v', 'error', '-select_streams', 'v:0', '-skip_frame', 'nokey',
+                '-show_entries', 'frame=pts_time', '-of', 'csv=p=0', $playlist]);
+            $keys->run();
+            WorkflowCheckpoint::check($keys->isSuccessful() && $keys->getErrorOutput() === '');
+            $points = preg_split('/\R/', trim($keys->getOutput()));
+            WorkflowCheckpoint::check(count($points) === count($reference));
+            $boundary = (float) $media[0]['start_time'];
+            foreach ($points as $i => $pts) {
+                $value = explode(',', $pts)[0];
+                WorkflowCheckpoint::check(is_numeric($value) && abs((float) $value - $boundary) <= 0.05);
+                $boundary += $reference[$i] / 1000000;
+            }
+            $timing[] = $points;
+            $baseline ??= $timing;
+            WorkflowCheckpoint::check($baseline === $timing);
+            $checkpoint->accept($id, $stage, $variant, $media, $saved !== null);
+            $lines[] = $variant;
+            $lines[] = 'v'.$id.'/index.m3u8';
+        }
+        $checkpoint->stage('assemble');
+        $body = implode("\n", $lines)."\n";
+        WorkflowCheckpoint::check(file_put_contents($master, $body) === strlen($body));
     }
 
     private function commandSummary(HlsOutput $output, array $steps, bool $hasAudio, array $normalization): array

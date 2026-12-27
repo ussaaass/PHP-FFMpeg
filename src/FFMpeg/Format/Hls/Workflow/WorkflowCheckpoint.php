@@ -22,6 +22,13 @@ final class WorkflowCheckpoint
         $this->directory = realpath($root).'/'.$this->job;
     }
 
+    public function __debugInfo(): array { return ['job' => $this->job]; }
+
+    public function __serialize(): array
+    {
+        throw new \LogicException('Reopen checkpoints with application credentials.');
+    }
+
     public function status(): ?array
     {
         clearstatcache();
@@ -109,7 +116,9 @@ final class WorkflowCheckpoint
     {
         self::check($this->lock && preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/D', $id));
         $entry = $this->state['tracks']['v'.$id] ?? null;
-        if (!$entry) return null;
+        if ($entry === null) return null;
+        self::check(is_array($entry) && isset($entry['generation'], $entry['inventory'], $entry['media'], $entry['variant'], $entry['validated'], $entry['attempt'])
+            && is_int($entry['attempt']) && $entry['attempt'] > 0 && $entry['attempt'] < $this->state['attempt']);
         self::check(is_string($entry['generation']) && preg_match('/^[a-f0-9]{32}$/D', $entry['generation']));
         $base = $this->directory.'/'.$entry['generation'];
         $inventory = RenditionFiles::inspect($base, $id);
