@@ -38,13 +38,22 @@ final class ObservationEvidence
         return (is_float($value) || is_int($value)) && is_finite($value) && $value > 0;
     }
 
+    private static function isList(array $values): bool
+    {
+        $index = 0;
+        foreach ($values as $key => $value) {
+            if ($key !== $index++) return false;
+        }
+        return true;
+    }
+
     /** Both workloads use measure(). A failed trial may have no settings or encoding timer. */
     public static function execution(array $row, int $frames, int $height, int $target, bool $ladder,
         string $layout, ?float $iteration = null): void
     {
         $run = $row['execution'];
         $attempts = $run['attempts'];
-        self::check(array_is_list($attempts) && $row['expectedFrames'] === $frames && $row['layout'] === $layout
+        self::check(self::isList($attempts) && $row['expectedFrames'] === $frames && $row['layout'] === $layout
             && self::same($row['inputSeconds'], $frames / 25) && self::positive($row['wallSeconds'])
             && self::positive($row['auditWallSeconds']) && ($iteration === null || max($row['auditWallSeconds'], $row['wallSeconds']) <= $iteration + 1e-9));
         $success = $run['status'] === 'success';
@@ -91,7 +100,7 @@ final class ObservationEvidence
         $encoder = $software ? ($codec === 'h264' ? 'libx264' : 'libx265') : $codec.'_videotoolbox';
         $ids = $ladder ? ($layout === 'reversed' ? ['low', 'top'] : ['top', 'low']) : ['top'];
         $tracks = $settings['tracks'];
-        self::check(array_is_list($tracks) && count($tracks) === count($ids) + 1);
+        self::check(self::isList($tracks) && count($tracks) === count($ids) + 1);
         foreach ([...$ids, 'en'] as $i => $id) {
             $track = $tracks[$i];
             $audio = $id === 'en';
@@ -261,7 +270,7 @@ final class ObservationEvidence
         $names = $measured ? ['ssim', 'psnrDb', 'vmaf'] : ['ssim', 'psnrDb'];
         $segments = $q['segments'];
         $window = intdiv($q['segmentMs'] * 25, 1000);
-        self::check(array_is_list($segments) && count($segments) === intdiv($frames + $window - 1, $window)
+        self::check(self::isList($segments) && count($segments) === intdiv($frames + $window - 1, $window)
             && count($q['overall']) === count($names) && count($q['segmentP05']) === count($names));
         $means = $weights = [];
         foreach ($segments as $i => $segment) {
