@@ -148,6 +148,9 @@ require getcwd().'/experiments/f25/asset-worker.php';
     check_intent('prepared', 'not_submitted', 0)
     assert run([*old, 'publish', 'V2', 'lost-before-write'], **baseline_env)['status'] == 'publication_unknown'
     check_intent('attempted', 'publication_unknown', 2)
+    interrupted = subprocess.run([*old, 'publish', 'V2', 'killed'], env=dict(env, **baseline_env))
+    assert interrupted.returncode == 72
+    check_intent('attempted', 'current', 6)
     assert run([*old, 'publish', 'V2', 'normal'], **baseline_env)['status'] == 'published'
     check_intent('published', 'current', 6)
     length = trace.stat().st_size

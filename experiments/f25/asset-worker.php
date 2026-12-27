@@ -118,7 +118,7 @@ $control = new TransferControl(static function (string $stage) use ($fault, $blo
     if ($fault === 'cancel-before-pointer' && $stage === 'publish_commit') return 'cancelled';
     if ($stage === 'publish_prepare' && $fault === 'save-before-pointer') $blockJournal();
     return $fault === 'pause-before-pointer' && $stage === 'publish_commit' ? 'paused' : null;
-}, $fault === 'before-deadline' ? 1 : 240, static function (array $event) use ($record, $fault) {
+}, 240, static function (array $event) use ($record, $fault) {
     $record(['progress' => $event]);
     if ($fault === 'interrupt' && ($event['verifiedObjects'] ?? 0) === 4) exit(71);
 }, str_ends_with($fault, '-deadline') ? ['publish_commit' => 1, 'asset_verify' => 1] : [],
