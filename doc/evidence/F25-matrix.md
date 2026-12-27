@@ -20,3 +20,34 @@
 
 环境与复跑命令见[第一轮证据](F25.md)。延后项目包括 AWS/RustFS 真实验收、跨部署竞争、真实 ENOSPC/断电、PHP 8.0 实机、服务端超时边界、业务媒体、远端 Range、版本化发布、旧会话和可归属回收。
 See [round-one evidence](F25.md) for the environment and commands. Pending: real AWS/RustFS, multi-deployment contention, actual ENOSPC/power loss, a PHP 8.0 runtime, live endpoint timeouts, business footage, Range, versioned publication, old sessions and owned disposal.
+
+## 首轮独立审查修复
+## Round-one independent review fixes
+
+以下 A/B 编号属于独立审查修复，与上面的原始验收矩阵相互独立。Receipt 指 `ObjectReceiptTest`，Worker 指 `ObjectUploadTest` 的新 PHP 进程和持久文件替身，SDK 指 `sdk-readback.php` 通过真实 AWS SDK 生成并解析、由本地 handler 截获的请求。各路径断言异常或收据、请求轨迹及相关字节计数；SDK 核对流关闭，Worker 用后续进程核对检查点与锁释放。
+The A/B IDs below cover the review fixes and are separate from the original acceptance matrix. Receipt means `ObjectReceiptTest`; Worker means `ObjectUploadTest` with fresh PHP processes and a persistent file substitute; SDK means real AWS SDK requests constructed and parsed through `sdk-readback.php` and intercepted by its local handler. Checks cover outcomes, request traces and byte counts where applicable; SDK checks stream closure and Worker checks the checkpoint and lock handover in fresh processes.
+
+| ID | 核实内容 / Scenario | 执行 / Executed |
+| --- | --- | --- |
+| A01 | 不同实例逐字段等值 / Distinct instances with equal fields | Receipt |
+| A02–A03 | 长度、ETag、marker 和缺失最终 HEAD / Length, ETag, marker, and absent final HEAD | Receipt, Worker, SDK |
+| A04–A05 | GET、最终 HEAD 的 `1`→`01` / `1`→`01` at GET or final HEAD | Worker, SDK |
+| A06–A07 | `0`/`00`、指数样式及长数字 / `0`/`00`, exponent-like and long numeric strings | Receipt, SDK |
+| A08–A09 | 缺失与 S3 `null` 分别工作且互不相等 / Missing and S3 `null` each work and differ | Receipt, SDK |
+| A10–A11 | 空或非法版本、逐字保留 URL 编码版本 / Empty or invalid ID; exact URL-encoded ID | Receipt, SDK |
+| A12 | 普通换版对照 / Ordinary replacement control | SDK |
+| A13 | Multipart 最终换版 / Replacement after multipart | Worker, SDK |
+| A14 | 已验证任务恢复时拒绝版本不同的初始 HEAD / Verified task rejects a different resumed HEAD | Worker |
+| A15 | 短读后拒绝换版、不消费错版数据 / Reject version change after short read before consuming wrong-version data | Worker, SDK |
+| B01–B02 | 一次/两次短 EOF，再从零读成功 / One or two short EOFs then full read from byte zero | Worker, SDK |
+| B03–B04 | 重试耗尽或禁止重试，报 `short_read` / Exhausted or disabled retries raise `short_read` | Worker, SDK |
+| B05–B06 | Put 与 Multipart 新进程续验，片号与提交次数不变 / Fresh Put and multipart readback; unchanged part numbers and commit counts | Worker; fresh Put also SDK |
+| B07–B08 | 完成响应丢失后只读续验；观察提交后对象缺失也不重写 / Lost completion followed by read-only verification; observed commit never rewritten after disappearance | Worker |
+| B09 | 已验证任务短读只保留历史收据 / Short recheck preserves historical receipt only | Worker |
+| B10 | 完整错误摘要及短读后错误摘要终态 / Wrong full digest, including after a short attempt, is terminal | Worker, SDK |
+| B11–B12 | 超长、206、Content-Range、非法头 / Oversized, 206, Content-Range and malformed headers | Worker, SDK |
+| B13–B14 | 空读未 EOF、流异常、墙钟超时 / Empty read before EOF, stream failure and elapsed deadline | SDK |
+| B15 | 408、5xx、429 及 `SlowDown` 的恢复 / Recovery from 408, 5xx, 429 and `SlowDown` | SDK |
+| B16 | 404/412 为冲突，401/403 不重试 / 404/412 conflict; 401/403 not retried | SDK |
+| B17 | 零字节完整核实 / Full verification for a zero-byte object | Worker, SDK |
+| B18 | 计数包含丢弃读取、关闭流、释放锁、无重复写 / Discarded bytes counted, streams closed, locks released, no duplicate writes | Worker, SDK |
