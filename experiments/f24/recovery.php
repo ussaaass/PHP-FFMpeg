@@ -16,7 +16,7 @@ $key = getenv('F24_KEY');
 if (!is_string($key) || strlen($key) < 32) exit(2);
 putenv('F24_KEY');
 unset($_SERVER['F24_KEY'], $_ENV['F24_KEY']);
-$checkpoint = new WorkflowCheckpoint($dir.'/private', 'demo', $key);
+$checkpoint = new WorkflowCheckpoint($dir.'/private', getenv('F24_JOB') ?: 'demo', $key);
 if ($argv[2] === 'status') {
     echo json_encode($checkpoint->status(), JSON_THROW_ON_ERROR), "\n";
     exit;
@@ -32,7 +32,23 @@ $signal = static function () use ($dir) {
     if (is_file($dir.'/pause')) return 'pause';
     return null;
 };
-$observer = static function (array $event) {
+$observer = static function (array $event) use ($dir) {
+    if ($event['stage'] === getenv('F24_BREAK') && $event['status'] === 'publishing') {
+        if (getenv('F24_HOLD') === 'yes') {
+            touch($dir.'/ready');
+            while (!file_exists($dir.'/release')) {
+                clearstatcache();
+                usleep(10000);
+            }
+        }
+        if (getenv('F24_WRITE_FAILURE') === 'yes') {
+            $job = $dir.'/private/'.hash('sha256', 'demo');
+            rename($job, $job.'.parked');
+            register_shutdown_function(static fn () => rename($job.'.parked', $job));
+            return;
+        }
+        exit(73);
+    }
     if (getenv('F24_EVENTS') === 'yes') fwrite(STDERR, json_encode($event, JSON_THROW_ON_ERROR)."\n");
 };
 $control = new WorkflowControl($observer, $signal);
@@ -40,6 +56,7 @@ try {
     (new WorkflowRunner())->executeResumable($plan, $checkpoint, $argv[2] === 'resume', $report, $control);
     $code = 0;
 } catch (Throwable $error) {
+    if (getenv('F24_WRITE_FAILURE') === 'yes') exit(74);
     $code = 1;
 }
 $state = $checkpoint->status();

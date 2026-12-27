@@ -9,6 +9,89 @@ use Symfony\Component\Process\{ExecutableFinder, Process};
 
 final class WorkflowRecoveryTest extends TestCase
 {
+    public function testPublicationWindowsAndCompetingWriters(): void
+    {
+        $root = sys_get_temp_dir().'/f24-publication-'.bin2hex(random_bytes(10));
+        $entry = dirname(__DIR__, 3).'/experiments/f24/recovery.php';
+        mkdir($root, 0700);
+        $key = bin2hex(random_bytes(32));
+        $worker = null;
+        try {
+            (new Process(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=25',
+                '-t', '3', '-c:v', 'libx264', '-movflags', '+faststart', $root.'/source.mp4']))->mustRun();
+            foreach (['publish', 'published', 'write'] as $boundary) {
+                $dir = $root.'/'.$boundary;
+                mkdir($dir, 0700);
+                mkdir($dir.'/private', 0700);
+                copy($root.'/source.mp4', $dir.'/input.mp4');
+                $process = static fn ($mode, $env = []) => new Process([PHP_BINARY, $entry, $dir, $mode], null,
+                    $env + ['F24_KEY' => $key, 'F24_BREAK' => false, 'F24_HOLD' => false]);
+                $snapshot = static fn () => json_decode($process('status')->mustRun()->getOutput(), true, 32, JSON_THROW_ON_ERROR);
+                if ($boundary === 'write') {
+                    self::assertSame(74, $process('start', ['F24_BREAK' => 'published', 'F24_WRITE_FAILURE' => 'yes'])->run());
+                } else {
+                    self::assertSame(73, $process('start', ['F24_BREAK' => $boundary])->run());
+                }
+                $before = $snapshot();
+                self::assertSame('publishing', $before['status']);
+                $target = $dir.'/published';
+                self::assertSame($boundary !== 'publish', is_dir($target));
+                if ($boundary === 'publish') {
+                    mkdir($target);
+                    self::assertSame(1, $process('resume')->run());
+                    self::assertSame($before, $snapshot());
+                    self::assertSame(['.', '..'], scandir($target));
+                    rmdir($target);
+                    $worker = $process('resume', ['F24_BREAK' => 'published', 'F24_HOLD' => 'yes']);
+                    $worker->start();
+                    $until = microtime(true) + 12;
+                    while (!is_file($dir.'/ready') && $worker->isRunning() && microtime(true) < $until) {
+                        clearstatcache();
+                        usleep(10000);
+                    }
+                    self::assertFileExists($dir.'/ready');
+                    self::assertSame(1, $process('resume')->run());
+                    self::assertSame(1, $process('start', ['F24_JOB' => 'other'])->run());
+                    self::assertCount(1, glob($dir.'/private/*'));
+                    touch($dir.'/release');
+                    self::assertSame(73, $worker->wait());
+                }
+                $master = $target.'/master.m3u8';
+                $inode = fileinode($target);
+                $bytes = file_get_contents($master);
+                file_put_contents($master, $bytes.'x');
+                self::assertSame(1, $process('resume')->run());
+                self::assertSame('publishing', $snapshot()['status']);
+                self::assertSame($bytes.'x', file_get_contents($master));
+                file_put_contents($master, $bytes);
+                $fragment = $target.'/vlow/segment_00000.m4s';
+                rename($fragment, $dir.'/saved');
+                self::assertSame(1, $process('resume')->run());
+                rename($dir.'/saved', $fragment);
+                $resume = $process('resume', ['F24_EVENTS' => 'yes']);
+                self::assertSame(0, $resume->run(), $resume->getOutput());
+                self::assertStringNotContainsString('encode:', $resume->getErrorOutput());
+                $after = $snapshot();
+                self::assertSame('completed', $after['status']);
+                self::assertSame($before['run'], $after['run']);
+                self::assertSame($before['attempt'], $after['attempt']);
+                self::assertSame($inode, fileinode($target));
+                self::assertSame(1, $process('resume')->run());
+                self::assertSame($after, $snapshot());
+                rename($target, $dir.'/away');
+                self::assertSame(1, $process('resume')->run());
+                self::assertDirectoryDoesNotExist($target);
+            }
+        } finally {
+            if ($worker && $worker->isRunning()) $worker->stop();
+            $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::CHILD_FIRST);
+            foreach ($files as $file) {
+                $file->isDir() && !$file->isLink() ? rmdir($file->getPathname()) : unlink($file->getPathname());
+            }
+            rmdir($root);
+        }
+    }
+
     public function testRecoveryInFreshProcess(): void
     {
         if (PHP_OS_FAMILY === 'Windows') self::markTestSkipped('Local POSIX fixture.');

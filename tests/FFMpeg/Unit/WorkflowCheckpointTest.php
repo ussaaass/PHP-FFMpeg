@@ -7,6 +7,7 @@ namespace Tests\FFMpeg\Unit;
 use FFMpeg\Format\Hls\Workflow\WorkflowCheckpoint;
 use FFMpeg\Format\Hls\Workflow\RenditionFiles;
 use PHPUnit\Framework\TestCase;
+use FFMpeg\Format\Hls\Workflow\WorkflowPublication;
 use FFMpeg\Format\Hls\Workflow\WorkflowControl;
 
 final class WorkflowCheckpointTest extends TestCase
@@ -38,6 +39,22 @@ final class WorkflowCheckpointTest extends TestCase
         } catch (\RuntimeException $e) {
             self::assertStringNotContainsString($this->root, $e->getMessage());
         }
+    }
+
+    public function testTargetLockSpansRootsAndAliases(): void
+    {
+        $parent = dirname($this->root);
+        $name = basename($this->root).'-media';
+        $lock = new WorkflowPublication($parent.'/'.$name);
+        try {
+            $this->conflict(fn () => new WorkflowPublication($this->root.'/../'.$name));
+        } finally {
+            $lock->release();
+        }
+        $other = new WorkflowPublication($this->root.'/../'.$name);
+        self::assertSame(realpath($parent).'/'.$name, $other->target());
+        $other->release();
+        unlink($parent.'/.f24-lock-'.$name);
     }
 
     public function testVerifyTerminalEvents(): void
