@@ -229,6 +229,10 @@ The [example](examples/hls-workflow.php) produces **clear** 360p, 480p and 720p 
 
 Use `WorkflowRunner::executeResumable()` on a controlled local POSIX filesystem to reuse fully verified renditions in a fresh PHP process. The initial scope is one MP4, clear AVC/AAC fMP4 master playlists and new-directory publication. Ordinary `execute()` remains the shared execution entry point. Keep the private checkpoint and a stable key; inspect F24 status after pause or cancellation, and reconcile uncertain publication with the same plan. Use `previewCleanup()` to inspect, `cleanup()` to release completed copies and `abandon()` to give up recovery. See the [runnable example](experiments/f24/example.php), [disposal contract and limits](doc/evidence/F24-matrix.md) and [acceptance evidence](doc/evidence/F24.md).
 
+新编码和复用的档位都须按原输入核对真实视频帧和音频范围。合法短尾段可发布，无法核实的变帧率输入会被拒绝。旧任务若因内容不足无法核实，保留检查点和既有发布，参见[源媒体覆盖契约](doc/specs/SDD-20261229-f24-stage-recovery.md#源媒体覆盖契约)。
+
+New and restored renditions must match the source's decoded video frames and audio coverage. A valid short tail can publish; variable frame rate that cannot be verified is rejected. An old task that fails coverage keeps its checkpoint files and existing publication. See the [source media coverage contract](doc/specs/SDD-20261229-f24-stage-recovery.md#source-media-coverage).
+
 ### Package encrypted VOD
 
 Choose a layout per release. Both use the same application-supplied key and browser API. V2 is a custom authenticated format, not standard HLS AES-128 or DRM. A native `<video src="master.m3u8">` cannot decrypt it.
