@@ -1,6 +1,10 @@
 # F25 第三轮：隔离 RustFS 验收
 # F25 round three: isolated RustFS qualification
 
+[F25 RustFS 1.1.0 严格 Multipart 复验](F25-native.md)：以下阻塞结论针对 1.0.4；1.1.0 固定组合已通过严格 Multipart 与恢复。
+[F25 RustFS 1.1.0 strict Multipart replay](F25-native.md): The blocked result below applies to 1.0.4. The pinned 1.1.0 combination passed strict Multipart and recovery.
+
+
 **结论：部分通过。** RustFS 1.0.4 上，正式 F25 通过了所测 PUT、严格 Range、六版本资产发布和旧会话复验。生产 Multipart **未通过部署资格**：`ListParts` 不返回每片 SHA-256。正式实现停在 `part_mismatch`，没有 Complete、公开验证收据或 100% 进度。本轮没有改生产逻辑，也没有将成功的裸 SDK Complete 当作正式 Multipart 上传成功。
 **Result: partial qualification.** The production F25 path passed the tested PUT, strict Range, six-version publication and retained sessions on RustFS 1.0.4. Production Multipart **is not qualified for deployment**: `ListParts` omits per-part SHA-256. The implementation stops with `part_mismatch` before Complete, a verified receipt or 100% progress. Production logic is unchanged; a successful raw SDK Complete does not establish a successful production Multipart upload.
 

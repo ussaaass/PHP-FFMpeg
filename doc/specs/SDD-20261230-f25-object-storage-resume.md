@@ -1,6 +1,10 @@
 # F25 对象存储与续传
 # F25 Object storage and resume
 
+[F25 RustFS 1.1.0 严格 Multipart 复验](../evidence/F25-native.md)：RustFS 1.1.0 只在本文所链接的固定部署组合通过严格 Multipart。1.0.4 必须显式关闭；未知端点先独立验收。
+[F25 RustFS 1.1.0 strict Multipart replay](../evidence/F25-native.md): Only the linked pinned RustFS 1.1.0 deployment passed strict Multipart here. Disable it on 1.0.4 and independently qualify unknown endpoints.
+
+
 第一轮基线 `217d34496d3eeaba5a57b8ef15200b81684ea2f9`。原需求：先选择性上传和校验，再研究远端 seek 和流式输出。在隔离环境模拟 Multipart 失败、对象换版和 Range 读取异常，测量临时磁盘用量；只有验证完成才切换版本，旧会话仍可读。第一轮的 `verified` 只证明一个对象的传输字节；第二轮发布契约见阶段 6。
 Round-one baseline: `217d34496d3eeaba5a57b8ef15200b81684ea2f9`. Original requirements: optional upload and verification first, then study remote seeks and streaming; simulate multipart failures, object replacement and Range read errors in isolation; measure temporary disk usage; switch versions only after verification and preserve existing sessions. Round-one `verified` covers one object's transferred bytes. Stage 6 defines the round-two publication API.
 

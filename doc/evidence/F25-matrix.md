@@ -1,6 +1,10 @@
 # F25 分轮故障矩阵
 # F25 fault matrix by round
 
+[F25 RustFS 1.1.0 严格 Multipart 复验](F25-native.md)：以下旧矩阵按轮次保留。1.1.0 核心复验覆盖 M01～M30。M19 是客户端剥离字段；M21～M22 使用生产 Multipart；M24～M30 有独立 Multipart 记录。
+[F25 RustFS 1.1.0 strict Multipart replay](F25-native.md): Historical rows below retain their original scope. The 1.1.0 replay covers M01–M30 including injected omission (M19), competing production commits (M21–M22) and independent Multipart verification faults (M24–M30).
+
+
 第一轮的 `执行` 表示在本地用测试替身验证了指定场景；SDK 行使用已安装的官方 PHP SDK 和 HTTP 替身。没有任何新生产源码的真实 S3/RustFS 复验。第一轮没有发布媒体、更新指针、中止或删除远端资源。
 In round one, `Executed` means the specified scenarios ran locally with test substitutes. SDK rows use the installed official PHP SDK with an HTTP substitute. No production-path test against real S3 or RustFS ran. Round one did not publish media, move a pointer, abort or delete remote resources.
 

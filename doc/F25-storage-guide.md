@@ -1,6 +1,10 @@
 # F25 对象存储使用指南
 # F25 object storage guide
 
+[F25 RustFS 1.1.0 严格 Multipart 复验](evidence/F25-native.md)：RustFS 1.1.0 只在本文所链接的固定部署组合通过严格 Multipart。1.0.4 必须显式关闭；未知端点先独立验收。
+[F25 RustFS 1.1.0 strict Multipart replay](evidence/F25-native.md): Only the linked pinned RustFS 1.1.0 deployment passed strict Multipart here. Disable it on 1.0.4 and independently qualify unknown endpoints.
+
+
 核心包可独立安装，FFmpeg、FFprobe 和 F24 工作流不需要 AWS SDK。使用 S3 适配器的应用可在自己的 Composer 环境运行 `composer require aws/aws-sdk-php`，或在独立目录安装后把其 `vendor/autoload.php` 传给示例。使用满足 SDK PHP 要求、且 API 模型含条件 PUT、条件 Complete 与分块 `ChecksumSHA256` 的版本。本次 SDK 3.415.6 自身要求 PHP `>=8.2`；核心包最低 PHP 8.0，安装时仍按应用选定依赖的 Composer 平台要求核对。
 Install the core package independently; FFmpeg, FFprobe and F24 do not need the AWS SDK. For the S3 adapter, run `composer require aws/aws-sdk-php` in the application or in a separate directory and pass that directory's `vendor/autoload.php` to the example. The SDK model must include conditional PUT, conditional Complete and per-part `ChecksumSHA256`. The tested SDK 3.415.6 itself requires PHP `>=8.2`; core starts at PHP 8.0. Verify the Composer platform requirements for the application's selected dependencies.
 

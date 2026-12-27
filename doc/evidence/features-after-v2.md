@@ -1,6 +1,10 @@
 # F01～F33 开发台账
 # F01 to F33 development tracker
 
+[F25 RustFS 1.1.0 严格 Multipart 复验](F25-native.md)：F25 追加资格仅适用于固定的 RustFS 1.1.0 ARM64 实例。以下台账中的旧阻塞保留历史语境。
+[F25 RustFS 1.1.0 strict Multipart replay](F25-native.md): Additional F25 qualification covers only the pinned RustFS 1.1.0 ARM64 instance. Earlier blocks below retain their historical scope.
+
+
 2026-12-24，基线 [v2.0.0](../releases/v2.0.0-readiness.md) `c5fa7ac9`。按已发行接口统计，保留[原始验收问题](features-after-rc3.md)。以下批次为建议顺序，不承诺发行日期。
 2026-12-24, baseline [v2.0.0](../releases/v2.0.0-readiness.md) `c5fa7ac9`. Counts refer to shipped APIs. Keep the [original acceptance criteria](features-after-rc3.md). Batches indicate priorities, without release dates.
 
