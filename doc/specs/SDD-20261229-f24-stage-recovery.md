@@ -43,6 +43,18 @@ Stage 7 includes local target locking and publication reconciliation. Explicit c
 每档最多 4096 个两秒片段，播放列表 512 KiB，媒体总量每档 16 GiB，输入视频流时长必须已知且不超过 8192 秒。各上限独立生效，实际清单仍须符合总状态预算。第一轮已签名记录仍按原计划和媒体身份检查。
 Limit each rendition to 4096 two-second segments, a 512 KiB playlist and 16 GiB total. Require known video duration at most 8192 seconds. Limits apply independently and the aggregate signed state must still fit. First-round signed records retain their original plan and media checks.
 
+## F23 报告与 F24 尝试
+## F23 report and F24 attempt
+
+`executeResumable` 的第四个参数为可选的 [RunReport](../../src/FFMpeg/Format/Hls/RunReport.php)，第五个为独立的 `WorkflowControl`。两者每次调用新建。报告沿用 [F23 schema 1](SDD-20261224-f23-run-reports.md)，它只描述本次调用，不能替代认证检查点。不给报告时结果的 `runReport()` 仍为 null。旧 `execute()` 的开始、成功及异常行为不变。
+Argument four of `executeResumable` is the optional [RunReport](../../src/FFMpeg/Format/Hls/RunReport.php); argument five is a separate `WorkflowControl`. Use fresh instances per call. The [F23 schema 1](SDD-20261224-f23-run-reports.md) snapshot describes this invocation only, never the authenticated checkpoint. Omission keeps `runReport()` null. Legacy `execute()` retains its begin, success and exception behavior.
+
+准入前先拒绝已使用的报告（LogicException），探测与信号轮询后在检查点写入前再检查一次。早停、拒绝准入和已完成重试不启动报告，仍是 pending，无新尝试；控制原因查 `reason()` 和 `outcome()`。已准入后只调用一次 begin('workflow')，初态 prepare 在首次观察者通知前可见。只有 running 能切阶段、fail 或 complete，终态不可重用。普通执行和发布核实共用完成逻辑。绑定后异常向外仅提供脱敏 RuntimeException，报告仅保留已采集字段及失败阶段与分类。verify 暂停、取消、超时和信号错误均为 failed/prepare；详细状态、原因和 revision 取 F24。同步观察者应只读报告，不调用内部写方法。终态回调发生在检查点写入后、报告成功快照生成前；调用返回或抛出后读取最终报告。
+Reject a used report before admission with LogicException and recheck after probing and signal reads before checkpoint mutation. Early stops, rejected admission and completed replay leave a fresh report pending without a new attempt; consult `reason()` and `outcome()`. Once admitted, begin('workflow') exactly once in prepare before observer delivery. Only running can advance stages, fail or complete. Terminal reports are single-use. Normal execution and reconciliation share finalization. Admitted failures expose a sanitized RuntimeException; only collected fields and failure stage/category enter the report. Verify pause, cancellation, timeout and signal errors map to failed at prepare. F24 holds detailed status, reason and revision. Synchronous observers must treat reports as read-only. The completion callback follows checkpoint persistence and precedes the success snapshot; inspect the final report after return or exception.
+
+目录已经发布不等于本次调用成功。`finish(true)` 核实媒体并持久化 completed 后才生成 success 与结果快照。最终状态写入失败抛错，不返回结果，本次报告为 failed/publish；保留媒体和 publishing 状态。显式恢复用新报告，仅核实并补齐原提交；不能修改原报告。真正退出的进程不保证产生终态报告。
+Publication alone does not make the call successful. Only after `finish(true)` verifies media and persists completed may the runner finalize success and attach the snapshot. A failed final save throws without returning a result, records failed at publish and retains media and publishing state. Explicit recovery uses a fresh report to reconcile the same commit without changing the previous report. Process death cannot guarantee a terminal in-memory report.
+
 ## 准入、终态与估算范围
 ## Admission, terminal events and estimate scope
 

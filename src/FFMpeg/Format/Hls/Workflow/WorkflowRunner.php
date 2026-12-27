@@ -130,6 +130,7 @@ final class WorkflowRunner
     /** Opt-in local recovery at complete rendition boundaries. */
     public function executeResumable(WorkflowPlan $plan, WorkflowCheckpoint $checkpoint, bool $resume = false, ?RunReport $runReport = null, ?WorkflowControl $control = null): WorkflowResult
     {
+        $runReport?->assertFresh();
         $worker = clone $this;
         $worker->control = $control ?? new WorkflowControl();
         $worker->control->start();
@@ -164,6 +165,8 @@ final class WorkflowRunner
         $this->control->guard();
         $this->publication = new WorkflowPublication($output->directory()->value());
         try {
+            // Signal callbacks during admission may have used the same report.
+            $runReport?->assertFresh();
             $checkpoint->begin($identity, $resume, $this->control, $this->publication);
             return $this->runAdmitted($plan, $checkpoint, $runReport);
         } finally {
@@ -175,31 +178,32 @@ final class WorkflowRunner
     {
         $success = false;
         try {
-            $state = $checkpoint->status();
-            $this->control->bind($state, $this->duration);
-            if ($state['status'] === 'publishing') {
+            try {
                 $runReport?->begin('workflow');
-                $runReport?->stage('publish');
-                $checkpoint->reconcile();
-                $directory = $this->publication->target();
-                $files = $this->listFiles($directory);
-                $runReport?->complete(['fileCount' => count($files), 'descriptor' => false]);
-                $result = new WorkflowResult($directory, $directory.'/master.m3u8', null, [], new VerificationReport([]),
-                    $files, [], null, null, ['reconciled' => true], $runReport?->jsonSerialize());
+                $state = $checkpoint->status();
+                if ($state['status'] === 'publishing') $runReport?->stage('publish');
+                $this->control->bind($state, $this->duration);
+                if ($state['status'] === 'publishing') {
+                    $checkpoint->reconcile();
+                    $directory = $this->publication->target();
+                    $files = $this->listFiles($directory);
+                    $result = new WorkflowResult($directory, $directory.'/master.m3u8', null, [], new VerificationReport([]),
+                        $files, [], null, null, ['reconciled' => true]);
+                } else {
+                    $this->control->guard(true);
+                    $result = $this->executePlan($plan, $runReport, $checkpoint);
+                }
                 $success = true;
-                return $result;
+            } finally {
+                $checkpoint->finish($success);
             }
-            $this->control->guard(true);
-            $runReport?->begin('workflow');
-            $result = $this->executePlan($plan, $runReport, $checkpoint);
-            $success = true;
-            return $result;
         } catch (\Throwable $error) {
-            $runReport?->fail($error);
+            if ($runReport?->isRunning()) $runReport->fail($error);
             throw new \RuntimeException('Resumable workflow failed; inspect checkpoint status.');
-        } finally {
-            $checkpoint->finish($success);
         }
+        if (!$runReport) return $result;
+        $runReport->complete(['fileCount' => count($result->artifacts()), 'descriptor' => $result->descriptor() !== null]);
+        return $result->withRunReport($runReport->jsonSerialize());
     }
 
     private function workflowIdentity(string $source, HlsOutput $output): array
@@ -360,8 +364,8 @@ final class WorkflowRunner
                 $master = $directory . substr($master, strlen($clearStage));
             }
             $files = $this->listFiles($directory);
-            $runReport?->complete(['fileCount' => count($files), 'descriptor' => $descriptor !== null]);
-            return new WorkflowResult($directory, $master, $descriptor, ['ffmpeg' => $ffmpegVersion, 'ffprobe' => $ffprobeVersion], $report, $files, $keyIds, $currentVersionPointer, $versionId, $summary, $runReport?->jsonSerialize());
+            if (!$checkpoint) $runReport?->complete(['fileCount' => count($files), 'descriptor' => $descriptor !== null]);
+            return new WorkflowResult($directory, $master, $descriptor, ['ffmpeg' => $ffmpegVersion, 'ffprobe' => $ffprobeVersion], $report, $files, $keyIds, $currentVersionPointer, $versionId, $summary, $checkpoint ? null : $runReport?->jsonSerialize());
         } finally {
             if (!$published && is_dir($clearStage) && !is_link($clearStage)
                 && (!$checkpoint || $checkpoint->status()['status'] !== 'publishing')) {

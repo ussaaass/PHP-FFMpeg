@@ -7,6 +7,7 @@ namespace Tests\FFMpeg\Functional;
 use FFMpeg\Format\Hls\Workflow\{HlsOutput, Rendition, WorkflowCheckpoint, WorkflowControl, WorkflowPlan, WorkflowRunner};
 use FFMpeg\Format\Hls\Workflow\Value\{ContainerPath, InputId, RenditionId};
 use PHPUnit\Framework\TestCase;
+use FFMpeg\Format\Hls\RunReport;
 use Symfony\Component\Process\Process;
 
 final class WorkflowControlTest extends TestCase
@@ -35,13 +36,30 @@ final class WorkflowControlTest extends TestCase
                     if ($index === 3 && $event['stage'] === 'complete') throw new \RuntimeException('observer');
                 };
                 $control = new WorkflowControl($listener, null, null, $index === 2 ? 0.001 : null);
+                $snapshot = new RunReport();
                 try {
-                    $runner->executeResumable($plan, $checkpoint, $index !== 0, null, $control);
+                    $result = $runner->executeResumable($plan, $checkpoint, $index !== 0, $snapshot, $control);
+                    self::assertSame($snapshot->jsonSerialize(), $result->runReport());
+                    $saved = $checkpoint->status();
+                    $original = $snapshot->jsonSerialize();
+                    $other = new WorkflowCheckpoint($root.'/private', 'other', random_bytes(32));
+                    try {
+                        $runner->executeResumable($plan, $other, false, $snapshot, new WorkflowControl());
+                        self::fail('Successful report reused');
+                    } catch (\LogicException $rejected) {
+                        self::assertSame($original, $snapshot->jsonSerialize());
+                        self::assertSame($saved, $checkpoint->status());
+                        self::assertNull($other->status());
+                    }
                     self::assertSame('completed', $expected);
                 } catch (\RuntimeException $error) {
                     self::assertNotSame('completed', $expected, $error->getMessage());
                 }
                 $state = $checkpoint->status();
+                self::assertSame($expected === 'completed' ? 'success' : 'failed', $snapshot->jsonSerialize()['status']);
+                self::assertSame([$expected], array_values(array_diff(array_column($events, 'status'), ['running', 'publishing'])));
+                if ($expected !== 'completed') self::assertNull(end($events)['etaSeconds']);
+                self::assertStringNotContainsString($root, json_encode($snapshot));
                 self::assertSame($expected, $state['status']);
                 self::assertSame(['pause', 'cancel', 'rendition_timeout', null][$index], $state['reason']);
                 self::assertSame($state['status'], end($events)['status']);

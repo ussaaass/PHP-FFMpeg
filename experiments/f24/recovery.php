@@ -56,7 +56,10 @@ try {
     (new WorkflowRunner())->executeResumable($plan, $checkpoint, $argv[2] === 'resume', $report, $control);
     $code = 0;
 } catch (Throwable $error) {
-    if (getenv('F24_WRITE_FAILURE') === 'yes') exit(74);
+    if (getenv('F24_WRITE_FAILURE') === 'yes') {
+        echo json_encode(['report' => $report, 'error' => get_class($error)], JSON_THROW_ON_ERROR), "\n";
+        exit(74);
+    }
     $code = 1;
 }
 $state = $checkpoint->status();

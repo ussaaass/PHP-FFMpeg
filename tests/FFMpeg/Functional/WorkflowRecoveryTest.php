@@ -28,7 +28,13 @@ final class WorkflowRecoveryTest extends TestCase
                     $env + ['F24_KEY' => $key, 'F24_BREAK' => false, 'F24_HOLD' => false]);
                 $snapshot = static fn () => json_decode($process('status')->mustRun()->getOutput(), true, 32, JSON_THROW_ON_ERROR);
                 if ($boundary === 'write') {
-                    self::assertSame(74, $process('start', ['F24_BREAK' => 'published', 'F24_WRITE_FAILURE' => 'yes'])->run());
+                    $write = $process('start', ['F24_BREAK' => 'published', 'F24_WRITE_FAILURE' => 'yes']);
+                    self::assertSame(74, $write->run());
+                    $failure = json_decode($write->getOutput(), true, 32, JSON_THROW_ON_ERROR);
+                    self::assertSame(\RuntimeException::class, $failure['error']);
+                    self::assertSame('failed', $failure['report']['status']);
+                    self::assertSame('publish', $failure['report']['failure']['stage']);
+                    self::assertArrayNotHasKey('artifacts', $failure['report']);
                 } else {
                     self::assertSame(73, $process('start', ['F24_BREAK' => $boundary])->run());
                 }
@@ -70,6 +76,10 @@ final class WorkflowRecoveryTest extends TestCase
                 rename($dir.'/saved', $fragment);
                 $resume = $process('resume', ['F24_EVENTS' => 'yes']);
                 self::assertSame(0, $resume->run(), $resume->getOutput());
+                $report = json_decode($resume->getOutput(), true, 32, JSON_THROW_ON_ERROR)['report'];
+                self::assertSame('success', $report['status']);
+                self::assertSame(['prepare', 'publish'], array_keys($report['elapsedMs']));
+                self::assertStringNotContainsString($dir, json_encode($report));
                 self::assertStringNotContainsString('encode:', $resume->getErrorOutput());
                 $after = $snapshot();
                 self::assertSame('completed', $after['status']);
