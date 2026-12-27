@@ -124,6 +124,42 @@ final class ObjectUploadTest extends TestCase
         return ['Put' => ['upload', 100, 0], 'Multipart' => ['upload', 1, 2], 'lost Complete' => ['resume', 1, 0]];
     }
 
+    /** @dataProvider interruptedSnapshots */
+    public function testInterruptedSnapshotCannotBeRebound(int $threshold, int $bytes, string $replacement, bool $lost): void
+    {
+        $this->source($bytes);
+        if ($lost) {
+            self::assertSame('completion_unknown', $this->worker(fault: 'complete-lost', exit: 11, threshold: $threshold)['state']);
+        }
+        $first = $this->worker($lost ? 'resume' : 'upload', 'short', exit: 10, threshold: $threshold);
+        self::assertSame('short_read', $first['reason']);
+        self::assertSame('verifying', $first['state']);
+        self::assertNull($first['object']);
+        self::assertSame(7, $first['metrics']['readbackBytes']);
+        $requests = $this->requests();
+        $before = stat($this->object());
+        $digest = hash_file('sha256', $this->object());
+
+        $second = $this->worker('resume', $replacement, exit: 11, threshold: $threshold);
+        self::assertNotSame($first['pid'], $second['pid']);
+        self::assertSame('conflict', $second['state']);
+        self::assertNull($second['object']);
+        self::assertSame(1, $second['metrics']['requests']);
+        self::assertSame(0, $second['metrics']['readbackBytes']);
+        self::assertSame(0, $second['metrics']['submittedBytes']);
+        self::assertSame(array_merge($requests, [['head', null, null]]), $this->requests());
+        self::assertSame($threshold === 1 ? range(1, (int) ceil($bytes / self::PART)) : [], $this->partNumbers());
+        self::assertSame($digest, hash_file('sha256', $this->object()));
+        self::assertSame($before['ino'], stat($this->object())['ino']);
+    }
+
+    public static function interruptedSnapshots(): array
+    {
+        return ['Put 01' => [100, 27, 'version-01', false], 'Put 2' => [100, 27, 'version-2', false],
+            'one part' => [1, 27, 'version-01', false], 'three parts' => [1, 2 * self::PART + 17, 'version-2', false],
+            'lost Complete' => [1, 27, 'version-2', true]];
+    }
+
     public function testReverificationShortReadKeepsOnlyTheHistoricalReceipt(): void
     {
         $this->source(27);

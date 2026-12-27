@@ -138,7 +138,8 @@ final class FileObjectStorage implements ObjectStorage
     private function receipt(ObjectTarget $target): ?ObjectReceipt
     {
         $path = $this->object($target);
-        $version = $this->fault === 'version-01' || ($this->fault === 'final-version' && $this->heads === 3) ? '01' : '1';
+        $version = str_starts_with($this->fault, 'version-') ? substr($this->fault, 8)
+            : (($this->fault === 'final-version' && $this->heads === 3) ? '01' : '1');
         return is_dir($path) ? new ObjectReceipt(filesize($path.'/data'), self::tag($path.'/data'),
             $version, file_get_contents($path.'/marker')) : null;
     }

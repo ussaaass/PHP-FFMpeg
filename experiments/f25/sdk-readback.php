@@ -28,13 +28,24 @@ function run(string $root, array $case, string $mode): array
     $timeout = $case['timeout'] ?? 5;
     $trace = [];
     $queries = [];
+    $ifMatches = [];
     $closed = 0;
     $heads = 0;
-    $handler = static function (RequestInterface $request, array $options) use ($root, $data, $case, $version, $timeout, &$gets, &$trace, &$queries, &$closed, &$heads): PromiseInterface {
+    $commitResponse = static function (array $headers, string $body = '') use ($case): PromiseInterface {
+        if ($case['commitLost'] ?? false) {
+            return new RejectedPromise(['exception' => new RuntimeException('fixture lost commit response'), 'connection_error' => true]);
+        }
+        if (isset($case['commitVersion'])) {
+            $headers['x-amz-version-id'] = $case['commitVersion'];
+        }
+        return new FulfilledPromise(new Response(200, $headers, $body));
+    };
+    $handler = static function (RequestInterface $request, array $options) use ($root, $data, $case, $version, $timeout, $commitResponse, &$gets, &$trace, &$queries, &$ifMatches, &$closed, &$heads): PromiseInterface {
         $method = $request->getMethod();
         $query = $request->getUri()->getQuery();
         $trace[] = $method;
         $queries[] = $query;
+        $ifMatches[] = $request->getHeaderLine('If-Match');
         check((string) $request->getUri()->getHost() === 'example.invalid' && $request->getUri()->getPath() === '/test-bucket/a.bin', 'fixture target');
         check($options['timeout'] === $timeout && $options['connect_timeout'] === $timeout
             && $options['read_timeout'] === $timeout && $options['allow_redirects'] === false, 'request limits');
@@ -72,14 +83,14 @@ function run(string $root, array $case, string $mode): array
                 check($method === 'POST' && !is_file($markerFile) && $request->getHeaderLine('If-None-Match') === '*'
                     && str_contains($body, '<PartNumber>1</PartNumber>') && str_contains($body, $checksum), 'single conditional Complete');
                 rename($root.'/pending-marker', $markerFile);
-                return new FulfilledPromise(new Response(200, $xmlHeaders,
-                    '<CompleteMultipartUploadResult><Bucket>test-bucket</Bucket><Key>a.bin</Key><ETag>"same"</ETag></CompleteMultipartUploadResult>'));
+                return $commitResponse($xmlHeaders,
+                    '<CompleteMultipartUploadResult><Bucket>test-bucket</Bucket><Key>a.bin</Key><ETag>"same"</ETag></CompleteMultipartUploadResult>');
             }
         }
         if ($method === 'PUT') {
             check(!is_file($markerFile) && $request->getHeaderLine('If-None-Match') === '*' && $request->getBody()->getContents() === $data, 'Put bytes and condition');
             file_put_contents($markerFile, $request->getHeaderLine('x-amz-meta-ffmpeg-upload'));
-            return new FulfilledPromise(new Response(200, ['ETag' => '"same"']));
+            return $commitResponse(['ETag' => $case['commitTag'] ?? '"same"']);
         }
         $headers = ['Content-Length' => (string) strlen($data), 'ETag' => '"same"',
             'x-amz-meta-ffmpeg-upload' => file_get_contents($markerFile)];
@@ -153,17 +164,23 @@ function run(string $root, array $case, string $mode): array
         $metrics = $e->metrics();
     }
     $status = $checkpoint->status();
+    $saved = json_decode(substr(file_get_contents($root.'/job.json'), 65), true, 12, JSON_THROW_ON_ERROR);
     return ['pid' => getmypid(), 'state' => $status->state(), 'object' => $status->verifiedObject(), 'reason' => $reason,
-        'retryable' => $retryable, 'methods' => $trace, 'queries' => $queries, 'closed' => $closed, 'metrics' => $metrics];
+        'retryable' => $retryable, 'methods' => $trace, 'queries' => $queries, 'ifMatches' => $ifMatches, 'closed' => $closed,
+        'attempt' => $status->attempt(), 'revision' => $status->revision(), 'parts' => $status->confirmedParts(),
+        'evidence' => $saved['evidence'] ?? null, 'metrics' => $metrics];
 }
 
-if (($argv[3] ?? '') === 'resume') {
-    echo json_encode(run($argv[2], json_decode($argv[4], true, 12, JSON_THROW_ON_ERROR), 'resume'), JSON_THROW_ON_ERROR), PHP_EOL;
+if (in_array($argv[3] ?? '', ['upload', 'resume'], true)) {
+    echo json_encode(run($argv[2], json_decode($argv[4], true, 12, JSON_THROW_ON_ERROR), $argv[3]), JSON_THROW_ON_ERROR), PHP_EOL;
     exit(0);
 }
 
 $root = $argv[2] ?? throw new InvalidArgumentException('Supply a new results directory.');
 check(!file_exists($root) && mkdir($root, 0700), 'create isolated results directory');
+if (($argv[3] ?? '') === 'snapshots') {
+    require __DIR__.'/sdk-snapshots.php';
+}
 $version01 = ['x-amz-version-id' => '01'];
 $cases = [
     'normal' => [], 'ordinary-swap' => ['last' => '2', 'state' => 'conflict'],
