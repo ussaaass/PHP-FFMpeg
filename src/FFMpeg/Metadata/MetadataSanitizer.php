@@ -78,6 +78,9 @@ final class MetadataSanitizer
             $output = $probe->read($temp);
             $advance('verify');
             $staged->check();
+            if (($output['format']['filename'] ?? null) !== $temp || ($output['format']['size'] ?? null) !== (string) filesize($temp)) {
+                throw new RuntimeException('Output probe identity mismatch.');
+            }
             $generated = RemuxVerifier::verify($plan, $output);
             $before = $probe->packets($source, array_column($plan->streams, 'index'));
             $staged->check();
