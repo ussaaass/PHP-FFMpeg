@@ -178,6 +178,9 @@ final class MetadataSanitizerTest extends TestCase
         yield 'V05 lost audio' => [['-map', '-0:2']];
         yield 'V06 language' => [['-metadata:s:1', 'language=fra']];
         yield 'V07 disposition' => [['-disposition:1', '0', '-disposition:2', 'default']];
+        yield 'V11 missing subtitle' => [['-map', '-0:3']];
+        yield 'V12 missing chapter' => [['-map_chapters', '-1']];
+        yield 'V13 same length muted audio' => [['-c:a:0', 'pcm_s16le', '-filter:a:0', 'volume=0']];
         yield 'V14 short readable file' => [['-t', '0.3']];
         yield 'V15 forged encoder' => [['-metadata:s:a:0', 'encoder=PRIVATE_V15']];
     }
