@@ -90,6 +90,8 @@ final class WaveformPeaks
             yield $tail->index() => $tail;
         }
 
+        PipedProcess::checkTimeout($started, $this->timeout, 'decode');
+
         return ['complete' => true, 'frames' => $frames, 'windows' => $windows, 'pcmBytes' => $bytes];
     }
 

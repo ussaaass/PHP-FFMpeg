@@ -370,17 +370,92 @@ final class WaveformPeaksTest extends TestCase
     public function testRealDecoderIsReapedWhenConsumerStops(): void
     {
         $path = $this->wav('long.wav', str_repeat(pack('v', 16384), 60 * 8000), 8000, 1, 16);
-        $real = FFMpegDriver::create()->getProcessBuilderFactory()->getBinary();
-        $bin = $this->tmp->path('ffmpeg-wrapper.sh');
-        file_put_contents($bin, "#!/bin/sh\nprintf '%s' \"$$\" > ".escapeshellarg($this->tmp->path('pid.txt'))
-            ."\nexec ".escapeshellarg($real).' "$@"'."\n");
-        chmod($bin, 0700);
-        $peaks = WaveformPeaks::open($path, PeakOptions::frames(20), FFMpegDriver::create(null, ['ffmpeg.binaries' => $bin]));
+        $peaks = $this->trackedDecoder($path, PeakOptions::frames(20));
         self::assertNull($peaks->consume(static function ($window) {
             self::assertSame([0.5], $window->max());
             return false;
         }));
         $this->assertReaped();
+    }
+
+    public static function delayedWindows(): iterable
+    {
+        yield 'T01 single full' => [PeakOptions::frames(8000, timeoutSeconds: 1), [8000], false];
+        yield 'T02 single tail' => [PeakOptions::frames(8001, timeoutSeconds: 1), [8000], false];
+        yield 'T03 multiple full then tail' => [PeakOptions::frames(3000, timeoutSeconds: 1), [3000, 3000, 2000], false];
+        yield 'T04 direct tail resume' => [PeakOptions::frames(5000, timeoutSeconds: 1), [5000, 3000], true];
+        yield 'T05 consume last tail' => [PeakOptions::frames(6000, timeoutSeconds: 1), [6000, 2000], false];
+        yield 'T09 exact time division' => [PeakOptions::perSecond(2, timeoutSeconds: 1), [4000, 4000], false];
+    }
+
+    /** @dataProvider delayedWindows */
+    public function testResumeAfterDeadline(PeakOptions $options, array $expected, bool $direct): void
+    {
+        $peaks = $this->trackedDecoder($this->wav('deadline.wav', str_repeat(pack('v', 42), 8000), 8000, 1, 16), $options);
+        $seen = [];
+        $visit = static function ($window) use (&$seen, $expected): bool {
+            self::assertSame(count($seen), $window->index());
+            $seen[] = $window->frameCount();
+            if ($seen === $expected) {
+                usleep(1100000);
+            }
+
+            return true;
+        };
+        try {
+            if ($direct) {
+                $iterator = $peaks->windows();
+                foreach ($iterator as $window) {
+                    $visit($window);
+                }
+            } else {
+                $peaks->consume($visit);
+            }
+            self::fail('The last window resumed after the deadline.');
+        } catch (RuntimeException $error) {
+            self::assertSame($expected, $seen);
+            self::assertSame('Waveform decode timed out.', $error->getMessage());
+            $this->assertReaped(); // T10: check the actual decoder PID on each failure.
+        }
+    }
+
+    public function testTailCompletionStopAndException(): void
+    {
+        $path = $this->wav('tail.wav', str_repeat(pack('v', 42), 3), 8000, 1, 16);
+        $peaks = $this->trackedDecoder($path, PeakOptions::frames(4));
+        $seen = [];
+        $visit = static function ($window) use (&$seen): void {
+            $seen[] = [$window->index(), $window->frameCount()];
+        };
+        self::assertSame(['complete' => true, 'frames' => 3, 'windows' => 1, 'pcmBytes' => 24], $peaks->consume($visit));
+        self::assertSame([[0, 3]], $seen);
+        self::assertNull($peaks->consume(static function ($window) use ($visit) {
+            $visit($window);
+            return false;
+        }));
+        self::assertSame([[0, 3], [0, 3]], $seen);
+        $failure = new class extends \Exception {};
+        try {
+            $peaks->consume(static function ($window) use ($visit, $failure) {
+                $visit($window);
+                throw $failure;
+            });
+            self::fail('Expected the original consumer exception.');
+        } catch (\Exception $error) {
+            self::assertSame($failure, $error);
+            self::assertSame([[0, 3], [0, 3], [0, 3]], $seen);
+            $this->assertReaped();
+        }
+    }
+
+    private function trackedDecoder(string $path, PeakOptions $options): WaveformPeaks
+    {
+        $real = FFMpegDriver::create()->getProcessBuilderFactory()->getBinary();
+        $bin = $this->tmp->path('ffmpeg-wrapper.sh');
+        file_put_contents($bin, "#!/bin/sh\nprintf '%s' \"$$\" > ".escapeshellarg($this->tmp->path('pid.txt'))
+            ."\nexec ".escapeshellarg($real).' "$@"'."\n");
+        chmod($bin, 0700);
+        return WaveformPeaks::open($path, $options, FFMpegDriver::create(null, ['ffmpeg.binaries' => $bin]));
     }
 
     public function testStreamingMemoryDoesNotScaleWithDecodedBytes(): void
