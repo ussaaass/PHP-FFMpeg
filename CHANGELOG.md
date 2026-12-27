@@ -4,7 +4,8 @@ All Notable changes to the library will be documented in this file
 
 ## [Unreleased]
 
-- [F25 第二轮 / Round two](doc/specs/SDD-20261230-f25-object-storage-resume.md)：固定快照 Range、不可变版本发布、旧会话、传输控制及显式 Abort；等待独立审查。Snapshot-pinned Range, immutable publication, retained sessions, transfer control and explicit abort; pending independent review.
+- [F25 第三轮 / Round three](doc/evidence/F25-rustfs.md)：隔离 RustFS 1.0.4 验证 PUT、Range、条件媒体发布和旧会话；`ListParts` 缺少分块 SHA-256，正式 Multipart 未取得部署资格。Isolated RustFS 1.0.4 passed tested PUT, Range, conditional media publication and retained sessions; missing per-part SHA-256 in `ListParts` blocks production Multipart qualification.
+- [F25 第二轮 / Round two](doc/specs/SDD-20261230-f25-object-storage-resume.md)：固定快照 Range、不可变版本发布、旧会话、传输控制及显式 Abort。Snapshot-pinned Range, immutable publication, retained sessions, transfer control and explicit abort.
 - [F25 第一轮 / Round one](doc/specs/SDD-20261230-f25-object-storage-resume.md)：可选 S3 传输、分块检查点与完整回读。Optional S3 transfer, multipart checkpoints and full readback.
 
 - [F24 第三轮 / Round three](doc/evidence/F24-matrix.md)：显式释放或放弃、阶段时限，验收中，未发行。Explicit release or abandonment and stage deadlines; acceptance pending, unreleased.

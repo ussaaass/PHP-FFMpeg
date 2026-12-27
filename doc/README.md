@@ -29,6 +29,8 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 - [F24 recovery and source media coverage](specs/SDD-20261229-f24-stage-recovery.md) · [Acceptance evidence](evidence/F24.md) · [Disposal, faults and gaps](evidence/F24-matrix.md)
 - [F25 对象存储与续传](specs/SDD-20261230-f25-object-storage-resume.md) · [分轮验收](evidence/F25.md) · [故障矩阵](evidence/F25-matrix.md)
 - [F25 object storage and resume](specs/SDD-20261230-f25-object-storage-resume.md) · [Round-by-round evidence](evidence/F25.md) · [Fault matrix](evidence/F25-matrix.md)
+- [F25 使用指南](F25-storage-guide.md) · [真实 RustFS 资格与限制](evidence/F25-rustfs.md) · [资源实测](evidence/F25-resources.md)
+- [F25 usage guide](F25-storage-guide.md) · [Live RustFS qualification and limits](evidence/F25-rustfs.md) · [Resource measurements](evidence/F25-resources.md)
 - [F21 编码器基准](specs/SDD-20261228-f21-encoder-benchmarks.md) · [设备与复核](evidence/F21.md)
 - [F21 encoder benchmarks](specs/SDD-20261228-f21-encoder-benchmarks.md) · [Device and replay](evidence/F21.md)
 - [F20 硬编和自动降级](specs/SDD-20261227-f20-hardware-fallback.md) · [设备矩阵、画质和负载复核](evidence/F20.md)

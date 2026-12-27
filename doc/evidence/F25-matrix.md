@@ -131,3 +131,54 @@ H01–H32 correspond to this follow-up review. H33 separately checks expiry insi
 | H17–H22 | 10,485,777 字节、三片，实际走 Create、UploadPart、ListParts、Complete。Complete 响应版本缺失或已知、首次 HEAD 暂停/取消/超时、响应丢失后恢复和原版重验均覆盖；缺失时不重发任何 Multipart 写请求。 / A 10,485,777-byte object uses three parts, through Create, UploadPart, ListParts and Complete. Covers omitted and known Complete versions, first-HEAD pause/cancel/deadline, a lost response and unchanged-version recovery. Absence issues no further multipart write. |
 | H23–H28 | 快照保存失败保留旧文件并报告 `checkpoint_io`；观察者抛错时快照已保存。`verify`、`request` 和对象时限均在可信 HEAD 后保留快照。迟到的 503 不固定身份，也不重试。 / Snapshot save failure retains the prior file with `checkpoint_io`; an observer error leaves the saved snapshot. A trusted HEAD is preserved on `verify`, `request` and object expiry. A late 503 establishes no snapshot and is not retried. |
 | H29–H33 | 最终 HEAD 迟到或换版且取消时不发布正常成功；连续两次中断固定同一版本；已验证任务重验暂停只保留历史收据；信号回调耗尽预算时保存快照后报告 `deadline`。 / No normal success for a late final HEAD or replacement together with cancellation. Two interruptions preserve the same version. Paused reverification retains only the historical receipt. Expiry inside the signal callback reports `deadline` after the snapshot save. |
+
+## 第三轮真实服务
+## Round three live storage
+
+S01–S35 逐项见[服务端矩阵](F25-rustfs.md#server-capabilities)。M 编号只用于第三轮。记录“正式 Multipart 阻塞”指服务端已接受实际分块，但 `ListParts` 不返回 SHA-256，正式 Complete 无法到达；此前 SDK / worker 回归只作各自边界的证据。
+S01–S35 are listed in the [server matrix](F25-rustfs.md#server-capabilities). M IDs belong to round three only. “Production Multipart blocked” means real parts were accepted but SHA-256 was absent from `ListParts`, so production Complete could not be reached. Earlier SDK and worker cases establish only their respective boundaries.
+
+| ID | 条件及实测 / Trigger and observation | 结果、入口与边界 / Status, entry and boundary |
+| --- | --- | --- |
+| M01 | 首片落盘后进程退出 / Exit after first durable part | `passed_real_storage` 中断与保留 / interruption and retention; `transfer.ndjson`, same UploadId, 5,242,880 repeated bytes; completion blocked |
+| M02 | 第二片落盘后退出 / Exit after second durable part | `passed_real_storage` 中断与保留 / interruption and retention; same UploadId, 10,485,760 repeated bytes; completion blocked |
+| M03 | 最后一片落盘后退出 / Exit after last durable part | `passed_real_storage` 中断与保留 / interruption and retention; same UploadId, 10,485,777 repeated bytes; completion blocked |
+| M04 | 真实首片 200 后、本地回执前退出 / Exit after real first-part 200 and before checkpoint | `passed_real_storage` 中断与保留 / interruption and retention; no durable part beforehand, repeats 5,242,880; completion blocked |
+| M05 | 真实 Create 后、本地记录前退出 / Exit after real Create before local record | `passed_real_storage`; `initiating`, no adoption, no second Create; ownerless upload counted in experiment inventory |
+| M06 | 正式 Complete 发送前退出 / Exit immediately before production Complete | `blocked` on RustFS; `passed_local_double` in first-round F cases |
+| M07 | 服务端真实 Complete，客户端丢失响应 / Real Complete, response lost | `blocked` on production Multipart; `passed_sdk_handler` via snapshots and first-head; real PUT analogue in `transfer.ndjson` |
+| M08 | 正式 Complete 后 verifying 保存失败 / Save fails after production Complete | `blocked` on RustFS; `passed_sdk_handler` via snapshots C cases |
+| M09 | 可信 HEAD 后 GET 前退出 / Worker exit after trusted HEAD before GET | `passed_local_double` in snapshot tests; true exit not replayed on RustFS, control interruption is M28 |
+| M10 | 完整 GET 中退出 / Worker exit during full GET | `passed_local_double` in snapshot tests; `not_tested` on RustFS |
+| M11 | GET 短读后新进程恢复 / Short GET then fresh process | `passed_sdk_handler` via readback and snapshots; `not_tested` on RustFS |
+| M12 | 最终 HEAD 前退出 / Exit before final HEAD | `passed_local_double` in snapshot tests; `not_tested` on RustFS |
+| M13 | 最终 verified 保存前退出 / Exit before persisting verified | `passed_local_double` in snapshot tests; `not_tested` on RustFS |
+| M14 | 连续两次中断 / Two consecutive interruptions | `passed_sdk_handler` via first-head H31; `not_tested` on RustFS |
+| M15 | 恢复时源摘要变更 / Source digest changes | `passed_real_storage` in an incomplete live job; `ownership.ndjson`, identity rejected locally, no remote requests |
+| M16 | 源文件同长度变更 / Same-size source mutation | 同 M15，独立 PHP 进程 `identity_conflict` / same M15 observation, fresh worker reports `identity_conflict` |
+| M17 | 恢复时 UploadId 不存在 / UploadId absent at resume | `passed_local_double` for resume; `passed_real_storage` for raw ListParts after Complete/Abort (S35), not the live resume scenario |
+| M18 | 远端某片换身份 / A remote part changes identity | `passed_local_double` in first-round B cases; `not_tested` on RustFS |
+| M19 | ListParts 无法对账 / ListParts lacks reconciliation proof | `unsupported_capability`; real ListParts 200 but no SHA-256, no verified or Complete |
+| M20 | 同 checkpoint 竞争 / Same-checkpoint contention | `passed_real_storage`; `ownership`, independent workers rejected with `busy` before remote requests |
+| M21 | 不同任务竞争同一目标 / Different checkpoints contend for same target | `passed_local_double` production transfer; `passed_real_storage` for raw conditional PUT/Complete and production media pointer, which are separate paths |
+| M22 | 已有远端目标不可覆盖 / Existing target must not be overwritten | `passed_real_storage` for direct conditional PUT/Complete; production adapter guarded by earlier fixture replay |
+| M23 | 错目标、桶或 scope / Wrong target, bucket or scope | `passed_real_storage` wrong-target/scope Abort blocked locally; transfer binding and wrong bucket `passed_local_double` |
+| M24 | 暂停后恢复 / Resume after pause | `passed_real_storage` for PUT after trusted HEAD; no repeat submission; Multipart continuation to success blocked |
+| M25 | 取消保留现场 / Cancellation retains state | `passed_real_storage` for PUT after trusted HEAD; no repeat submission; Multipart continuation to success blocked |
+| M26 | 整体超时后恢复 / Overall deadline and resume | `passed_real_storage` for PUT after trusted HEAD and real wall-clock delay in the client; no repeat submission |
+| M27 | 阶段截止后恢复 / Stage deadline and resume | `passed_sdk_handler` via deadline modes, no real Multipart completion; production media `publish_commit` deadline tested before write |
+| M28 | 首次可信 HEAD 与控制异常 / First trusted HEAD with control interruption | `passed_real_storage` for PUT: saved `verifying`, skipped GET, fresh process read-only; Multipart remains `blocked` |
+| M29 | 首次可信 HEAD 后对象被替换 / Replacement after first trusted HEAD | `passed_real_storage` on PUT; test admin changes owned object, then production resume HEAD only, `conflict` |
+| M30 | 首次可信 HEAD 后对象消失 / Object absent after first trusted HEAD | `passed_real_storage` on PUT; test admin removes owned object, production resume HEAD only, `verifying`, zero writes |
+
+| 其余验收项 / Remaining area | 状态及证据 / Status and evidence |
+| --- | --- |
+| Range 正常、越界、换版 / Normal, out-of-bounds and replaced | `passed_real_storage` via `rustfs-range.php`; invalid argument/budget `passed_unit`; actual malformed 200, headers, short and overrun responses `passed_sdk_handler`; true network disruption `not_tested` |
+| 六版本、并发、ABA、回滚 / Six versions, races, ABA and rollback | `passed_real_storage` via `asset-media.py`, `asset-audit.py`, `rustfs-races.php`; one pair of separate media-writer processes, 20 direct PUT and five direct Complete races; same-version media-name contention and cross-host `not_tested` |
+| 旧会话、媒体缺陷 / Retained sessions and media integrity | `passed_real_storage` retained V1/V2 readback and six decodes; prior truncated media and old seals `passed_local_double`, original worker and true FFmpeg used, with historical coverage still enforced |
+| 长媒体 / Long media | `f24-long.out`: local real FFmpeg, 2,050 s, no audio, pause and reuse of 1,027 files in a fresh process; long asset publication, live verification interruption and remote resource peaks `not_tested` |
+| Abort/清理 / Abort and disposal | `passed_real_storage` one/two parts, acknowledged/lost Abort, resume/cleanup lock and identity rejection; invalid MAC, protected verifying/unknown/attempted/published inputs retained under prior tests; other live cleanup permutations `not_tested` |
+| 未确认旧发布 / Superseded unknown attempts | `passed_local_double` for superseded old attempted intent with no proof; `passed_real_storage` for V5 confirmed recovery and subsequent supersession, and V6 recovery without repeating pointer PUT |
+| 磁盘、内存、吞吐 / Disk, memory and throughput | `passed_real_storage` within sampled [scope](F25-resources.md); exact unlinked allocation, terminal stress, real-network peak, 1 GiB and eight workers `not_tested` |
+| 资源上限 / Resource limits | `passed_unit` for Range and direct plan probes one byte below, at and above the 16 MiB threshold, 64 GiB default object limit and 10,000-part limit (`budget-plan.out`); live payloads also straddled the 16 MiB threshold. Multi-GiB transfer and full asset/checkpoint limit matrix `not_tested` |
+| 远端 seek、直接流式输出、跨主机、通用媒体恢复和历史远端 GC / Remote seek, direct streaming, cross-host, generic media resume and remote retention GC | `deferred`; scope requires separate protocol/resource qualification and deployment evidence |

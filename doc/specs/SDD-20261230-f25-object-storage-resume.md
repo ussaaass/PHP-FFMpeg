@@ -4,6 +4,9 @@
 第一轮基线 `217d34496d3eeaba5a57b8ef15200b81684ea2f9`。原需求：先选择性上传和校验，再研究远端 seek 和流式输出。在隔离环境模拟 Multipart 失败、对象换版和 Range 读取异常，测量临时磁盘用量；只有验证完成才切换版本，旧会话仍可读。第一轮的 `verified` 只证明一个对象的传输字节；第二轮发布契约见阶段 6。
 Round-one baseline: `217d34496d3eeaba5a57b8ef15200b81684ea2f9`. Original requirements: optional upload and verification first, then study remote seeks and streaming; simulate multipart failures, object replacement and Range read errors in isolation; measure temporary disk usage; switch versions only after verification and preserve existing sessions. Round-one `verified` covers one object's transferred bytes. Stage 6 defines the round-two publication API.
 
+第三轮在 [RustFS 1.0.4 隔离实例](../evidence/F25-rustfs.md)取得限定部署证据：条件 PUT、经过核实的单对象传输、严格 Range、条件媒体发布及旧会话通过已执行用例。虽然条件 Complete 在独立 SDK 实验中生效，`ListParts` 不返回每片 SHA-256，生产 Multipart 按契约拒绝完成。部署前在目标服务配置上独立验证分块证据、条件写原子性、版本语义和 Range；不以 ETag、ListParts 长度或 composite checksum 替代逐片及完整对象证据。见[使用指南](../F25-storage-guide.md)和[测量范围](../evidence/F25-resources.md)。
+Round three provides bounded qualification on [isolated RustFS 1.0.4](../evidence/F25-rustfs.md): conditional PUT, verified single-object transfer, strict Range, conditional media publication and retained sessions passed the exercised cases. Conditional Complete worked in direct SDK tests, but `ListParts` omits per-part SHA-256 and production multipart rejects completion by contract. Qualify part evidence, conditional atomicity, version semantics and Range on the intended endpoint and configuration. Do not substitute ETag, ListParts size or a composite checksum for per-part and full-object proof. See the [usage guide](../F25-storage-guide.md) and [measurement scope](../evidence/F25-resources.md).
+
 ## 基线审查
 ## Baseline audit
 

@@ -50,5 +50,5 @@ F06 integration: 735 PHPUnit tests, 2537 assertions, eight known skips. Chrome s
 
 - [F24 第三轮及独立审查修复](F24-matrix.md)：显式释放或放弃、阶段时限、按源媒体核对档位覆盖；未发行。
 - [F24 round three and independent-review fix](F24-matrix.md): Explicit release or abandonment, stage deadlines and source-based rendition coverage; unreleased.
-- [F25](F25.md)：第一轮阶段 1～4 已通过最终独立复审。阶段 5～7 增加固定快照 Range、不可变版本条件发布、旧会话与传输处置。第二轮补充复审发现的首次 HEAD 证据丢失已修复：先保存可信快照，再报告请求结束时的中断。等待再次独立复审；第三轮尚未启动。
-- [F25](F25.md): Round-one stages 1–4 passed final independent review. Stages 5–7 add snapshot-pinned Range, conditional immutable publication, retained sessions and transfer disposal. The round-two follow-up fixes the loss of first HEAD evidence by saving a trusted snapshot before reporting interruption at request completion. Independent re-review is pending; round three has not started.
+- [F25](F25.md)：阶段 1～7 已通过各轮独立验收，包括中断前持久化首次可信 HEAD。第三轮[隔离 RustFS](F25-rustfs.md)验证了 PUT、Range、真实媒体条件发布与旧会话；缺失 ListParts 分块摘要阻塞正式 Multipart。等待最终独立复审，尚未发行。
+- [F25](F25.md): Stages 1–7 passed their independent reviews, including durability of the first trusted HEAD across interruption. Round three [isolated RustFS](F25-rustfs.md) verified PUT, Range, conditional publication of real media and retained sessions; missing ListParts part digests block production Multipart. Pending final independent review; unreleased.

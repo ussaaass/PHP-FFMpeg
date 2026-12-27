@@ -243,6 +243,9 @@ F25 第二轮增加固定收据 Range、F24 媒体资产的版本发布与恢复
 
 F25 round two adds receipt-pinned Range reads, versioned F24 media publication and recovery, retained sessions, upload control and explicit abort. The SDK stays optional; verify conditional writes and stable reads before enabling these features. See the [API and limits](doc/specs/SDD-20261230-f25-object-storage-resume.md) and the [media replay](experiments/f25/asset-media.py).
 
+第三轮在隔离 RustFS 1.0.4 验证了 PUT、固定版本 Range、条件发布和旧会话。该版本的 `ListParts` 不返回每片 SHA-256，正式 Multipart 在完成之前拒绝；不要部署依赖该能力的任务。见[使用指南](doc/F25-storage-guide.md)和[真实服务资格报告](doc/evidence/F25-rustfs.md)。
+Round three verified PUT, pinned Range, conditional publication and retained sessions on isolated RustFS 1.0.4. Its `ListParts` omits per-part SHA-256, so production Multipart stops before Complete; do not deploy workloads that require it on that configuration. See the [usage guide](doc/F25-storage-guide.md) and [live qualification report](doc/evidence/F25-rustfs.md).
+
 新的远端发布要求 F24 在验收时记录的源覆盖证明。缺少证明的历史媒体不能发布或回滚到该版本；已有的远端版本仍可通过固定会话读取。同步请求到达截止时间后，已确认的写入可由新进程恢复核实。
 New remote publication requires the source coverage proof recorded during F24 validation. Historical media without that proof cannot be published or restored by rollback; existing remote versions remain readable in pinned sessions. If a synchronous request runs past the deadline, a fresh process can reconcile an acknowledged write.
 
