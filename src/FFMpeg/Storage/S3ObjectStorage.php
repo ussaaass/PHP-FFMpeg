@@ -10,12 +10,13 @@ use GuzzleHttp\Psr7\Utils;
 use Psr\Http\Message\StreamInterface;
 
 /** Optional bridge for general-purpose S3 buckets. The caller owns credentials and client configuration. */
-final class S3ObjectStorage implements ObjectStorageCommitReceipts
+final class S3ObjectStorage implements ObjectStorageCommitReceipts, RangeObjectStorage
 {
     private S3Client $client;
     private string $identity;
 
-    public function __construct(object $client, string $scope, bool $conditionalWrites, private int $requestTimeout = 120)
+    public function __construct(object $client, string $scope, bool $conditionalWrites, private int $requestTimeout = 120,
+        private bool $stableRanges = false)
     {
         if (!class_exists(S3Client::class)) {
             throw new UploadException('missing_aws_sdk', 'configuration');
@@ -192,6 +193,76 @@ final class S3ObjectStorage implements ObjectStorageCommitReceipts
         }
     }
 
+    public function readRange(ObjectTarget $target, ObjectReceipt $expected, ObjectRange $range, \Closure $consume): void
+    {
+        if (!$this->stableRanges) {
+            throw new UploadException('unsupported_range', 'range');
+        }
+        if ($range->end() >= $expected->bytes()) {
+            throw new UploadException('range_bounds', 'range');
+        }
+        $start = hrtime(true);
+        $args = ['Range' => $range->header(), 'IfMatch' => $expected->etag()];
+        if ($expected->version() !== null && $expected->version() !== 'null') {
+            $args['VersionId'] = $expected->version();
+        }
+        $result = $this->call('GetObject', $target, $args, true, 206);
+        $body = $result['Body'];
+        if (!$body instanceof StreamInterface) {
+            throw new UploadException('invalid_response', 'range');
+        }
+        try {
+            $headers = $result['@metadata']['headers'] ?? [];
+            $contentRange = 'bytes '.$range->offset().'-'.$range->end().'/'.$expected->bytes();
+            if (($headers['content-range'] ?? null) !== $contentRange
+                || ($headers['content-length'] ?? null) !== (string) $range->length()
+                || (array_key_exists('content-encoding', $headers) && $headers['content-encoding'] !== 'identity')
+                || str_starts_with(strtolower(ltrim($headers['content-type'] ?? '')), 'multipart/')
+                || ($headers['etag'] ?? null) !== $result['ETag']
+                || (array_key_exists('x-amz-version-id', $headers) && $expected->version() === null)
+                || ($headers['x-amz-meta-ffmpeg-upload'] ?? null) !== $expected->marker()) {
+                throw new UploadException('invalid_response', 'range');
+            }
+            $actual = $this->receipt($result);
+            if ($actual->etag() !== $expected->etag() || $actual->version() !== $expected->version()
+                || $actual->marker() !== $expected->marker()) {
+                throw new UploadException('conflict', 'range');
+            }
+            $remaining = $range->length();
+            while (!$body->eof()) {
+                $this->checkRangeTimeout($start);
+                try {
+                    $chunk = $body->read($remaining > 0 ? min(65536, $remaining) : 1);
+                } catch (\RuntimeException $error) {
+                    throw new UploadException('transport_error', 'range', true);
+                }
+                $this->checkRangeTimeout($start);
+                if ($chunk === '' && !$body->eof()) {
+                    throw new UploadException('transport_error', 'range', true);
+                }
+                $remaining -= strlen($chunk);
+                if ($chunk !== '') {
+                    $consume($chunk);
+                }
+                if ($remaining < 0) {
+                    throw new UploadException('range_overrun', 'range');
+                }
+            }
+            if ($remaining !== 0) {
+                throw new UploadException('short_read', 'range', true);
+            }
+        } finally {
+            $body->close();
+        }
+    }
+
+    private function checkRangeTimeout(int $start): void
+    {
+        if (hrtime(true) - $start >= $this->requestTimeout * 1e9) {
+            throw new UploadException('transport_timeout', 'range', true);
+        }
+    }
+
     private function receipt(\ArrayAccess $result): ObjectReceipt
     {
         // The SDK omits empty headers and casts Content-Length before exposing it in the result.
@@ -245,11 +316,25 @@ final class S3ObjectStorage implements ObjectStorageCommitReceipts
         }
     }
 
-    private function call(string $operation, ObjectTarget $target, array $args = [], bool $stream = false): \ArrayAccess
+    private function call(string $operation, ObjectTarget $target, array $args = [], bool $stream = false,
+        int $expectedStatus = 200): \ArrayAccess
     {
         $http = ['connect_timeout' => min(10, $this->requestTimeout), 'timeout' => $this->requestTimeout,
             'read_timeout' => min(5, $this->requestTimeout), 'stream' => $stream, 'decode_content' => false,
             'allow_redirects' => false, 'debug' => false];
+        $checkedHeaders = false;
+        if ($expectedStatus === 206) {
+            // WrappedHttpHandler retains only the first value. Inspect PSR headers before parsing.
+            $http['on_headers'] = static function ($response) use (&$checkedHeaders): void {
+                foreach (['Content-Length', 'Content-Range', 'ETag', 'Content-Encoding', 'Content-Type',
+                    'x-amz-version-id', 'x-amz-meta-ffmpeg-upload'] as $name) {
+                    if (count($response->getHeader($name)) > 1) {
+                        return;
+                    }
+                }
+                $checkedHeaders = true;
+            };
+        }
         try {
             if ($this->client->getHandlerList()->hasMiddleware('retry')) {
                 throw new UploadException('unsupported_s3_configuration', 'configuration');
@@ -257,21 +342,23 @@ final class S3ObjectStorage implements ObjectStorageCommitReceipts
             $result = $this->client->execute($this->client->getCommand($operation, $args + [
                 'Bucket' => $target->bucket(), 'Key' => $target->key(), '@http' => $http]));
             $status = $result['@metadata']['statusCode'] ?? null;
-            if ($status !== 200) {
+            if ($status !== $expectedStatus || ($expectedStatus === 206 && !$checkedHeaders)) {
                 if ($stream && $result['Body'] instanceof StreamInterface) {
                     $result['Body']->close();
                 }
                 if ($stream && $status >= 200 && $status < 300) {
-                    throw new UploadException('invalid_response', 'verify');
+                    throw new UploadException('invalid_response', $expectedStatus === 206 ? 'range' : 'verify');
                 }
                 throw $this->failure($operation, is_int($status) ? $status : null);
             }
             return $result;
         } catch (AwsException $error) {
             // The SDK can reject an already-open 200 response when the transport breaks mid-body.
-            if ($stream && $error->getStatusCode() === 200) {
+            if ($stream) {
                 $error->getResponse()?->getBody()->close();
-                throw new UploadException('transport_error', 'verify', true);
+                if ($error->getStatusCode() === $expectedStatus) {
+                    throw new UploadException('transport_error', $expectedStatus === 206 ? 'range' : 'verify', true);
+                }
             }
             throw $this->failure($operation, $error->getStatusCode(), $error->getAwsErrorCode(), $error->isConnectionError());
         } catch (UploadException $error) {
