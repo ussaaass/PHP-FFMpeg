@@ -243,7 +243,8 @@ final class AssetPublisher
     {
         $bad = static function (): void { throw new UploadException('invalid_manifest', 'read'); };
         $variants = $files['master.m3u8']['refs'] ?? null;
-        if (!is_array($variants) || !$variants || count($variants) > 16 || $variants !== array_keys($timing)) $bad();
+        if (!is_array($variants) || !$variants || count($variants) > AssetManifest::MAX_RENDITIONS
+            || $variants !== array_keys($timing)) $bad();
         $paths = ['master.m3u8' => 'playlist'];
         foreach ($variants as $variant) {
             if (!is_string($variant) || !preg_match('~\Av([A-Za-z0-9][A-Za-z0-9_-]{0,63})/index\.m3u8\z~', $variant, $match)) $bad();
@@ -253,7 +254,8 @@ final class AssetPublisher
             $paths[$init] = 'init';
             $refs = [$init];
             $times = $timing[$variant];
-            if (!is_array($times) || !$times || count($times) > AssetManifest::MAX_OBJECTS) $bad();
+            if (!is_array($times) || !$times || array_keys($times) !== range(0, count($times) - 1)
+                || count($paths) + count($times) > count($files)) $bad();
             $number = 0;
             foreach ($times as $time) {
                 if (!is_int($time) || $time <= 0 || $time > 2100000) $bad();
@@ -264,12 +266,17 @@ final class AssetPublisher
             if ($refs !== ($files[$variant]['refs'] ?? null)) $bad();
         }
         if (count($paths) !== count($files)) $bad();
+        $total = 0;
         foreach ($paths as $path => $type) {
             $entry = $files[$path] ?? [];
             if (($entry['type'] ?? null) !== $type || !VerifiedRead::digest($entry['sha256'] ?? null)
+                || ($entry['mime'] ?? null) !== AssetManifest::mime($type)
+                || ($type !== 'playlist' && ($entry['refs'] ?? null) !== [])
                 || !is_array($entry['receipt'] ?? null) || !is_int($entry['bytes'] ?? null)
-                || $entry['bytes'] < 1 || $entry['bytes'] > 268435456
+                || $entry['bytes'] < 1 || $entry['bytes'] > AssetManifest::MAX_OBJECT_BYTES
                 || VerifiedRead::receipt($entry['receipt'])->bytes() !== $entry['bytes']) $bad();
+            $total += $entry['bytes'];
+            if ($total > AssetManifest::MAX_MEDIA_BYTES) $bad();
         }
     }
 

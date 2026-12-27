@@ -12,7 +12,9 @@ final class AssetManifest
 {
     public const MAX_OBJECTS = 4096;
     public const MAX_BYTES = 4194304;
-    private const MAX_MEDIA_BYTES = 17179869184;
+    public const MAX_MEDIA_BYTES = 17179869184;
+    public const MAX_OBJECT_BYTES = 268435456;
+    public const MAX_RENDITIONS = 16;
 
     private function __construct(private string $directory, private array $body)
     {
@@ -24,6 +26,7 @@ final class AssetManifest
         self::check(self::validId($asset) && self::validId($version));
         $state = $checkpoint->status();
         self::check(($state['status'] ?? null) === 'completed' && isset($state['publication']['proof']));
+        self::check(count($state['tracks']) <= self::MAX_RENDITIONS);
         $proof = $state['publication']['proof'];
         clearstatcache(true);
         $stat = @lstat($directory);
@@ -71,8 +74,18 @@ final class AssetManifest
 
     private static function entry(int $bytes, string $sha256, string $type, array $refs): array
     {
-        return compact('bytes', 'sha256', 'type', 'refs') + ['mime' => $type === 'playlist'
-            ? 'application/vnd.apple.mpegurl' : ($type === 'init' ? 'video/mp4' : 'video/iso.segment')];
+        self::check($bytes > 0 && $bytes <= self::MAX_OBJECT_BYTES);
+        return compact('bytes', 'sha256', 'type', 'refs') + ['mime' => self::mime($type)];
+    }
+
+    /** @internal */
+    public static function mime(string $type): string
+    {
+        return match ($type) {
+            'playlist' => 'application/vnd.apple.mpegurl',
+            'init' => 'video/mp4',
+            'segment' => 'video/iso.segment',
+        };
     }
 
     /** Preserve an already verified inventory independently of the F24 private checkpoint. Store privately. */

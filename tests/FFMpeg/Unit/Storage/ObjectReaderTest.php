@@ -57,6 +57,35 @@ final class ObjectReaderTest extends TestCase
         }
     }
 
+    public function testStopAcknowledgesExactlyOneChunk(): void
+    {
+        $storage = $this->createMock(RangeObjectStorage::class);
+        $storage->expects(self::once())->method('readRange')->willReturnCallback(
+            static function ($target, $receipt, $range, $consume): void { $consume(str_repeat('A', 70000)); });
+        $chunks = [];
+        $result = (new ObjectReader($storage))->read(new ObjectTarget('test-bucket', 'sample'),
+            new ObjectReceipt(70000, '"sample"', '1', null), new ObjectRange(0, 70000),
+            static function ($chunk) use (&$chunks): bool {
+                $chunks[] = strlen($chunk);
+                return false;
+            });
+        self::assertSame([65536], $chunks);
+        self::assertSame(65536, $result['deliveredBytes']);
+        self::assertSame(70000, $result['validatedBytes']);
+        self::assertFalse($result['complete']);
+    }
+
+    public function testBudgetIsCheckedBeforeNetworkAccess(): void
+    {
+        $storage = $this->createMock(RangeObjectStorage::class);
+        $storage->expects(self::never())->method('head');
+        $storage->expects(self::never())->method('readRange');
+        $this->expectExceptionMessage('range_bounds');
+        (new ObjectReader($storage, maxRangeBytes: 2))->read(new ObjectTarget('test-bucket', 'sample'),
+            new ObjectReceipt(3, '"sample"', '1', null), new ObjectRange(0, 3),
+            static function (): void { self::fail('Over-budget range delivered'); }, requireCurrent: true);
+    }
+
     public function testCancellationDuringReadDiscardsStagedBytes(): void
     {
         $storage = $this->createMock(RangeObjectStorage::class);

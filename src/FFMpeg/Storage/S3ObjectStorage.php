@@ -198,7 +198,11 @@ final class S3ObjectStorage implements ObjectStorageCommitReceipts, ConditionalO
                 if (hrtime(true) - $start >= $this->requestTimeout * 1e9) {
                     throw new UploadException('transport_timeout', 'verify', true);
                 }
-                $chunk = $body->read(65536);
+                try {
+                    $chunk = $body->read(65536);
+                } catch (\RuntimeException $error) {
+                    throw new UploadException('transport_error', 'verify', true);
+                }
                 if ($chunk === '' && !$body->eof()) {
                     throw new UploadException('transport_error', 'verify', true);
                 }
@@ -208,10 +212,6 @@ final class S3ObjectStorage implements ObjectStorageCommitReceipts, ConditionalO
                 throw new UploadException('transport_timeout', 'verify', true);
             }
             return $actual;
-        } catch (UploadException $error) {
-            throw $error;
-        } catch (\RuntimeException $error) {
-            throw new UploadException('transport_error', 'verify', true);
         } finally {
             $body->close();
         }
