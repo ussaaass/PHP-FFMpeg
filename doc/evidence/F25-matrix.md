@@ -51,3 +51,24 @@ The A/B IDs below cover the review fixes and are separate from the original acce
 | B16 | 404/412 为冲突，401/403 不重试 / 404/412 conflict; 401/403 not retried | SDK |
 | B17 | 零字节完整核实 / Full verification for a zero-byte object | Worker, SDK |
 | B18 | 计数包含丢弃读取、关闭流、释放锁、无重复写 / Discarded bytes counted, streams closed, locks released, no duplicate writes | Worker, SDK |
+
+## 跨进程快照独立复审
+## Cross-process snapshot re-review
+
+以下编号来自本次复审任务。Worker 指 Storage PHPUnit 的独立 PHP 进程；SDK 指 `sdk-readback.php … snapshots` 的实际 SDK 子进程。上表保留上一次复审的编号和证据。
+IDs below refer to this re-review. Worker means independent PHP processes in Storage PHPUnit; SDK means the real SDK child processes in `sdk-readback.php … snapshots`. The previous review IDs and evidence remain above.
+
+| ID | 实际覆盖 / Executed coverage |
+| --- | --- |
+| A01–A05 | 同版本继续；`1`→`01`、`1`→`2`、`100`→`1e2`、缺失→字符串 `null` 拒绝 / Same version resumes; four forms of replacement rejected (Worker, SDK) |
+| A06–A09 | HEAD 的 ETag、marker、长度变化在 GET 前拒绝；头相同时仍核实全量 SHA-256 / HEAD ETag, marker and length mismatches stop before GET; matching headers still require full SHA-256 (Worker) |
+| A10–A11 | 两次独立短读，第三进程同版本成功或换版冲突 / Two child processes short-read, then a third succeeds on the same version or rejects replacement (Worker) |
+| B01–B04 | 单片同版本、单片及三片换版、Complete 响应丢失后观察并固定 / Single part same version, single/three-part replacement, first observation after lost Complete (Worker, SDK) |
+| B05 | SDK Complete 响应有版本，原子保存失败不发 HEAD/GET；保留旧意图，重新观察，已有对象只读 / Versioned SDK Complete response, failed save makes no HEAD/GET; previous intent remains and a visible object is observed read-only (SDK) |
+| B06–B10 | 恢复只发 HEAD 或 HEAD/GET/HEAD；无 Create、UploadPart、Complete、Abort、PUT 或删除；文件 inode 和全量摘要不变 / Read-only resume; no writes, abort or delete; file inode and digest unchanged (Worker, SDK, three-part replay) |
+| C01–C05、C12–C13 | 快照保存前后、中途 GET、最终 HEAD 前、最终 HEAD 后退出；快照及 verified 保存失败；旧文件完整，连续短读保留身份；快照保存失败时已落盘的提交身份仍生效 / Exit before/after snapshot save, during GET, before/after final HEAD; failed snapshot/verified save, prior file intact, repeated short reads keep identity; persisted commit identity still applies if snapshot save fails (Worker, SDK) |
+| C06–C11 | 错误 HMAC、版本类型、缺失/多余字段、计划长度、run、非法阶段组合 / Invalid MAC, version type, missing/extra fields, plan length, run and illegal phase combinations (Worker) |
+| D01–D10 | 真实状态改写成严格旧 schema 的测试夹具：ready、initiating、uploading、completing、completion_unknown；拒绝 verifying；verified 同版/换版；conflict 原文件不变；认证失败和迁移失败 / Legacy-format fixtures using actual states: ready, initiating, uploading, completing, completion_unknown; verifying rejected; verified same/replaced; conflict unchanged; authentication and migration failures (Worker and legacy MAC replay) |
+| E01–E04 | PUT、Complete 响应版本约束第一次 HEAD，换版或提交 ETag 不匹配不读取 / PUT and Complete response version constrains first HEAD; no read on version or commit ETag mismatch (SDK) |
+| E05–E08 | 提交响应缺版本、响应丢失、已知版本后短读、缺失头及字符串 `null` 的条件读取；已保存提交证据跨首次 HEAD 503 保留 / Missing version, lost response, known version followed by short read, absent/literal null conditional GET; saved commit evidence survives first HEAD 503 (SDK) |
+| F01–F10 | 严格身份、同次重试换版、最终 HEAD、短读重试及耗尽恢复、禁重试、空对象、错误摘要、超长体；读取异常、流墙钟超时及 GET 408/503 后新进程拒绝换版 / Strict identity, replacement during retry or final HEAD, short retry/exhaustion, zero retries, empty objects, wrong digest and oversized bodies; stream exception, deadline and GET 408/503 followed by cross-process replacement rejection (Worker, SDK) |
