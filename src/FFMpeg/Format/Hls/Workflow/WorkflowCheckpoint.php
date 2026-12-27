@@ -81,6 +81,7 @@ final class WorkflowCheckpoint
             $mode = $state['status'] === 'completed' ? 'release' : 'abandon';
             self::check(($action === null || $action === $mode) && ($state['disposal'] ?? $mode) === $mode);
             $plan = [];
+            $retained = [];
             $known = ['.', '..', 'lock', 'state.json'];
             foreach ($state['tracks'] as $track => $entry) {
                 $generation = $entry['generation'] ?? '';
@@ -95,9 +96,16 @@ final class WorkflowCheckpoint
                 }
                 $files = $entry['inventory']['files'] ?? [];
                 self::check(count($files) >= 3 && count($files) <= 4098);
+                if (is_dir($base)) {
+                    foreach (array_diff(scandir($base), ['.', '..', $track]) as $unknown) {
+                        $retained[] = $generation.'/'.$unknown;
+                    }
+                }
+                $names = ['.', '..'];
                 foreach ($files as $index => $file) {
                     $name = ['index.m3u8', 'init_'.substr($track, 1).'.mp4'][$index] ?? sprintf('segment_%05d.m4s', $index - 2);
                     self::check($file['path'] === $track.'/'.$name);
+                    $names[] = $name;
                     $relative = $generation.'/'.$file['path'];
                     $path = $this->directory.'/'.$relative;
                     self::check(!is_link($path));
@@ -106,8 +114,13 @@ final class WorkflowCheckpoint
                         && \FFMpeg\Format\Hls\RunReport::fingerprint($path) === $file['sha256']);
                     $plan[$relative] = $file['bytes'];
                 }
+                if (is_dir($dir)) {
+                    foreach (array_diff(scandir($dir), $names) as $unknown) {
+                        $retained[] = $generation.'/'.$track.'/'.$unknown;
+                    }
+                }
             }
-            $retained = array_values(array_diff(scandir($this->directory), $known));
+            $retained = array_merge($retained, array_diff(scandir($this->directory), $known));
             $deleted = $failed = [];
             if ($action !== null) {
                 if (!isset($state['disposal'])) {
