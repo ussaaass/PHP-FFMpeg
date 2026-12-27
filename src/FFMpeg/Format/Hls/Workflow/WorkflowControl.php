@@ -63,6 +63,10 @@ final class WorkflowControl
         $this->total = array_sum($this->weights);
         WorkflowCheckpoint::check($this->total > 0 && is_finite($this->total));
         $this->lastTime = self::now();
+        if ($state['status'] === 'publishing') {
+            $this->credited = array_fill_keys(array_keys($this->weights), true);
+            $this->completed = $this->total;
+        }
         $this->event($state);
     }
 
@@ -93,7 +97,6 @@ final class WorkflowControl
             $this->trackStart = null;
         }
         $this->emit();
-
     }
 
     private function emit(): void

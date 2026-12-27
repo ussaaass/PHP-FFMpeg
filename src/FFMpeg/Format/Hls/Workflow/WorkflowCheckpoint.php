@@ -13,6 +13,7 @@ final class WorkflowCheckpoint
     private string $job;
     private array $state = [];
     private $lock;
+    private ?WorkflowPublication $publication = null;
 
     public function __construct(string $root, string $jobId, private string $key)
     {
@@ -59,17 +60,31 @@ final class WorkflowCheckpoint
     }
 
     /** @internal */
-    public function begin(array $identity, bool $resume, ?WorkflowControl $control = null): void
+    public function begin(array $identity, bool $resume, ?WorkflowControl $control = null, ?WorkflowPublication $publication = null): void
     {
         self::check(!$this->lock && !is_link($this->directory));
         if (!is_dir($this->directory)) self::check(!$resume && mkdir($this->directory, 0700));
         $path = $this->directory.'/lock';
         self::check(!is_link($path) && (!file_exists($path) || is_file($path)));
-        $lock = fopen($path, 'c+b');
+        $lock = fopen($path, 'c+be');
         self::check($lock && flock($lock, LOCK_EX | LOCK_NB));
         try {
             $old = $this->status();
             self::check($resume === ($old !== null));
+            if ($old && in_array($old['status'], ['publishing', 'completed'], true)) {
+                self::check($publication !== null && $old['identity'] === $identity && isset($old['publication']));
+                if ($old['status'] === 'completed') {
+                    $publication->commit($old);
+                    throw new \RuntimeException('Workflow already completed and verified.');
+                }
+                $this->state = $old;
+                $this->control = $control;
+                $this->publication = $publication;
+                $this->lock = $lock;
+                return;
+            }
+            $publication?->requireVacant();
+            $this->publication = $publication;
             $history = [];
             if ($old) {
                 self::check(in_array($old['status'], ['failed', 'running', 'paused', 'timed_out', 'cancelled'], true) && $old['identity'] === $identity && $old['attempt'] < 128);
@@ -86,6 +101,7 @@ final class WorkflowCheckpoint
             $this->save('running', 'verify');
         } catch (\Throwable $e) {
             fclose($lock);
+            $this->publication = null;
             $this->control = null;
             $this->lock = null;
             throw $e;
@@ -98,15 +114,39 @@ final class WorkflowCheckpoint
         try {
             if ($success) {
                 self::check($this->state['status'] === 'publishing');
+                if ($this->publication) {
+                    self::check($this->status() === $this->state);
+                    $this->publication->commit($this->state);
+                }
                 $this->save('completed', 'complete');
             } elseif ($this->state['status'] === 'running') {
                 $this->save($this->control?->outcome() ?? 'failed', $this->state['stage']);
             }
         } finally {
             fclose($this->lock);
+            $this->publication = null;
             $this->control = null;
             $this->lock = null;
         }
+    }
+
+    /** @internal The signed intent is written only after the runner's joint media validation. */
+    public function publish(string $stage): void
+    {
+        self::check($this->lock && $this->publication && $this->state['status'] === 'running');
+        $intent = $this->publication->prepare($stage, $this->state, $this->control);
+        $this->control->guard(true);
+        $this->save('publishing', 'publish', ['publication' => $intent]);
+        $this->reconcile();
+    }
+
+    /** @internal Continue the original commit, not another encoding attempt. */
+    public function reconcile(): void
+    {
+        self::check($this->lock && $this->publication && $this->state['status'] === 'publishing');
+        self::check($this->status() === $this->state);
+        $this->publication->commit($this->state);
+        if ($this->state['stage'] !== 'published') $this->save('publishing', 'published');
     }
 
     /** @internal */
@@ -114,6 +154,7 @@ final class WorkflowCheckpoint
     {
         self::check($this->lock && $this->state['status'] === 'running');
         $this->control?->guard(!str_starts_with($stage, 'validate:'));
+        self::check($stage !== 'publish' || !$this->publication);
         $this->save($stage === 'publish' ? 'publishing' : 'running', $stage);
     }
 
@@ -154,9 +195,9 @@ final class WorkflowCheckpoint
         $this->save('running', 'validated:'.$id);
     }
 
-    private function save(string $status, string $stage): void
+    private function save(string $status, string $stage, array $fields = []): void
     {
-        $next = ['status' => $status, 'stage' => $stage, 'updated' => time(), 'reason' => $this->control?->reason() ?? ($status === 'failed' ? 'stage_failed' : null)] + $this->state;
+        $next = ['status' => $status, 'stage' => $stage, 'updated' => time(), 'reason' => $this->control?->reason() ?? ($status === 'failed' ? 'stage_failed' : null)] + $fields + $this->state;
         ++$next['revision'];
         $json = json_encode($next, JSON_THROW_ON_ERROR, 24);
         $bytes = hash_hmac('sha256', $json, $this->key)."\n".$json;

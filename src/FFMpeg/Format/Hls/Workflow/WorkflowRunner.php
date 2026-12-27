@@ -13,6 +13,7 @@ use Symfony\Component\Process\Process;
 final class WorkflowRunner
 {
     private ?WorkflowControl $control = null;
+    private ?WorkflowPublication $publication = null;
     private float $duration = 0;
     private $verifier;
     private $ffmpegBinary;
@@ -161,10 +162,33 @@ final class WorkflowRunner
         $this->control->guard();
         $identity = $this->workflowIdentity($source, $output);
         $this->control->guard();
-        $checkpoint->begin($identity, $resume, $this->control);
+        $this->publication = new WorkflowPublication($output->directory()->value());
+        try {
+            $checkpoint->begin($identity, $resume, $this->control, $this->publication);
+            return $this->runAdmitted($plan, $checkpoint, $runReport);
+        } finally {
+            $this->publication->release();
+        }
+    }
+
+    private function runAdmitted(WorkflowPlan $plan, WorkflowCheckpoint $checkpoint, ?RunReport $runReport): WorkflowResult
+    {
         $success = false;
         try {
-            $this->control->bind($checkpoint->status(), $this->duration);
+            $state = $checkpoint->status();
+            $this->control->bind($state, $this->duration);
+            if ($state['status'] === 'publishing') {
+                $runReport?->begin('workflow');
+                $runReport?->stage('publish');
+                $checkpoint->reconcile();
+                $directory = $this->publication->target();
+                $files = $this->listFiles($directory);
+                $runReport?->complete(['fileCount' => count($files), 'descriptor' => false]);
+                $result = new WorkflowResult($directory, $directory.'/master.m3u8', null, [], new VerificationReport([]),
+                    $files, [], null, null, ['reconciled' => true], $runReport?->jsonSerialize());
+                $success = true;
+                return $result;
+            }
             $this->control->guard(true);
             $runReport?->begin('workflow');
             $result = $this->executePlan($plan, $runReport, $checkpoint);
@@ -194,7 +218,7 @@ final class WorkflowRunner
         }
         WorkflowCheckpoint::check($this->duration > 0 && $this->duration <= 8192);
         $target = $output->directory()->value();
-        WorkflowCheckpoint::check(realpath(dirname($target)) !== false && !is_link($target) && !file_exists($target));
+        WorkflowCheckpoint::check(realpath(dirname($target)) !== false && !is_link($target));
         $layout = [realpath(dirname($target)), basename($target), $output->assetId()?->value(), 'master/fmp4/none/directory'];
         $tracks = [];
         foreach ($output->renditions() as $r) {
@@ -239,7 +263,7 @@ final class WorkflowRunner
         $runReport?->stage('normalize', ['sourceSha256' => RunReport::fingerprint($sourcePath)]);
         $output = $plan->outputs()[0];
         if (!$output instanceof HlsOutput) { throw new \LogicException('Verified output unexpectedly has an invalid type.'); }
-        $directory = $output->directory()->value();
+        $directory = $this->publication?->target() ?? $output->directory()->value();
         $parent = dirname(rtrim($directory, DIRECTORY_SEPARATOR));
         $clearStage = $parent . DIRECTORY_SEPARATOR . '.' . basename($directory) . '.clear-' . bin2hex(random_bytes(8));
         if (!mkdir($clearStage, 0700, true)) { throw new \RuntimeException('Unable to create the HLS staging directory.'); }
@@ -327,9 +351,11 @@ final class WorkflowRunner
                 if ($checkpoint) {
                     clearstatcache();
                     WorkflowCheckpoint::check($checkpoint->status()['identity'] === $this->workflowIdentity($firstInput->value(), $output));
-                    $checkpoint->stage('publish');
-                }
-                if (!rename($clearStage, $directory)) { throw new \RuntimeException('Unable to atomically publish the HLS output directory.'); }
+                    if ($sourcePath !== $firstInput->value() && dirname($sourcePath) === $clearStage) {
+                        WorkflowCheckpoint::check(!is_link($sourcePath) && is_file($sourcePath) && unlink($sourcePath));
+                    }
+                    $checkpoint->publish($clearStage);
+                } elseif (!rename($clearStage, $directory)) { throw new \RuntimeException('Unable to atomically publish the HLS output directory.'); }
                 $published = true;
                 $master = $directory . substr($master, strlen($clearStage));
             }
@@ -337,7 +363,10 @@ final class WorkflowRunner
             $runReport?->complete(['fileCount' => count($files), 'descriptor' => $descriptor !== null]);
             return new WorkflowResult($directory, $master, $descriptor, ['ffmpeg' => $ffmpegVersion, 'ffprobe' => $ffprobeVersion], $report, $files, $keyIds, $currentVersionPointer, $versionId, $summary, $runReport?->jsonSerialize());
         } finally {
-            if (!$published && is_dir($clearStage)) { $this->removeTree($clearStage); }
+            if (!$published && is_dir($clearStage) && !is_link($clearStage)
+                && (!$checkpoint || $checkpoint->status()['status'] !== 'publishing')) {
+                $this->removeTree($clearStage);
+            }
         }
     }
 
