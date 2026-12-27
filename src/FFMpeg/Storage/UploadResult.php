@@ -8,9 +8,11 @@ namespace FFMpeg\Storage;
 final class UploadResult
 {
     /** @internal */
-    public function __construct(private UploadStatus $status, private array $metrics)
+    public function __construct(private UploadStatus $status, private array $metrics, private ?ObjectReceipt $receipt = null)
     {
     }
+
+    public function receipt(): ?ObjectReceipt { return $this->receipt; }
 
     public function status(): UploadStatus { return $this->status; }
 

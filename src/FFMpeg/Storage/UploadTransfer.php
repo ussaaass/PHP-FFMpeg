@@ -12,12 +12,13 @@ final class UploadTransfer
         'spoolPeakBytes' => 0, 'sourceHashSeconds' => 0.0, 'verifySeconds' => 0.0];
 
     public function __construct(private ObjectStorage $storage, private UploadOptions $options,
-        private ObjectTarget $target, private UploadCheckpoint $checkpoint)
+        private ObjectTarget $target, private UploadCheckpoint $checkpoint, private ?TransferControl $control = null)
     {
     }
 
     public function run(UploadSource $source, ?array $state, ?string $expectedSha256): UploadResult
     {
+        $this->control?->guard('source');
         $begin = hrtime(true);
         $plan = $this->options->plan($source->bytes());
         [$digest, $digests] = $this->scan($source, $plan);
@@ -42,6 +43,9 @@ final class UploadTransfer
                 if ($part[1] !== $digests[$number]) {
                     throw new UploadException('invalid_checkpoint', 'checkpoint');
                 }
+            }
+            if (in_array($state['state'], ['aborting', 'aborted'], true)) {
+                throw new UploadException('abort_protected', 'checkpoint');
             }
             if ($state['state'] === 'conflict') {
                 $this->metrics['elapsedSeconds'] = (hrtime(true) - $begin) / 1e9;
@@ -73,7 +77,10 @@ final class UploadTransfer
             $this->save($state, 'conflict');
         }
         $this->metrics['elapsedSeconds'] = (hrtime(true) - $begin) / 1e9;
-        return new UploadResult(UploadCheckpoint::snapshot($state), $this->metrics);
+        $object = $state['object'];
+        $receipt = $object === null ? null : new ObjectReceipt($object['bytes'], $object['etag'], $object['version'], $state['run']);
+        $this->report($state, $receipt !== null);
+        return new UploadResult(UploadCheckpoint::snapshot($state), $this->metrics, $receipt);
     }
 
     private function transfer(array &$state, UploadSource $source, array $digests): void
@@ -119,9 +126,10 @@ final class UploadTransfer
         }
 
         if ($phase === 'ready') {
+            $this->control?->guard('initiate');
             $this->save($state, 'initiating');
             try {
-                $id = $this->request(fn () => $this->storage->initiate($this->target, $state['run']));
+                $id = $this->request(fn () => $this->storage->initiate($this->target, $state['run']), false);
             } catch (UploadException $error) {
                 if ($error->retryable() || $error->reason() === 'invalid_response') {
                     return;
@@ -249,9 +257,10 @@ final class UploadTransfer
 
     private function commit(array &$state, \Closure $write): void
     {
+        $this->control?->guard('commit');
         $this->save($state, 'completing');
         try {
-            $committed = $this->request($write);
+            $committed = $this->request($write, false);
         } catch (UploadException $error) {
             if ($error->reason() === 'invalid_commit_identity') {
                 throw new UploadException('conflict', 'commit');
@@ -310,10 +319,12 @@ final class UploadTransfer
             $this->save($state, 'verifying');
         }
         $digest = $state['source'];
+        $this->control?->guard('verify');
         $this->retry(function () use ($head, $digest, $bytes): void {
             $hash = hash_init('sha256');
             $seen = 0;
             $read = $this->storage->read($this->target, $head, function (string $chunk) use ($hash, $bytes, &$seen): void {
+                $this->control?->guard('verify');
                 $seen += strlen($chunk);
                 $this->metrics['readbackBytes'] += strlen($chunk);
                 if ($seen > $bytes) {
@@ -377,10 +388,28 @@ final class UploadTransfer
         $state['state'] = $phase ?? $state['state'];
         $this->checkpoint->save($state);
         ++$this->metrics['checkpointWrites'];
+        if (!in_array($state['state'], ['initiating', 'completing', 'verified'], true)) {
+            $this->report($state, false);
+        }
     }
 
-    private function request(\Closure $call)
+    private function report(array $state, bool $complete): void
     {
+        if ($this->control === null) return;
+        $plan = $state['plan'];
+        $confirmed = $complete ? $plan['bytes'] : array_sum(array_column($state['parts'], 0));
+        $elapsed = $this->control->elapsed();
+        $speed = $elapsed > 0 && $this->metrics['submittedBytes'] > 0 ? $this->metrics['submittedBytes'] / $elapsed : null;
+        $eta = $state['state'] === 'uploading' && $speed !== null && $confirmed > $this->metrics['reusedBytes']
+            && $confirmed < $plan['bytes'] ? ($plan['bytes'] - $confirmed) / $speed : null;
+        $this->control->report($this->metrics + ['scope' => 'object', 'stage' => $state['state'],
+            'confirmedBytes' => $confirmed, 'plannedBytes' => $plan['bytes'], 'confirmedParts' => count($state['parts']),
+            'totalParts' => $plan['count'], 'uploadBytesPerSecond' => $speed, 'etaSeconds' => $eta, 'percent' => $complete ? 100 : min(99, 90 * $confirmed / max(1, $plan['bytes']))]);
+    }
+
+    private function request(\Closure $call, bool $guard = true)
+    {
+        if ($guard) $this->control?->guard('request');
         ++$this->metrics['requests'];
         return $call();
     }
@@ -394,7 +423,13 @@ final class UploadTransfer
                 if (!$error->retryable() || $attempt >= $this->options->maxRetries()) {
                     throw $error;
                 }
-                usleep(random_int(25000, 50000) * (1 << $attempt));
+                $this->control?->guard('retry');
+                $delay = random_int(25000, 50000) * (1 << $attempt);
+                while ($delay > 0) {
+                    $this->control?->guard('retry');
+                    usleep(min(25000, $delay));
+                    $delay -= 25000;
+                }
             }
         }
     }

@@ -44,7 +44,7 @@ final class UploadCheckpoint
     }
 
     /** @internal */
-    public function exclusive(\Closure $run): UploadResult
+    public function exclusive(\Closure $run): mixed
     {
         $path = $this->path.'.lock';
         $this->checkDirectory();
@@ -138,6 +138,18 @@ final class UploadCheckpoint
         }
     }
 
+    /** @internal Release only a pre-submission or conclusively terminal local task. Keep the lock inode. */
+    public function releaseLocal(): void
+    {
+        $this->exclusive(function (?array $state): void {
+            if ($state === null) return;
+            if (!in_array($state['state'], ['ready', 'verified', 'aborted'], true)) {
+                throw new UploadException('cleanup_protected', 'cleanup');
+            }
+            if (!@unlink($this->path.'.json')) throw new UploadException('checkpoint_io', 'cleanup');
+        });
+    }
+
     private function mac(string $json): string
     {
         return hash_hmac('sha256', "php-ffmpeg:f25/1\0".$this->job."\0".$json, $this->key);
@@ -187,7 +199,8 @@ final class UploadCheckpoint
             || !self::digest($state['binding']) || !self::digest($state['run'])
             || !self::digest($state['source']) || !is_int($state['attempt']) || $state['attempt'] < 1 || $state['attempt'] > 1000
             || !is_int($state['revision']) || $state['revision'] < $state['attempt'] || $state['revision'] > 11000000
-            || !in_array($state['state'], ['ready', 'initiating', 'uploading', 'completing', 'completion_unknown', 'verifying', 'verified', 'conflict'], true)
+            || !in_array($state['state'], ['ready', 'initiating', 'uploading', 'completing', 'completion_unknown', 'verifying', 'verified', 'conflict', 'aborting', 'aborted'], true)
+            || (in_array($state['state'], ['aborting', 'aborted'], true) && $schema !== 'f25/2')
             || !is_array($state['parts']) || !is_array($state['plan'])) {
             return false;
         }
@@ -205,10 +218,10 @@ final class UploadCheckpoint
         $multipart = $plan['mode'] === 'multipart';
         $phase = $state['state'];
         $upload = $state['upload'];
-        if ($plan !== $expected || (!$multipart && ($upload !== null || $state['parts'] || in_array($phase, ['initiating', 'uploading'], true)))
+        if ($plan !== $expected || (!$multipart && ($upload !== null || $state['parts'] || in_array($phase, ['initiating', 'uploading', 'aborting', 'aborted'], true)))
             || ($upload !== null && !self::validUploadId($upload))
             || (in_array($phase, ['ready', 'initiating'], true) && ($upload !== null || $state['parts']))
-            || ($multipart && in_array($phase, ['uploading', 'completing', 'completion_unknown', 'verifying', 'verified'], true) && $upload === null)
+            || ($multipart && in_array($phase, ['uploading', 'completing', 'completion_unknown', 'verifying', 'verified', 'aborting', 'aborted'], true) && $upload === null)
             || ($multipart && in_array($phase, ['completing', 'completion_unknown', 'verifying', 'verified'], true)
                 && count($state['parts']) !== $plan['count'])) {
             return false;

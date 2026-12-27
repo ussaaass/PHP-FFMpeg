@@ -10,13 +10,13 @@ use GuzzleHttp\Psr7\Utils;
 use Psr\Http\Message\StreamInterface;
 
 /** Optional bridge for general-purpose S3 buckets. The caller owns credentials and client configuration. */
-final class S3ObjectStorage implements ObjectStorageCommitReceipts, RangeObjectStorage
+final class S3ObjectStorage implements ObjectStorageCommitReceipts, ConditionalObjectStorage, AbortableObjectStorage
 {
     private S3Client $client;
     private string $identity;
 
     public function __construct(object $client, string $scope, bool $conditionalWrites, private int $requestTimeout = 120,
-        private bool $stableRanges = false)
+        private bool $stableRanges = false, private bool $conditionalPublication = false)
     {
         if (!class_exists(S3Client::class)) {
             throw new UploadException('missing_aws_sdk', 'configuration');
@@ -136,6 +136,30 @@ final class S3ObjectStorage implements ObjectStorageCommitReceipts, RangeObjectS
             throw new UploadException($version === null ? 'invalid_response' : 'invalid_commit_identity', 'put');
         }
         return new CommitReceipt($result['ETag'], $version);
+    }
+
+    public function abortMultipart(ObjectTarget $target, string $uploadId): void
+    {
+        if (!UploadCheckpoint::validUploadId($uploadId)) throw new UploadException('invalid_upload_id', 'abort');
+        $this->call('AbortMultipartUpload', $target, ['UploadId' => $uploadId], false, 204);
+    }
+
+    public function supportsPublication(): bool
+    {
+        return $this->stableRanges && $this->conditionalPublication
+            && $this->client->getApi()->getOperation('PutObject')->getInput()->hasMember('IfMatch');
+    }
+
+    public function putPointer(ObjectTarget $target, string $content, string $commit, ?ObjectReceipt $previous): void
+    {
+        if (!$this->supportsPublication() || strlen($content) > AssetPublisher::MAX_POINTER_BYTES
+            || !preg_match('/\A[a-f0-9]{64}\z/', $commit)) {
+            throw new UploadException('unsupported_publication', 'publish');
+        }
+        $condition = $previous === null ? ['IfNoneMatch' => '*'] : ['IfMatch' => $previous->etag()];
+        $this->call('PutObject', $target, $condition + ['Body' => $content, 'ContentLength' => strlen($content),
+            'ContentType' => 'application/json', 'Metadata' => ['ffmpeg-upload' => $commit],
+            'ChecksumSHA256' => self::encodeDigest(hash('sha256', $content))]);
     }
 
     public function head(ObjectTarget $target): ?ObjectReceipt

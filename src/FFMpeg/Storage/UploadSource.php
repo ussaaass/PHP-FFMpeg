@@ -11,7 +11,7 @@ final class UploadSource
     private $stream;
     private array $stat;
 
-    public function __construct(private string $path)
+    public function __construct(private string $path, private ?TransferControl $control = null)
     {
         clearstatcache(true, $path);
         $info = $path !== '' && !str_contains($path, "\0") && !str_contains($path, '://') ? @lstat($path) : false;
@@ -94,6 +94,7 @@ final class UploadSource
     {
         $hash = hash_init('sha256');
         while ($remaining > 0) {
+            $this->control?->guard('source');
             $data = @fread($this->stream, min($remaining, self::CHUNK));
             if ($data === false || $data === '') {
                 throw new UploadException('source_changed', 'source');
