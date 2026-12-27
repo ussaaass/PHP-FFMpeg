@@ -1,8 +1,8 @@
-# F25 第一轮故障矩阵
-# F25 round-one fault matrix
+# F25 分轮故障矩阵
+# F25 fault matrix by round
 
-`执行` 表示有限范围的本地受控替身注入；SDK 行使用已安装的官方 PHP SDK 和 HTTP 替身。没有任何新生产源码的真实 S3/RustFS 复验。本轮不会发布媒体、不会更新指针、不会中止或删除任何远端资源。
-`Executed` refers to bounded local fault injection; SDK rows use the installed official PHP SDK with an HTTP substitute. No production-path test against real S3 or RustFS ran. This round does not publish media, move a pointer, abort or delete remote resources.
+第一轮的 `执行` 表示有限范围的本地受控替身注入；SDK 行使用已安装的官方 PHP SDK 和 HTTP 替身。没有任何新生产源码的真实 S3/RustFS 复验。第一轮没有发布媒体、更新指针、中止或删除远端资源。
+In round one, `Executed` refers to bounded local fault injection; SDK rows use the installed official PHP SDK with an HTTP substitute. No production-path test against real S3 or RustFS ran. Round one did not publish media, move a pointer, abort or delete remote resources.
 
 | 编号 / IDs | 范围 / Coverage | 执行边界 / Execution boundary |
 | --- | --- | --- |
@@ -72,3 +72,32 @@ IDs below refer to this re-review. Worker means independent PHP processes in Sto
 | E01–E04 | PUT、Complete 响应版本约束第一次 HEAD，换版或提交 ETag 不匹配不读取 / PUT and Complete response version constrains first HEAD; no read on version or commit ETag mismatch (SDK) |
 | E05–E08 | 提交响应缺版本、响应丢失、已知版本后短读、缺失头及字符串 `null` 的条件读取；已保存提交证据跨首次 HEAD 503 保留 / Missing version, lost response, known version followed by short read, absent/literal null conditional GET; saved commit evidence survives first HEAD 503 (SDK) |
 | F01–F10 | 严格身份、同次重试换版、最终 HEAD、短读重试及耗尽恢复、禁重试、空对象、错误摘要、超长体；读取异常、流墙钟超时及 GET 408/503 后新进程拒绝换版 / Strict identity, replacement during retry or final HEAD, short retry/exhaustion, zero retries, empty objects, wrong digest and oversized bodies; stream exception, deadline and GET 408/503 followed by cross-process replacement rejection (Worker, SDK) |
+
+## 第二轮实测范围
+## Round-two exercised coverage
+
+| 编号 / IDs | 实验与边界 / Experiment and scope |
+| --- | --- |
+| R01–R08、R14–R29、R35–R40 | `sdk-range.php` 检查实际请求、范围、退回完整 200、换版、短读、超长、重复头、响应编码和错误重试。数据由独立源字节切片比对。/ Checks actual requests, exact ranges, ignored Range, version changes, short/overlong bodies, duplicate headers, encoding and retry. Successful data is compared with independent source slices. |
+| R09–R13、R30–R33 | `ObjectReaderTest` 与范围预算检查覆盖非法整数、溢出、取消、回调失败及当前对象换版。暂存设计使网络错误不能发生在调用方收到首块之后。/ Unit coverage for invalid integers, overflow, cancellation, callback failure and current-object replacement. Network failure cannot happen after the first consumer chunk under the spool contract. |
+| P01–P06、P07–P11、P15–P16、P20–P25、P29–P33、P38–P39 | `asset-media.py` 记录首次发布、恢复、故障拒绝、并发、回滚与旧会话。只将报告中的故障注入计为实测；本表编号包括相邻的共享路径。/ The media replay records initial publication, resumption, rejection, competition, rollback and old sessions. Only injections listed in the evidence count as observed; adjacent IDs may share a path. |
+| C01–C08、C15–C16、C29–C33、C38 | 进度、范围及 Abort 单元和 SDK 夹具。成功 Abort 后复查原 upload；丢失确认不产生成功或第二次 DELETE。/ Progress, Range and abort unit and SDK fixtures. Check the original upload after acknowledged abort; lost acknowledgement does not lead to success or another DELETE. |
+
+下表记录本轮实际观测的断言。上表按功能路径索引，不能作为逐编号通过统计。
+The table below records assertions actually observed in this round. The table above indexes feature paths and does not count individual IDs as passed.
+
+| 检查面 / Area | 通过的故障与结果 / Observed failures and outcomes |
+| --- | --- |
+| Range 请求与响应 / Range requests and responses | 独立原始切片比对首尾、单字节、跨分块和整对象；拒绝省略或重复的关键头、宽松长度、非 identity、多区间和漂移的版本。/ Compare independent source slices for first, last, one-byte, cross-part and full-object ranges. Reject missing or duplicate critical headers, non-canonical lengths, non-identity encoding, multiple ranges and version drift. |
+| Range 控制 / Range control | 取消或截止前不交付失败尝试；断流和空读未到 EOF 只在交付前恢复；消费端 `false` 只交付第一块，回调抛错不重试。/ No failed attempt is delivered on cancellation or deadline. Restart interrupted or stalled reads before delivery. A false return stops after the first chunk; a throwing consumer is not retried. |
+| 资产准入与建立 / Asset admission and building | 缺失任一文件类型、同长坏分片、篡改封存、单对象或清单 503 均保住旧指针；新进程复验已确认对象。/ Missing files of each kind, same-length corruption, tampered inventory and object or manifest 503s leave the prior pointer intact. A new process rechecks confirmed objects. |
+| 提交与恢复 / Commit and recovery | 同一条件的两个进程恰有一个成功；前后日志错误、提交响应丢失和进程退出分别注入。其中没有历史证明的旧任务返回 `publication_unknown`。/ Exactly one of two processes with the same condition succeeds. Inject journal failures before and after CAS, a lost response and process exit. An old attempt without history remains `publication_unknown`. |
+| 会话与回滚 / Sessions and rollback | V1/V2 旧会话 SHA-256、Range 和解码；回滚使用新的指针身份；只读审计覆盖六个版本和竞争失败对象。/ V1/V2 old sessions pass SHA-256, Range and decoding checks. Rollback creates a new pointer identity. An independent read-only audit includes all six versions and the losing candidate. |
+| 上传及处置 / Upload and disposal | 取消后复用确认片，只传剩余一字节；终态 observer 失败不再提交；活动锁拒绝清理；错误目标拒绝 Abort；丢失 Abort 响应不将 `NoSuchUpload` 当作确认。/ Reuse a confirmed part after cancellation and send just the remaining byte. A terminal observer error does not repeat the commit. An active lock blocks cleanup; a wrong target blocks abort. A missing upload after lost abort acknowledgement does not prove success. |
+| 截止时间 / Deadlines | 独立 PHP 检查整体、指定阶段及单对象时钟；非预算阶段、新建对象不继承前一对象的已耗时间。SDK Range 延时注入另证实失败流关闭。/ An isolated PHP check covers overall, stage and per-object clocks. An unbudgeted stage and a newly created object do not inherit elapsed time from the earlier stage or object. The SDK Range delay separately verifies stream closure. |
+
+第二轮的矩阵尚未逐格关闭。已注入指针前后日志保存失败、历史提交不可见和旧会话保留。未实测内容包括实际请求阻塞取消时限、跨主机服务行为，以及涉及删除的部分场景；远端版本删除按契约不提供。完整实测范围见[报告](F25.md)。
+Round two does not close each matrix cell. The fixture covers journal failures before and after pointer submission, unavailable commit history and retention of old sessions. Unexercised areas include cancellation latency of blocked requests, cross-host service behavior and some disposal cases. There is no remote version deletion API. See the [report](F25.md) for the exercised scope.
+
+最终请求轨迹中，七次指针 PUT 前均可在同一进程找到目标版本清单 GET，以及 52 个媒体对象和清单的 HEAD。四个被注入的 503 在独立对象 PUT 上；七次指针尝试和旧会话读取未产生对象 DELETE。
+Before each of the seven pointer PUTs, the trace shows a manifest GET and HEADs for all 52 media objects and the manifest in the same process. Four injected 503s occurred on immutable object PUTs; the pointer attempts and old-session reads issued no object DELETEs.

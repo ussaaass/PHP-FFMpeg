@@ -1,8 +1,8 @@
 # F25 对象存储与续传
 # F25 Object storage and resume
 
-第一轮基线 `217d34496d3eeaba5a57b8ef15200b81684ea2f9`。原需求：先选择性上传和校验，再研究远端 seek 和流式输出。在隔离环境注入 Multipart、对象换版及 Range 故障，量化临时磁盘；只有验证完成才切换版本，旧会话仍可读。下面的 `verified` 只证明一个对象的传输字节，没有媒体发布接口。
-Round-one baseline: `217d34496d3eeaba5a57b8ef15200b81684ea2f9`. Original requirements: optional upload and verification first, then study remote seeks and streaming; inject multipart, replacement and Range failures in isolation; measure temporary disk; switch versions only after verification and preserve existing sessions. Here `verified` covers one object's transferred bytes. No media publication API is provided.
+第一轮基线 `217d34496d3eeaba5a57b8ef15200b81684ea2f9`。原需求：先选择性上传和校验，再研究远端 seek 和流式输出。在隔离环境注入 Multipart、对象换版及 Range 故障，量化临时磁盘；只有验证完成才切换版本，旧会话仍可读。第一轮的 `verified` 只证明一个对象的传输字节；第二轮发布契约见阶段 6。
+Round-one baseline: `217d34496d3eeaba5a57b8ef15200b81684ea2f9`. Original requirements: optional upload and verification first, then study remote seeks and streaming; inject multipart, replacement and Range failures in isolation; measure temporary disk; switch versions only after verification and preserve existing sessions. Round-one `verified` covers one object's transferred bytes. Stage 6 defines the round-two publication API.
 
 ## 基线审查
 ## Baseline audit
@@ -100,8 +100,69 @@ EOF before the declared length with matching receipt metadata raises retryable `
 重试耗尽后，调用以异常结束。首次核实留下 `verifying` 和已固定的私有快照，无已验证收据；已验证任务留下历史 `verified` 收据，本次重验是否成功只看调用结果，不能用 `status()` 替代。锁在退出时释放；同一源、目标、计划和认证状态可显式 `resume()`，重新 HEAD 并从零读取，期间不再提交或删除对象。旧 `conflict` 没有原因字段，不能推断是短读；保留原检查点与对象，由运维用独立的只读证据调查。确需重新上传时，另用经授权的新任务与不同的不可变键，不编辑或重新签名旧检查点。
 Exhaustion raises an exception. A first verification leaves `verifying` with the pinned private snapshot and no verified receipt; a failed reverification leaves the historical `verified` receipt. Use the invocation outcome to determine whether that reverification completed. The task lock is released on exit. An explicit `resume()` with the same source, target, plan and authenticated checkpoint repeats HEAD and reads from zero without submitting or deleting objects. Historical `conflict` has no cause field and cannot be diagnosed as a short read from the checkpoint. Preserve it and the target for separate read-only investigation. If another upload is authorized, use a new task and a different immutable key; do not edit or re-sign the old checkpoint.
 
-第二轮 Range 合约：用闭区间与明确版本或 If-Match，验证 206、Content-Range 总量/边界、Content-Length 和精确实收长度；416 显式报错，忽略 Range 而回 200 不可拼接。跨分块、尾段、换版、截断和超长均注入；跨请求不得混版，有限缓存、重试及截止，禁止直接把长期密钥传给 FFmpeg。
-Round-two Range contract: use closed byte intervals and an explicit version or If-Match. Validate 206, Content-Range total and boundaries, Content-Length and exact received length; report 416 explicitly and reject 200 for assembly. Inject cross-part, tail, replacement, truncation and excess-byte faults. Never mix versions across requests; bound cache, retries and deadlines. Keep credentials out of FFmpeg.
+## 阶段 5：固定快照范围读取
+## Stage 5: Snapshot-pinned reads
 
-第二轮发布：按唯一版本前缀上传并核实本地清单、所有媒体引用和对象证明，用确定支持的条件写（首次 If-None-Match，替换 If-Match 或外部协调）切换 current。版本和指针的意图独立保存，处理竞争、条件冲突和响应丢失；既有会话固定旧版本，显式回收前不删，回滚需重新核实旧版本及指针条件。禁止 Copy/Delete 模拟目录事务。第三轮以独立授权的 RustFS 验收条件写、分块 checksum、换版、Range、清理和资源峰值；E019 历史结果不计入本轮。
-Round-two publication: upload to a unique immutable version prefix and verify the local manifest, all media references and object receipts. Update current only with proven conditional writes (If-None-Match on create, If-Match or external coordination on replacement). Persist version and pointer intents separately and handle competing writers, precondition conflicts and lost responses. Existing sessions pin the previous version, retained until explicit collection; rollback requires rechecking the previous version and pointer condition. Copy/Delete does not simulate a directory transaction. Round three verifies conditional writes, part checksums, replacement, Range, cleanup and resource peaks on specifically authorized isolated RustFS. Historical E019 is outside this round's results.
+`ObjectReader::read()` 接受 `ObjectTarget`、可信 `ObjectReceipt`、`ObjectRange(offset, length)` 和回调。参数必须是 PHP 整数，起点从零开始，长度必须为正；空对象、越界和溢出在联网前拒绝。HTTP 转成闭区间 `bytes=start-end`，整对象范围仍要求 206。`RangeObjectStorage` 是可选能力，S3 调用者须显式声明 `stableRanges: true`，并验证实际服务和 HTTP handler。
+`ObjectReader::read()` accepts an `ObjectTarget`, a trusted `ObjectReceipt`, an `ObjectRange(offset, length)` and a callback. Inputs must be PHP integers, the offset is zero based and length is positive; empty objects, out-of-bounds ranges and overflow fail before network I/O. The HTTP request uses the inclusive `bytes=start-end` interval and requires 206 even for the whole object. `RangeObjectStorage` is optional. S3 callers must explicitly set `stableRanges: true` after checking the actual service and HTTP handler.
+
+SDK 发 `If-Match`，有独立版本时按原字符串发 `versionId`。PHP `null` 与 `"null"` 严格区分，两者均不发查询参数。固定历史版本是默认模式；`requireCurrent: true` 在 GET 前后比较当前 HEAD。后者是一组观测，不能锁定读后未来的 current。未版本化对象需要可靠条件读以及不可变键策略；不能以 If-Range 取代这些前提。
+The SDK sends `If-Match` and passes the opaque `versionId` for independently versioned objects. PHP `null` and `"null"` remain distinct; neither adds a version query. Historical snapshot reads are the default. `requireCurrent: true` compares current HEADs before and after GET. This is an observed check and cannot lock future changes. Unversioned objects require reliable conditional reads and immutable keys; If-Range cannot replace those guarantees.
+
+必须读到单个 HTTP 206，精确匹配 Content-Range、已固定总量、Content-Length、实收长度、ETag、VersionId 和 marker。拒绝 200、204、跳转、416、重复关键头、多区间和非 identity 编码。适配器禁用自动解压与跳转；HTTP handler 必须提供 SDK 的 `on_headers` 原始头回调，未观察到可信头时拒绝 206。完整对象曾通过 SHA-256 不等于单独的范围摘要，本接口不宣称局部内容认证。
+Require one HTTP 206 with exact Content-Range, snapshot size, Content-Length, received length, ETag, VersionId and marker. Reject 200, 204, redirects, 416, duplicate critical headers, multi-range bodies and non-identity encodings. The adapter disables decompression and redirects; the HTTP handler must expose raw PSR headers via `on_headers` or 206 is rejected. Prior full SHA-256 validation is distinct from a digest for these bytes; this API does not claim independent range authentication.
+
+每次只暂存一个范围，默认 16 MiB、最大 64 MiB，流块 64 KiB。传输故障或短读只在未调用消费回调时以同一收据从范围起点重试，默认最多三次。随后从暂存交付；回调 `false` 确认当前块并停止，异常不触发重试。分别提供实收、重试丢弃、通过协议检查、暂存峰值及交付量；消费回调抛异常时，其副作用由调用方负责。
+Spool one range at a time, 16 MiB by default and at most 64 MiB, in 64 KiB chunks. Retry a transport error or short read from the requested offset with the same receipt only before calling the consumer, at most three attempts by default. Deliver from the spool. Returning `false` acknowledges the current chunk and stops; callback exceptions do not trigger retry. Reception, discarded retry data, protocol-checked bytes, spool peak and delivery are separate counters; the caller owns side effects of a throwing callback.
+
+## 阶段 6：不可变媒体版本
+## Stage 6: Immutable media versions
+
+`AssetManifest::fromWorkflow()` 只接受 F24 已完成且经过认证的 clear H.264/fMP4 HLS 产物（可有 AAC），核对发布目录身份、Master 摘要及每档已验证库存，然后复验有限 HLS 引用语法和本地摘要。F24 的源 SHA-256 与覆盖证明（包括每档段时长）进入清单，由 F24 保证帧和音频覆盖；目录扫描本身不能证明源覆盖。可在释放 F24 检查点前以 `seal()` 保存私有库存，再 `restore()`；F25 上传始终重查实际字节。其他格式、普通单对象、加密 HLS、UMP 和外部 URI 不作为资产发布。
+`AssetManifest::fromWorkflow()` requires an authenticated completed F24 clear H.264/fMP4 HLS publication, with optional AAC. It checks the publication directory identity, Master digest and verified rendition inventories, then rechecks the finite HLS grammar and local digests. The manifest carries the F24 source SHA-256 and coverage evidence, including per-rendition segment durations. F24 establishes frame and audio coverage; a directory scan alone cannot. Before releasing the F24 checkpoint, keep a private inventory with `seal()` and reopen it with `restore()`. F25 always rechecks upload bytes. Other media formats, ordinary single objects, encrypted HLS, UMP and external URIs are outside the asset publisher.
+
+`assets/{asset}/versions/{version}/` 只允许验收过的相对媒体名，`f25-asset/1` 记录入口、文件类型、MIME、长度、摘要、引用、段时长及逐对象远端收据。预算为最多 16 档、4,096 对象、单对象 256 MiB、媒体累计 16 GiB、清单 4 MiB。Master 和 Variant 都是原字节，不重写 URI；Key 由版本前缀和相对名推导。
+Under `assets/{asset}/versions/{version}/`, only validated media names are allowed. `f25-asset/1` records the entry point, object type, MIME, length, digest, references, segment durations and each remote receipt. Limits are 16 renditions, 4,096 objects, 256 MiB per object, 16 GiB of media and a 4 MiB manifest. Master and variants are uploaded without URI rewriting. Keys are derived from the version prefix and relative path.
+
+`AssetPublisher::publish()` 在 `PublicationCheckpoint` 锁下为每个对象派生独立且稳定的上传任务。恢复使用既有 `MultipartUploader`，逐对象完整回读；已验证对象仍复验，提交字节不再发送。媒体验证完才上传清单，清单也条件创建并完整回读。提交指针前再确认清单和全部对象身份。部署必须禁止覆盖或删除版本键，并保证稳定读；逐对象核验不是跨对象事务。
+`AssetPublisher::publish()` derives stable child upload jobs within the `PublicationCheckpoint` lock. Recovery runs existing `MultipartUploader` full readback; verified objects are rechecked without sending their upload bytes again. Only then is the manifest created conditionally and fully read back. The manifest and all object identities are rechecked before switching the pointer. The deployment must prevent overwrites and removal of version keys and provide stable reads; per-object checks do not constitute a cross-object transaction.
+
+`current.json`（`f25-current/1`）包含 asset、version、revision、唯一提交 ID、清单收据及 SHA-256、指针字段摘要。摘要用于完整性检查；部署须把指针写权限限制给可信发布者。首次写使用 `If-None-Match: *`，更新用旧强 ETag 的 `If-Match`。`conditionalPublication: true` 只适用于已验证原子条件更新和每次不同提交获得不同验证器的服务。随机提交 ID 写入正文，回滚也重新生成，避免正常 A→B→A 复用旧指针 ETag；禁止带外恢复旧指针原字节或删除 current。
+`current.json` (`f25-current/1`) contains asset, version, revision, a unique commit ID, the manifest receipt and SHA-256, and a digest of the pointer fields. The digest checks integrity; deployments must restrict writes to trusted publishers. Use `If-None-Match: *` for creation and `If-Match` with the prior strong ETag for updates. Set `conditionalPublication: true` only after verifying atomic conditional updates and distinct validators on different commits. Each pointer body, including a rollback, includes a fresh random commit ID, avoiding ETag reuse on normal A→B→A transitions. Do not restore old pointer bytes or delete current out of band.
+
+持久意图包含旧指针收据与新指针原字段。执行前保存 `attempted`，之后查询远端并比对整个指针；同版本的其他提交不算成功。恢复只在旧条件仍严格成立且重新核对所有对象后才重试，其他发布者胜出后不刷新基线。已确认提交后来被替换返回 `superseded`；已经尝试但当前不含该提交、又没有历史证据时为 `publication_unknown`。首次明确条件拒绝可记录 `conflict`。本版不枚举服务端历史指针。
+The durable intent contains the old pointer receipt and exact new pointer fields. Persist `attempted` before issuance and confirm against the entire remote pointer afterward; another commit of the same version is insufficient. On resume, retry only if the original condition still holds exactly and the object checks pass again. A competing writer does not refresh the baseline. A previously confirmed commit that was replaced returns `superseded`; an attempted one without matching current or history stays `publication_unknown`. An unambiguous initial conditional rejection can record `conflict`. This version does not enumerate remote pointer history.
+
+`open()` 核实 current 与其清单，产生 `VersionSession`，后续 `read()` 与 `range()` 只读已固定前缀及收据。`read()` 流式读取全内容并验证摘要，失败时丢弃已接收的输出。`rollback()` 对旧会话的清单和数据重新全量核实，用新的条件写及提交 ID 切换。当前、历史、冲突、未决以及仍建立中的版本一律保留；不提供远端删除。F23 报告和 F24 本地发布状态不因远端结果而修改。
+`open()` checks current and its manifest and returns a `VersionSession`; subsequent `read()` and `range()` use only its pinned prefix and receipts. `read()` streams and verifies the entire digest; discard output if it fails. `rollback()` reverifies the old manifest and full object bytes before new conditional publication with a fresh commit ID. Current, historical, conflicting, unresolved and building versions are all retained. No remote deletion is provided. F23 reports and F24 local publication state are unaffected by remote outcomes.
+
+```php
+use FFMpeg\Storage\{AssetManifest, AssetPublisher, ObjectRange, PublicationCheckpoint, S3ObjectStorage};
+
+$storage = new S3ObjectStorage($configuredS3Client, 'isolated-scope', conditionalWrites: true,
+    stableRanges: true, conditionalPublication: true);
+$asset = AssetManifest::fromWorkflow($finishedDirectory, $f24Checkpoint, 'demo', 'v1');
+$publisher = new AssetPublisher($storage, 'test-media');
+$job = new PublicationCheckpoint($privateDirectory, 'publish-v1', $checkpointKey);
+$result = $publisher->publish($asset, $job);
+$session = $publisher->open('demo');
+$metrics = $session->range('master.m3u8', new ObjectRange(0, 7), $consume);
+```
+
+## 阶段 7：控制与处置
+## Stage 7: Control and disposal
+
+`TransferControl` 接收暂停/取消信号、单调时钟整体与各阶段预算、可选每对象预算和结构化观察者。接收和发送前、源扫描、回读及重试退避检查控制；同步 SDK 请求只能在已配置的连接/请求/读取超时内结束。退避按最多 25 ms 片段检查。指针请求发出后先核实真实提交；正常核实成功不被迟到取消抹去。暂停和取消都保留状态，恢复以新控制器发起。观察者错误单独报告，不当作网络故障重试；终态观察者失败也不回滚已持久化结果。
+`TransferControl` takes pause/cancel signals, monotonic overall and stage budgets, an optional per-object budget and a structured observer. Check control at I/O boundaries, during source scans and readback, and in backoff slices up to 25 ms. Synchronous SDK calls depend on configured connect, request and read timeouts. After issuance, reconcile pointer submission before reporting the outcome; a late cancellation does not undo confirmed publication. Pause and cancellation retain state; resume with a new controller. Observer errors are separate and do not cause network retries or undo a durable terminal result.
+
+整体预算从控制器构造时开始，阶段预算从第一次检查该阶段开始，使用单调墙钟。`objectSeconds` 为每个资产子上传单独计时，同时受父控制器约束。`asset_verify`、`publish_commit` 等资产阶段可单独设置时限；提交后的核实不因调用者暂停而跳过，依赖请求自身的超时。
+The overall budget starts when the controller is constructed. A stage budget starts at the first guard for that stage and uses monotonic wall time. `objectSeconds` gives each asset child upload its own budget under the parent controller. Asset stages such as `asset_verify` and `publish_commit` accept separate limits. Post-submit reconciliation still takes place after a caller pauses and relies on the request's own timeout.
+
+对象、资产与范围事件各标明 `scope`。对象指标包括实际提交上界、重传、复用分块、确认量、回读量等；资产另记录当前对象、总对象、核实量和复用对象字节。对象上传阶段在吞吐量可估计时提供上传 ETA，资产未决、非传输阶段和数据不足时为 null。资产进度在正式指针已确认前最多 95%；仅发布确认返回 100%。Range 的实收与交付量单独计算。
+Object, asset and range events declare their `scope`. Object metrics include submission upper bound, retransmissions, reused parts, confirmed and readback bytes. Asset events add the current object, object count, verified work and reused object bytes. An upload ETA is provided where upload throughput can be estimated; unresolved assets, non-transfer stages and insufficient data use null. Asset progress is capped at 95% until the pointer is confirmed; only confirmed publication returns 100%. Range reception and delivery are counted separately.
+
+`UploadCleanup::previewCleanup()` 只报告候选；`abandon()` 在原任务锁下认证且绑定目标，只处理未提交 Complete 的 `uploading` 或已保存 `aborting` 状态及原 UploadId。请求前保存 `aborting`，收到确认且复查 ListParts 缺失、无完成对象才记 `aborted`；响应丢失和 `NoSuchUpload` 单独不足，保留 `abort_unknown`。`cleanup()` 只释放安全状态的本地记录，永久锁文件不删，源与媒体不删。资产锁在子任务锁之前，清理不会反向获取资产锁。跨目录/跨进程竞争通过远端条件，不把本地锁当分布式锁。
+`UploadCleanup::previewCleanup()` lists candidates. `abandon()` authenticates the target under the upload lock, uses the exact UploadId and acts only while `uploading` before a Complete intent, or while replaying durable `aborting`. Record `aborting` before the request; require a positive acknowledgement, missing ListParts and no completed object before recording `aborted`. A lost response and `NoSuchUpload` alone leave `abort_unknown`. `cleanup()` releases only a safe local record, retaining the permanent lock, source and media. Asset locks precede child locks; cleanup never acquires an asset lock in reverse order. Remote conditions arbitrate across directories and hosts.
+
+[阶段 5～7 验收与限制](../evidence/F25.md)区分官方 SDK 本地 HTTP handler 与真实 FFmpeg 媒体；第三轮真实隔离 RustFS、生产部署能力核实及磁盘性能复验尚未执行。历史 E019 不替代本轮验证。
+[Stage 5–7 evidence and limits](../evidence/F25.md) distinguish the official SDK's local HTTP handler from real FFmpeg media. Isolated RustFS, deployment guarantees and disk-performance verification remain for round three. Historical E019 does not replace current verification.
