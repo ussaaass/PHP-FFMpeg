@@ -233,6 +233,12 @@ Use `WorkflowRunner::executeResumable()` on a controlled local POSIX filesystem 
 
 New and restored renditions must match the source's decoded video frames and audio coverage. A valid short tail can publish; variable frame rate that cannot be verified is rejected. An old task that fails coverage keeps its checkpoint files and existing publication. See the [source media coverage contract](doc/specs/SDD-20261229-f24-stage-recovery.md#source-media-coverage).
 
+### 对象传输（F25 第一轮，未发行） / Object transfer (F25 round one, unreleased)
+
+将已经验证的本地文件交给 `FFMpeg\Storage\MultipartUploader`。提供私有检查点，首次调用 `upload()`，中断后在新 PHP 进程显式调用 `resume()`。`verified` 只表示指定对象完整回读通过。AWS SDK 是可选依赖，适配器要求服务端支持条件写入与分块 SHA-256。参阅[调用示例](experiments/f25/upload.php)、[完整契约](doc/specs/SDD-20261230-f25-object-storage-resume.md)和[验收范围](doc/evidence/F25.md)。
+
+Pass an already validated local file to `FFMpeg\Storage\MultipartUploader`. Supply a private checkpoint, call `upload()` once and explicitly `resume()` in a fresh PHP process after interruption. `verified` means the named object passed full readback. The AWS SDK is optional; the adapter needs server-side conditional writes and SHA-256 part validation. See the [example](experiments/f25/upload.php), [contract](doc/specs/SDD-20261230-f25-object-storage-resume.md) and [acceptance scope](doc/evidence/F25.md).
+
 ### Package encrypted VOD
 
 Choose a layout per release. Both use the same application-supplied key and browser API. V2 is a custom authenticated format, not standard HLS AES-128 or DRM. A native `<video src="master.m3u8">` cannot decrypt it.

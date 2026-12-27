@@ -50,3 +50,5 @@ F06 integration: 735 PHPUnit tests, 2537 assertions, eight known skips. Chrome s
 
 - [F24 第三轮及独立审查修复](F24-matrix.md)：显式释放或放弃、阶段时限、按源媒体核对档位覆盖；未发行。
 - [F24 round three and independent-review fix](F24-matrix.md): Explicit release or abandonment, stage deadlines and source-based rendition coverage; unreleased.
+- [F25 第一轮](F25.md)：可选 S3 传输、跨进程分块续传和内容回读；没有远端媒体发布，真实服务验证另计。
+- [F25 round one](F25.md): Optional S3 transfer, cross-process multipart resume and readback; remote media publication and real service verification remain separate.
