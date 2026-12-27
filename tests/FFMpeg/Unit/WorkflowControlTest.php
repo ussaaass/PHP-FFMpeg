@@ -20,6 +20,22 @@ final class WorkflowControlTest extends TestCase
         $control->event($state);
     }
 
+    public function testEarliestPhaseDeadline(): void
+    {
+        foreach ([[1.0, 0.001, 'stage_timeout'], [0.001, 0.002, 'timeout']] as [$overall, $phase, $expected]) {
+            $control = new WorkflowControl(timeout: $overall, stageTimeout: $phase);
+            $control->start();
+            usleep(5000);
+            try {
+                $control->guard();
+                self::fail('Deadline ignored');
+            } catch (\RuntimeException $error) {
+                self::assertSame($expected, $control->reason());
+                self::assertSame('timed_out', $control->outcome());
+            }
+        }
+    }
+
     public function testPreAdmissionControl(): void
     {
         foreach (['cancel', 'timeout', 'signal_failed', 'during'] as $case) {

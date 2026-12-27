@@ -83,6 +83,15 @@ final class WorkflowControlTest extends TestCase
                 self::assertNull($events[0]['etaSeconds']);
                 self::assertStringNotContainsString($root, json_encode($events, JSON_THROW_ON_ERROR));
             }
+            $preview = $checkpoint->previewCleanup();
+            self::assertSame('release', $preview['mode']);
+            self::assertGreaterThan(0, $preview['bytes']);
+            $hashes = hash_file('sha256', $result->masterPlaylist());
+            $released = $checkpoint->cleanup();
+            self::assertSame(array_keys($preview['files']), $released['deleted']);
+            self::assertSame([], $released['failed']);
+            self::assertSame([], $checkpoint->cleanup()['deleted']);
+            self::assertSame($hashes, hash_file('sha256', $result->masterPlaylist()));
         } finally {
             $files = new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS);
             foreach (new \RecursiveIteratorIterator($files, \RecursiveIteratorIterator::CHILD_FIRST) as $file) {

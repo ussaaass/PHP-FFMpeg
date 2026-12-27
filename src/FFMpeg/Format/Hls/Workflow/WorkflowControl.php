@@ -30,11 +30,14 @@ final class WorkflowControl
     private string $stage = 'verify';
     private string $buffer = '';
 
+    private ?float $stageStart = null;
+
     public function __construct(private ?\Closure $observer = null, private ?\Closure $signal = null,
-        private ?float $timeout = null, private ?float $renditionTimeout = null, private float $interval = 0.2)
+        private ?float $timeout = null, private ?float $renditionTimeout = null, private float $interval = 0.2,
+        private ?float $stageTimeout = null)
     {
         if (!is_finite($interval) || $interval < 0) throw new \InvalidArgumentException('Invalid event interval.');
-        foreach ([$timeout, $renditionTimeout] as $limit) {
+        foreach ([$timeout, $renditionTimeout, $stageTimeout] as $limit) {
             if ($limit !== null && (!is_finite($limit) || $limit <= 0)) {
                 throw new \InvalidArgumentException('Deadlines must be finite positive seconds.');
             }
@@ -50,7 +53,7 @@ final class WorkflowControl
     public function start(): void
     {
         WorkflowCheckpoint::check($this->start === null);
-        $this->start = self::now();
+        $this->stageStart = $this->start = self::now();
     }
 
     /** @internal */
@@ -73,6 +76,7 @@ final class WorkflowControl
     /** @internal */
     public function event(array $state): void
     {
+        $this->stageStart = $state['status'] === 'running' ? self::now() : null;
         $this->stage = $state['stage'];
         [$phase, $id] = array_pad(explode(':', $this->stage, 2), 2, null);
         $running = $state['status'] === 'running';
@@ -172,8 +176,15 @@ final class WorkflowControl
             }
         }
         $now = self::now();
-        if ($this->timeout !== null && $now - $this->start >= $this->timeout) $this->request = 'timeout';
-        if ($this->trackStart !== null && $this->renditionTimeout !== null && $now - $this->trackStart >= $this->renditionTimeout) $this->request = 'rendition_timeout';
+        $earliest = INF;
+        foreach (['timeout' => [$this->start, $this->timeout],
+                  'rendition_timeout' => [$this->trackStart, $this->renditionTimeout],
+                  'stage_timeout' => [$this->stageStart, $this->stageTimeout]] as $reason => [$start, $limit]) {
+            if ($start !== null && $limit !== null && $start + $limit <= $now && $start + $limit < $earliest) {
+                $earliest = $start + $limit;
+                $this->request = $reason;
+            }
+        }
         if ($this->request && ($boundary || $this->request !== 'pause')) {
             $this->stopReason ??= $this->request;
             throw new \RuntimeException($this->context ? 'Workflow control requested a stop.' : 'Workflow admission stopped: '.$this->outcome().'.');
@@ -186,7 +197,7 @@ final class WorkflowControl
     /** @internal */
     public function outcome(): ?string
     {
-        return ['pause' => 'paused', 'cancel' => 'cancelled', 'timeout' => 'timed_out', 'rendition_timeout' => 'timed_out', 'signal_failed' => 'failed'][$this->stopReason ?? ''] ?? null;
+        return ['pause' => 'paused', 'cancel' => 'cancelled', 'timeout' => 'timed_out', 'stage_timeout' => 'timed_out', 'rendition_timeout' => 'timed_out', 'signal_failed' => 'failed'][$this->stopReason ?? ''] ?? null;
     }
 
     /** @internal */

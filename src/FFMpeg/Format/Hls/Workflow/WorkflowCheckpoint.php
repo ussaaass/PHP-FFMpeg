@@ -103,7 +103,7 @@ final class WorkflowCheckpoint
                     self::check(!is_link($path));
                     if (!file_exists($path)) continue;
                     self::check(is_file($path) && stat($path)['nlink'] === 1 && filesize($path) === $file['bytes']
-                        && RunReport::fingerprint($path) === $file['sha256']);
+                        && \FFMpeg\Format\Hls\RunReport::fingerprint($path) === $file['sha256']);
                     $plan[$relative] = $file['bytes'];
                 }
             }
