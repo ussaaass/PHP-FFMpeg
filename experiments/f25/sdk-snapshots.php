@@ -24,7 +24,9 @@ $cases = [
     'stream-throw' => [['gets' => ['throw'], 'firstReason' => 'transport_error', 'firstBytes' => 7], '2', 'conflict'],
     'head-after-stream-timeout' => [['gets' => ['timeout'], 'timeout' => 1, 'firstReason' => 'transport_timeout'], '2', 'conflict'],
     'get-503' => [['gets' => [503], 'firstReason' => 'transport_error', 'firstBytes' => 0], '2', 'conflict'],
+    'get-408' => [['gets' => [408], 'firstReason' => 'transport_error', 'firstBytes' => 0], '2', 'conflict'],
     'complete-commit-save-failure' => [['multipart' => true, 'commitVersion' => '1', 'commitSaveFails' => true], '1', 'verified'],
+    'put-snapshot-save-failure' => [['commitVersion' => '1', 'snapshotSaveFails' => true], '2', 'conflict'],
 ];
 $errors = $requests = 0;
 $data = file_get_contents(dirname(__DIR__, 2).'/composer.json');
@@ -63,6 +65,10 @@ foreach ($cases as $name => [$case, $resumeVersion, $expected]) {
             check($first['reason'] === 'checkpoint_io' && $first['state'] === 'completing' && $first['evidence'] === null
                 && $first['methods'] === array_slice($prefix, 0, -1)
                 && file_get_contents($directory.'/previous') === file_get_contents($directory.'/job.json'), 'failed commit save retains previous intent and makes no GET');
+        } elseif ($case['snapshotSaveFails'] ?? false) {
+            check($first['reason'] === 'checkpoint_io' && $first['state'] === 'verifying'
+                && $first['evidence'] === ['etag' => '"same"', 'version' => '1'] && $first['methods'] === $prefix
+                && file_get_contents($directory.'/previous') === file_get_contents($directory.'/job.json'), 'failed snapshot save retains commit evidence and makes no GET');
         } elseif ($case['headUnavailable'] ?? false) {
             check($first['state'] === 'verifying' && $first['evidence'] === ['etag' => '"same"', 'version' => '1']
                 && $first['methods'] === $prefix && $first['object'] === null, 'commit evidence saved before failed HEAD');

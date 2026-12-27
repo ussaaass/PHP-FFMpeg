@@ -191,9 +191,9 @@ function run(string $root, array $case, string $mode): array
 
 if (in_array($argv[3] ?? '', ['upload', 'resume'], true)) {
     $case = json_decode($argv[4], true, 12, JSON_THROW_ON_ERROR);
-    if ($case['commitSaveFails'] ?? false) {
+    if (($case['commitSaveFails'] ?? false) || ($case['snapshotSaveFails'] ?? false)) {
         require dirname(__DIR__, 2).'/tests/FFMpeg/Unit/Storage/checkpoint-fault.php';
-        $GLOBALS['fault'] = 'commit-evidence-write';
+        $GLOBALS['fault'] = ($case['commitSaveFails'] ?? false) ? 'commit-evidence-write' : 'snapshot-write';
     }
     $result = run($argv[2], $case, $argv[3]);
     echo json_encode($result, JSON_THROW_ON_ERROR), PHP_EOL;
