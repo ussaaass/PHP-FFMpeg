@@ -87,7 +87,30 @@ final class WorkflowControlTest extends TestCase
             self::assertSame('release', $preview['mode']);
             self::assertGreaterThan(0, $preview['bytes']);
             $hashes = hash_file('sha256', $result->masterPlaylist());
+            $job = $root.'/private/'.hash('sha256', 'control');
+            $foreign = dirname($job.'/'.array_key_first($preview['files'])).'/unowned';
+            file_put_contents($foreign, 'keep');
+            $saved = $checkpoint->status();
+            $busy = fopen($job.'/lock', 'r+');
+            self::assertTrue(flock($busy, LOCK_EX | LOCK_NB));
+            try {
+                $checkpoint->cleanup();
+                self::fail('Concurrent release');
+            } catch (\RuntimeException $error) {
+                self::assertSame($saved, $checkpoint->status());
+            } finally {
+                fclose($busy);
+            }
+            try {
+                $checkpoint->abandon();
+                self::fail('Abandoning a completed job');
+            } catch (\RuntimeException $error) {
+                self::assertSame($saved, $checkpoint->status());
+            }
             $released = $checkpoint->cleanup();
+            self::assertContains(substr($foreign, strlen($job) + 1), $released['retained']);
+            self::assertSame('keep', file_get_contents($foreign));
+            self::assertSame('release', $checkpoint->status()['disposal']);
             self::assertSame(array_keys($preview['files']), $released['deleted']);
             self::assertSame([], $released['failed']);
             self::assertSame([], $checkpoint->cleanup()['deleted']);

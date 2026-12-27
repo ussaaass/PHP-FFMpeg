@@ -988,3 +988,5 @@ For clear VOD use the [F20 example](doc/specs/SDD-20261227-f20-hardware-fallback
 
 `hardware_preferred` 仅在交付前、当前 VideoToolbox 编码预检返回 -12908 或 -12915 时允许重新申请软件预算一次。要求实际硬编时用 `hardware_required`，核实 `EncodingReport` 的 `actualBackend` 和 `fallback`。在 Apple M2 Max 上，18 组硬件双档均通过分片独立解码，只有 1 组完全符合固定 GOP。要求精确关键帧集合的应用应运行 `--strict-gop`。
 `hardware_preferred` allows one new software admission only on -12908 or -12915 from the current VideoToolbox encode trial before delivery. Use `hardware_required` for mandatory hardware and check `actualBackend` and `fallback` in `EncodingReport`. All 18 hardware ladders on Apple M2 Max passed independent segment decoding; only one had the exact fixed GOP. Run `--strict-gop` if the application requires an exact keyframe set.
+
+- [F24 第三轮 / Round three](doc/evidence/F24-matrix.md)：显式释放或放弃、阶段时限，验收中，未发行。Explicit release or abandonment and stage deadlines; acceptance pending, unreleased.

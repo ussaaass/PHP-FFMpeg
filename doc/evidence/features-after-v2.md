@@ -47,3 +47,6 @@ F06 integration: 735 PHPUnit tests, 2537 assertions, eight known skips. Chrome s
   Later: F08 peaks, F09 metadata, F12 loudness, F13 clipping, F14 chapters, F18 per-title optimization, F19 scene cuts, F22 HDR, F29 telemetry and F30 DASH/CMAF.
 - 另行研究：F15 片头片尾、F16 动态裁剪、F26 视频指纹、F27 音频指纹、F31 直播、F32 自动字幕、F33 超分辨率。
   Research: F15 intros, F16 reframing, F26 video fingerprints, F27 audio fingerprints, F31 live, F32 captions and F33 super-resolution.
+
+- [F24 第三轮 / Round three](F24-matrix.md)：显式释放或放弃、阶段时限，验收中，未发行。
+- [F24 round three](F24-matrix.md): Explicit release or abandonment and stage deadlines; acceptance pending, unreleased.

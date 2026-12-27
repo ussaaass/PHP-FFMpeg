@@ -27,6 +27,7 @@ for (const dir of ['standards', 'decisions', 'evidence', 'compliance', 'releases
   for (const name of readdirSync(resolve(root, dir))) if (name.endsWith('.md')) files.push(`${dir}/${name}`);
 }
 
+if (!files.includes('evidence/F24-matrix.md')) throw new Error('Missing recovery matrix');
 const han = /\p{Script=Han}/u;
 const links = line => Array.from(line.matchAll(/\]\(([^)]+)\)/g), m => m[1]);
 // Older specifications also cite tests, which are omitted from source archives.

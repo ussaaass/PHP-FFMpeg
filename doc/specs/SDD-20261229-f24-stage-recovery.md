@@ -78,3 +78,6 @@ Explicit resume checks source, tools, plan and signature. Only a proven stage wi
 
 [复现实验](../evidence/F24.md)。`status()` 中 job 为 jobId 摘要，run 为 runId，revision 为 checkpointRevision，stage 为 stageId，tracks 的 v 前缀后为 renditionId。首次调用之前的输入探测冲突不创建尝试。状态上限 16 MiB、128 次、16 档、每档 4096 段；超限拒绝。失败后由应用保管证据，人工核对无人持锁和发布状态后按清单清理，库不递归删除任务。所有写者必须使用同一目标锁，不能防止合法旧快照整体回滚。工具版本首行摘要不证明二进制相同，需固定部署镜像。
 [Reproduction](../evidence/F24.md). In `status()`, job hashes jobId, run represents runId, revision represents checkpointRevision, stage represents stageId and track keys prefix renditionId with v. Input probe conflicts before admission create no attempt. Reject beyond 16 MiB state, 128 attempts, 16 renditions or 4096 segments per rendition. Retain failed evidence. Operators check lock and publication before inventory-based cleanup; no recursive job deletion. All writers must honor the target lock. Whole valid snapshot rollback is not detected. First-line tool version hashes do not prove binary equality; pin the deployment image.
+
+- [F24 第三轮 / Round three](../evidence/F24-matrix.md)：显式释放或放弃、阶段时限，验收中，未发行。
+- [F24 round three](../evidence/F24-matrix.md): Explicit release or abandonment and stage deadlines; acceptance pending, unreleased.

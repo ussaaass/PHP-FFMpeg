@@ -4,6 +4,8 @@ All Notable changes to the library will be documented in this file
 
 ## [Unreleased]
 
+- [F24 第三轮 / Round three](doc/evidence/F24-matrix.md)：显式释放或放弃、阶段时限，验收中，未发行。Explicit release or abandonment and stage deadlines; acceptance pending, unreleased.
+
 - 新增 [F21 编码基准](doc/evidence/F21.md)：受限计划、并发吞吐、质量和码率配对、可独立复核的 JSONL。
 - Added [F21 encoder benchmarks](doc/evidence/F21.md): bounded plans, concurrent throughput, quality and rate pairing, and independently replayable JSONL.
 
