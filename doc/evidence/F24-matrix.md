@@ -42,16 +42,16 @@ Private POSIX root with cooperating writers only. Preview and mutation acquire o
 ## 调用
 ## Invocation
 
-使用 [CLI](../../experiments/f24/recovery.php)；独立工作目录含 input.mp4 和权限 0700 的 private，F24_KEY 由密钥服务注入至少 32 字节，F24_JOB 稳定且唯一。勿公开状态或调试事件。每行是单独 PHP 进程，按需选用；撤销 pause 或 cancel 文件后再恢复。不把 failed 报告当作可重试判据。
-Use the [CLI](../../experiments/f24/recovery.php) with input.mp4 and a private directory (0700) under a separate work directory. Inject at least 32 bytes via F24_KEY from a secret service and a unique stable F24_JOB. Keep state and debug events private. Each command runs a separate process; choose as appropriate and clear pause or cancel flags before resuming. A failed report alone does not authorize retry.
+使用 [CLI](../../experiments/f24/example.php)；独立工作目录含 input.mp4 和权限 0700 的 private，F24_KEY 由密钥服务注入至少 32 字节，F24_JOB 稳定且唯一。勿公开状态或调试事件。每行是单独 PHP 进程，按需选用；撤销 private/pause 或 private/cancel 文件后再恢复。不把 failed 报告当作可重试判据。
+Use the [CLI](../../experiments/f24/example.php) with input.mp4 and a private directory (0700) under a separate work directory. Inject at least 32 bytes via F24_KEY from a secret service and a unique stable F24_JOB. Keep state and debug events private. Each command runs a separate process; choose as appropriate and clear private/pause or private/cancel flags before resuming. A failed report alone does not authorize retry.
 
 ```sh
-php experiments/f24/recovery.php "$work" default
-F24_EVENTS=yes F24_PAUSE_AT=validated:low php experiments/f24/recovery.php "$other" start
-php experiments/f24/recovery.php "$other" status
-php experiments/f24/recovery.php "$other" resume
-php experiments/f24/recovery.php "$other" previewCleanup
-php experiments/f24/recovery.php "$other" cleanup
+php experiments/f24/example.php default "$work"
+php experiments/f24/example.php start "$other"
+php experiments/f24/example.php status "$other"
+php experiments/f24/example.php resume "$other"
+php experiments/f24/example.php preview "$other"
+php experiments/f24/example.php release "$other"
 ```
 
 ```php
@@ -73,3 +73,23 @@ try {
 if ($releaseCompleted) $summary = $checkpoint->cleanup();
 if ($giveUpIncomplete) $summary = $checkpoint->abandon();
 ```
+
+## 第三轮覆盖与限制
+## Round-three coverage and limits
+
+|组 / Group|已核实 / Verified|尚缺独立实证 / Evidence still missing|
+|---|---|---|
+|A 存储 / Storage|短写、复制拒绝、退出、原子改名拒绝、超大状态、等长损坏 / short write, copy refusal and exit, state exit, rename refusal, oversized state, equal-size corruption|真实 ENOSPC、跨设备与部分系统权限组合 / actual ENOSPC, cross-device and permission combinations|
+|B 任务身份 / Identity|输入消失、等长与异长变化、档位计划变化 / missing, equal- and unequal-length source mutations, changed ladder|独立变化矩阵：工具、档位顺序、目标与源移位 / separate tool, order, target and source relocation cases|
+|C 状态 / State|错误签名、截断、六个合法签名但非法字段 / bad signature, truncation, six invalid signed fields|所有内层字段的变体 / all nested variants|
+|D 编码 / Encode|低中高档真实进程中断和恢复 / actual low, mid and high encoder interruptions and resumes|逐类启动失败、成功但空输出、音轨和 GOP 不一致 / launch and false-success variants, missing audio and bad GOP|
+|E 控制 / Control|历史提前取消、探测、信号和观察者；发布准备时限、三组高档取消 / prior admission, probe, signal and observer; publish preparation timeout and three high-rendition cancellations|所有暂停及取消触发点的独立实测 / separate test for each trigger point|
+|F 异常退出 / Exit|父进程、复制、短写、发布前后、清理中断 / parent, copy, short write, commit windows and unlink interruption|断电、原子改名后每个微窗口 / power loss and each atomic-write micro-window|
+|G 并发 / Concurrency|历史跨进程任务及目标竞争；任务锁阻挡清理 / prior PHP job and target competition; job lock rejects release|每种读写清理组合的跨进程矩阵 / cross-process matrix of every read/write cleanup pair|
+|H 发布 / Publication|历史已占用、篡改、缺片、保存失败及完成拒绝；新三档发布 / prior occupancy, mutation, missing segment, failed final save, completed refusal; new ladder|所有调用方观察者异常落点 / all observer failures after publication|
+
+崩溃后的 `running` 仅表示最后持久记录，不代表仍持锁；运营者确认无需恢复后可显式 `abandon()`。强杀 PHP 不保证 FFmpeg 同时终止。实验中的孤儿只写入独立旧暂存，新 PHP 可用新暂存接管，老暂存保留。不要根据进程名称或状态里的 PID 清理，使用应用掌握的进程句柄或服务进程组；不能证明归属就保留。
+After a crash, `running` is the last durable snapshot, not a lock indicator; explicit `abandon()` is available once an operator gives up. SIGKILL of PHP does not guarantee FFmpeg terminates. The observed orphan wrote only to its old stage while fresh PHP used separate staging; the old stage remains. Do not clean up based on a process name or stored PID. Use application-owned process handles or a service process group. Keep entries whose ownership cannot be proven.
+
+发布准备独立计时阶段 `publish_prepare`，包含输入身份复查和签名意图准备；`publishing` 意图保存后仍按原提交恢复协议。时限不能中断单次同步系统调用。清理是独立 API，不使用执行阶段时限。
+`publish_prepare` has its own deadline covering input identity recheck and intent preparation. Once `publishing` intent is saved use the existing reconciliation protocol. A deadline cannot interrupt an individual synchronous system call. Cleanup is a separate API without execution stage deadlines.

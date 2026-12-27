@@ -2,7 +2,9 @@
 import json, pathlib, subprocess, sys
 
 root = pathlib.Path(sys.argv[1])
-for target in sorted(root.glob('*/published')):
+for target in sorted(root.rglob('published')):
+    if not target.is_dir():
+        continue
     lines = (target / 'master.m3u8').read_text().splitlines()
     assert lines[0] == '#EXTM3U'
     refs = [line for line in lines if line and not line.startswith('#')]
@@ -31,6 +33,6 @@ for target in sorted(root.glob('*/published')):
         assert all(abs(times[0][i] - times[1][i]) < .1 for i in [0, -1])
         subprocess.run(['ffmpeg', '-v', 'error', '-xerror', '-i', playlist, '-map', '0:v', '-map', '0:a',
                         '-f', 'null', '-'], check=True)
-        print(json.dumps(dict(run=target.parent.name, ref=ref, header=header, segments=len(segments),
+        print(json.dumps(dict(run=str(target.parent.relative_to(root)), ref=ref, header=header, segments=len(segments),
                               channels=audio['channels'], rate=audio['sample_rate'],
                               bounds=[[seq[0], seq[-1], len(seq)] for seq in times])), flush=True)
