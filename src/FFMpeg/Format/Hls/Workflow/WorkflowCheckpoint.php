@@ -59,6 +59,73 @@ final class WorkflowCheckpoint
         if (!$ok) throw new \RuntimeException('Workflow checkpoint conflict or invalid evidence.');
     }
 
+    /** Preview authenticated private copies. Unknown entries are never traversed. */
+    public function previewCleanup(): array { return $this->dispose(null); }
+
+    public function cleanup(): array { return $this->dispose('release'); }
+
+    public function abandon(): array { return $this->dispose('abandon'); }
+
+    private function dispose(?string $action): array
+    {
+        clearstatcache();
+        $lock = $this->directory.'/lock';
+        self::check(!$this->lock && !is_link($this->directory) && !is_link($lock)
+            && is_file($lock) && stat($lock)['nlink'] === 1);
+        $handle = fopen($lock, 'r+be');
+        self::check((bool) $handle);
+        try {
+            self::check(flock($handle, LOCK_EX | LOCK_NB));
+            $state = $this->status();
+            self::check($state !== null && $state['status'] !== 'publishing');
+            $mode = $state['status'] === 'completed' ? 'release' : 'abandon';
+            self::check(($action === null || $action === $mode) && ($state['disposal'] ?? $mode) === $mode);
+            $plan = [];
+            $known = ['.', '..', 'lock', 'state.json'];
+            foreach ($state['tracks'] as $track => $entry) {
+                $generation = $entry['generation'] ?? '';
+                self::check(preg_match('/^v[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/D', $track)
+                    && preg_match('/^[a-f0-9]{32}$/D', $generation) && !in_array($generation, $known, true)
+                    && ($entry['validated'] ?? false) === true);
+                $known[] = $generation;
+                $base = $this->directory.'/'.$generation;
+                $dir = $base.'/'.$track;
+                foreach ([$base, $dir] as $path) {
+                    self::check(!is_link($path) && (!file_exists($path) || is_dir($path)));
+                }
+                $files = $entry['inventory']['files'] ?? [];
+                self::check(count($files) >= 3 && count($files) <= 4098);
+                foreach ($files as $index => $file) {
+                    $name = ['index.m3u8', 'init_'.substr($track, 1).'.mp4'][$index] ?? sprintf('segment_%05d.m4s', $index - 2);
+                    self::check($file['path'] === $track.'/'.$name);
+                    $relative = $generation.'/'.$file['path'];
+                    $path = $this->directory.'/'.$relative;
+                    self::check(!is_link($path));
+                    if (!file_exists($path)) continue;
+                    self::check(is_file($path) && stat($path)['nlink'] === 1 && filesize($path) === $file['bytes']
+                        && RunReport::fingerprint($path) === $file['sha256']);
+                    $plan[$relative] = $file['bytes'];
+                }
+            }
+            $retained = array_values(array_diff(scandir($this->directory), $known));
+            $deleted = $failed = [];
+            if ($action !== null) {
+                if (!isset($state['disposal'])) {
+                    $this->state = $state;
+                    $this->save($state['status'], $state['stage'], ['disposal' => $mode]);
+                }
+                foreach ($plan as $relative => $bytes) {
+                    if (@unlink($this->directory.'/'.$relative)) $deleted[] = $relative;
+                    else $failed[] = $relative;
+                }
+            }
+            return ['mode' => $mode, 'files' => $plan, 'bytes' => array_sum($plan),
+                'deleted' => $deleted, 'failed' => $failed, 'retained' => $retained];
+        } finally {
+            fclose($handle);
+        }
+    }
+
     /** @internal */
     public function begin(array $identity, bool $resume, ?WorkflowControl $control = null, ?WorkflowPublication $publication = null): void
     {
@@ -71,6 +138,7 @@ final class WorkflowCheckpoint
         try {
             $old = $this->status();
             self::check($resume === ($old !== null));
+            self::check(!isset($old['disposal']));
             if ($old && in_array($old['status'], ['publishing', 'completed'], true)) {
                 self::check($publication !== null && $old['identity'] === $identity && isset($old['publication']));
                 if ($old['status'] === 'completed') {
