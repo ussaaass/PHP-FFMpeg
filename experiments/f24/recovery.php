@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use FFMpeg\Format\Hls\Workflow\{HlsOutput, Rendition, WorkflowPlan, WorkflowRunner, WorkflowCheckpoint};
+use FFMpeg\Format\Hls\Workflow\{HlsOutput, Rendition, WorkflowPlan, WorkflowRunner, WorkflowCheckpoint, WorkflowControl};
 use FFMpeg\Format\Hls\Workflow\Value\{ContainerPath, InputId, RenditionId};
 use FFMpeg\Format\Hls\RunReport;
 
@@ -26,8 +26,18 @@ $output = HlsOutput::create(ContainerPath::from($dir.'/published'))
     ->rendition(Rendition::create(RenditionId::named('high'), 640, 360, 750000));
 $plan = WorkflowPlan::create()->input(InputId::named('source'), ContainerPath::from($dir.'/input.mp4'))->output($output);
 $report = new RunReport();
+$signal = static function () use ($dir) {
+    clearstatcache();
+    if (is_file($dir.'/cancel')) return 'cancel';
+    if (is_file($dir.'/pause')) return 'pause';
+    return null;
+};
+$observer = static function (array $event) {
+    if (getenv('F24_EVENTS') === 'yes') fwrite(STDERR, json_encode($event, JSON_THROW_ON_ERROR)."\n");
+};
+$control = new WorkflowControl($observer, $signal);
 try {
-    (new WorkflowRunner())->executeResumable($plan, $checkpoint, $argv[2] === 'resume', $report);
+    (new WorkflowRunner())->executeResumable($plan, $checkpoint, $argv[2] === 'resume', $report, $control);
     $code = 0;
 } catch (Throwable $error) {
     $code = 1;

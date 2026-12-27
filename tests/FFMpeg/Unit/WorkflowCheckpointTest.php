@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\FFMpeg\Unit;
 
 use FFMpeg\Format\Hls\Workflow\WorkflowCheckpoint;
+use FFMpeg\Format\Hls\Workflow\RenditionFiles;
 use PHPUnit\Framework\TestCase;
 
 final class WorkflowCheckpointTest extends TestCase
@@ -36,6 +37,40 @@ final class WorkflowCheckpointTest extends TestCase
         } catch (\RuntimeException $e) {
             self::assertStringNotContainsString($this->root, $e->getMessage());
         }
+    }
+
+    public function testSegmentBudgetIsFiniteAndIncludesTheBoundary(): void
+    {
+        $base = $this->root.'/vlow';
+        mkdir($base, 0700);
+        file_put_contents($base.'/init_low.mp4', 'init');
+        $lines = ['#EXTM3U', '#EXT-X-MAP:URI="init_low.mp4"'];
+        for ($i = 0; $i < 4096; ++$i) {
+            $name = sprintf('segment_%05d.m4s', $i);
+            $lines[] = '#EXTINF:2.000000,';
+            $lines[] = $name;
+            file_put_contents($base.'/'.$name, 'fixture');
+        }
+        $index = $base.'/index.m3u8';
+        file_put_contents($index, implode("\n", $lines)."\n#EXT-X-ENDLIST\n");
+        self::assertCount(4096, RenditionFiles::inspect($this->root, 'low')['times']);
+        file_put_contents($base.'/segment_04096.m4s', 'fixture');
+        file_put_contents($index, implode("\n", $lines)."\n#EXTINF:2.000000,\nsegment_04096.m4s\n#EXT-X-ENDLIST\n");
+        $this->conflict(fn () => RenditionFiles::inspect($this->root, 'low'));
+    }
+
+    public function testExtendedManifestBudgetAndBoundedRead(): void
+    {
+        $checkpoint = new WorkflowCheckpoint($this->root, 'capacity', $this->key);
+        $identity = ['tracks' => [['low']], 'fixture' => str_repeat('a', 1048576)];
+        $checkpoint->begin($identity, false);
+        $checkpoint->finish(false);
+        self::assertSame($identity, $checkpoint->status()['identity']);
+        $file = glob($this->root.'/*/state.json')[0];
+        $handle = fopen($file, 'r+');
+        self::assertTrue(ftruncate($handle, 16777217));
+        fclose($handle);
+        $this->conflict(fn () => $checkpoint->status());
     }
 
     public function testExplicitAttemptsAndLock(): void

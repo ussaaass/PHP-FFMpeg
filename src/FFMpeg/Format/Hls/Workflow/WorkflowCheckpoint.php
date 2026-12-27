@@ -8,6 +8,8 @@ namespace FFMpeg\Format\Hls\Workflow;
 final class WorkflowCheckpoint
 {
     private string $directory;
+    private ?WorkflowControl $control = null;
+    private const MAX_BYTES = 16777216;
     private string $job;
     private array $state = [];
     private $lock;
@@ -35,16 +37,16 @@ final class WorkflowCheckpoint
         $file = $this->directory.'/state.json';
         self::check(!is_link($this->directory) && !is_link($file));
         if (!file_exists($file)) return null;
-        self::check(is_file($file) && filetype($file) === 'file' && filesize($file) <= 1048576);
-        $data = file_get_contents($file, false, null, 0, 1048577);
-        self::check(is_string($data) && strlen($data) <= 1048576);
+        self::check(is_file($file) && filetype($file) === 'file' && filesize($file) <= self::MAX_BYTES);
+        $data = file_get_contents($file, false, null, 0, self::MAX_BYTES + 1);
+        self::check(is_string($data) && strlen($data) <= self::MAX_BYTES);
         $parts = explode("\n", $data, 2);
         self::check(count($parts) === 2 && hash_equals(hash_hmac('sha256', $parts[1], $this->key), $parts[0]));
         $s = json_decode($parts[1], true, 24, JSON_THROW_ON_ERROR);
         self::check(is_array($s) && ($s['schema'] ?? null) === 'f24/1' && ($s['job'] ?? null) === $this->job
             && is_int($s['revision'] ?? null) && $s['revision'] > 0 && is_array($s['history'] ?? null)
             && is_int($s['attempt'] ?? null) && $s['attempt'] === count($s['history']) + 1 && $s['attempt'] <= 128
-            && in_array($s['status'] ?? null, ['running', 'failed', 'publishing', 'completed'], true)
+            && in_array($s['status'] ?? null, ['running', 'failed', 'publishing', 'completed', 'paused', 'timed_out', 'cancelled'], true)
             && is_string($s['run'] ?? null) && preg_match('/^[a-f0-9]{32}$/D', $s['run'])
             && is_array($s['tracks'] ?? null) && count($s['tracks']) <= 16);
         return $s;
@@ -57,7 +59,7 @@ final class WorkflowCheckpoint
     }
 
     /** @internal */
-    public function begin(array $identity, bool $resume): void
+    public function begin(array $identity, bool $resume, ?WorkflowControl $control = null): void
     {
         self::check(!$this->lock && !is_link($this->directory));
         if (!is_dir($this->directory)) self::check(!$resume && mkdir($this->directory, 0700));
@@ -70,7 +72,7 @@ final class WorkflowCheckpoint
             self::check($resume === ($old !== null));
             $history = [];
             if ($old) {
-                self::check(in_array($old['status'], ['failed', 'running'], true) && $old['identity'] === $identity && $old['attempt'] < 128);
+                self::check(in_array($old['status'], ['failed', 'running', 'paused', 'timed_out', 'cancelled'], true) && $old['identity'] === $identity && $old['attempt'] < 128);
                 $ids = array_map(static fn ($r) => 'v'.$r[0], $identity['tracks']);
                 self::check(array_keys($old['tracks']) === array_slice($ids, 0, count($old['tracks'])));
                 $history = $old['history'];
@@ -79,10 +81,12 @@ final class WorkflowCheckpoint
             $this->state = ['schema' => 'f24/1', 'job' => $this->job, 'identity' => $identity,
                 'created' => $old['created'] ?? time(), 'revision' => $old['revision'] ?? 0, 'history' => $history,
                 'run' => bin2hex(random_bytes(16)), 'attempt' => count($history) + 1, 'tracks' => $old['tracks'] ?? [], 'reused' => []];
+            $this->control = $control;
             $this->lock = $lock;
             $this->save('running', 'verify');
         } catch (\Throwable $e) {
             fclose($lock);
+            $this->control = null;
             $this->lock = null;
             throw $e;
         }
@@ -96,10 +100,11 @@ final class WorkflowCheckpoint
                 self::check($this->state['status'] === 'publishing');
                 $this->save('completed', 'complete');
             } elseif ($this->state['status'] === 'running') {
-                $this->save('failed', $this->state['stage']);
+                $this->save($this->control?->outcome() ?? 'failed', $this->state['stage']);
             }
         } finally {
             fclose($this->lock);
+            $this->control = null;
             $this->lock = null;
         }
     }
@@ -108,6 +113,7 @@ final class WorkflowCheckpoint
     public function stage(string $stage): void
     {
         self::check($this->lock && $this->state['status'] === 'running');
+        $this->control?->guard(!str_starts_with($stage, 'validate:'));
         $this->save($stage === 'publish' ? 'publishing' : 'running', $stage);
     }
 
@@ -121,9 +127,9 @@ final class WorkflowCheckpoint
             && is_int($entry['attempt']) && $entry['attempt'] > 0 && $entry['attempt'] < $this->state['attempt']);
         self::check(is_string($entry['generation']) && preg_match('/^[a-f0-9]{32}$/D', $entry['generation']));
         $base = $this->directory.'/'.$entry['generation'];
-        $inventory = RenditionFiles::inspect($base, $id);
+        $inventory = RenditionFiles::inspect($base, $id, $this->control);
         self::check($entry['inventory'] === $inventory && $entry['validated'] === true);
-        RenditionFiles::transfer($base, $stage, $id, $inventory);
+        RenditionFiles::transfer($base, $stage, $id, $inventory, $this->control);
         return $entry;
     }
 
@@ -131,7 +137,7 @@ final class WorkflowCheckpoint
     public function accept(string $id, string $stage, string $variant, array $media, bool $reused): void
     {
         self::check($this->lock && $this->state['status'] === 'running' && preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/D', $id));
-        $inventory = RenditionFiles::inspect($stage, $id);
+        $inventory = RenditionFiles::inspect($stage, $id, $this->control);
         $index = 'v'.$id;
         if ($reused) {
             $entry = $this->state['tracks'][$index];
@@ -141,19 +147,20 @@ final class WorkflowCheckpoint
             $generation = bin2hex(random_bytes(16));
             $base = $this->directory.'/'.$generation;
             self::check(mkdir($base, 0700));
-            RenditionFiles::transfer($stage, $base, $id, $inventory);
+            RenditionFiles::transfer($stage, $base, $id, $inventory, $this->control);
             $this->state['tracks'][$index] = compact('generation', 'inventory', 'variant', 'media') + ['validated' => true, 'attempt' => $this->state['attempt']];
         }
+        $this->control?->guard();
         $this->save('running', 'validated:'.$id);
     }
 
     private function save(string $status, string $stage): void
     {
-        $next = ['status' => $status, 'stage' => $stage, 'updated' => time(), 'reason' => $status === 'failed' ? 'stage_failed' : null] + $this->state;
+        $next = ['status' => $status, 'stage' => $stage, 'updated' => time(), 'reason' => $this->control?->reason() ?? ($status === 'failed' ? 'stage_failed' : null)] + $this->state;
         ++$next['revision'];
         $json = json_encode($next, JSON_THROW_ON_ERROR, 24);
         $bytes = hash_hmac('sha256', $json, $this->key)."\n".$json;
-        self::check(strlen($bytes) <= 1048576);
+        self::check(strlen($bytes) <= self::MAX_BYTES);
         $tmp = $this->directory.'/write-'.bin2hex(random_bytes(12));
         $stream = fopen($tmp, 'xb');
         self::check((bool) $stream);
@@ -162,6 +169,7 @@ final class WorkflowCheckpoint
             if (function_exists('fsync')) self::check(fsync($stream));
             self::check(fclose($stream) && rename($tmp, $this->directory.'/state.json'));
             $this->state = $next;
+            if ($stage !== 'verify') $this->control?->event($next);
         } finally {
             if (is_resource($stream)) fclose($stream);
             if (is_file($tmp)) unlink($tmp);

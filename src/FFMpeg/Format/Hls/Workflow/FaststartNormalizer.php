@@ -12,7 +12,7 @@ final class FaststartNormalizer
     /** @var string */
     private $ffmpegBinary;
 
-    public function __construct(?Mp4BoxInspector $inspector = null, string $ffmpegBinary = 'ffmpeg')
+    public function __construct(?Mp4BoxInspector $inspector = null, string $ffmpegBinary = 'ffmpeg', private ?WorkflowControl $control = null)
     {
         $this->inspector = $inspector ?: new Mp4BoxInspector();
         $this->ffmpegBinary = $ffmpegBinary;
@@ -49,7 +49,8 @@ final class FaststartNormalizer
         }
         $target = rtrim($stagingDirectory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'faststart-' . bin2hex(random_bytes(8)) . '.' . strtolower(pathinfo($source, PATHINFO_EXTENSION));
         $process = new Process([$this->ffmpegBinary, '-nostdin', '-v', 'error', '-i', $source, '-map', '0', '-c', 'copy', '-movflags', '+faststart', '-y', $target]);
-        $process->run();
+        if ($this->control) $this->control->run($process);
+        else $process->run();
         $remuxFailure = $process->isSuccessful()
             ? null
             : sprintf('stream-copy remux failed (exit %d): %s', $process->getExitCode(), trim($process->getErrorOutput()));
@@ -71,7 +72,8 @@ final class FaststartNormalizer
                 '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-c:a', 'aac',
                 '-movflags', '+faststart', '-y', $target,
             ]);
-            $fallback->run();
+            if ($this->control) $this->control->run($fallback);
+            else $fallback->run();
             if (!$fallback->isSuccessful()) {
                 @unlink($target);
                 throw new \RuntimeException(sprintf(

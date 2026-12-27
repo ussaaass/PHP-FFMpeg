@@ -12,6 +12,8 @@ use Symfony\Component\Process\Process;
 /** Docker-container workflow executor for finite fMP4 VOD packaging. */
 final class WorkflowRunner
 {
+    private ?WorkflowControl $control = null;
+    private float $duration = 0;
     private $verifier;
     private $ffmpegBinary;
     private $ffprobeBinary;
@@ -55,14 +57,14 @@ final class WorkflowRunner
         }
         try {
             $probe = new Process([$this->ffprobeBinary, '-version']);
-            $probe->run();
+            $this->runProcess($probe);
             if (!$probe->isSuccessful()) {
                 $findings[] = new Finding('FFPROBE_UNAVAILABLE', FindingSeverity::error(), 'FFprobe is unavailable in the execution container.', 'tools.ffprobe');
                 return new VerificationReport($findings);
             }
             foreach ($plan->inputs() as $id => $path) {
                 $streamProbe = new Process([$this->ffprobeBinary, '-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'json', $path->value()]);
-                $streamProbe->run();
+                $this->runProcess($streamProbe);
                 if (!$streamProbe->isSuccessful()) {
                     $findings[] = new Finding('INPUT_STREAM_PROBE_FAILED', FindingSeverity::error(), 'Unable to inspect the configured media streams.', 'inputs.' . $id, 'Use a readable media file with supported streams.');
                     continue;
@@ -92,7 +94,7 @@ final class WorkflowRunner
                 }
             }
             $ffmpeg = new Process([$this->ffmpegBinary, '-hide_banner', '-encoders']);
-            $ffmpeg->run();
+            $this->runProcess($ffmpeg);
             if (!$ffmpeg->isSuccessful()) { throw new \RuntimeException('FFmpeg encoder capability query failed.'); }
             $encoderOutput = $ffmpeg->getOutput();
             foreach ($plan->outputs() as $index => $output) {
@@ -103,7 +105,7 @@ final class WorkflowRunner
                 }
             }
             $muxers = new Process([$this->ffmpegBinary, '-hide_banner', '-muxers']);
-            $muxers->run();
+            $this->runProcess($muxers);
             if (!$muxers->isSuccessful() || strpos($muxers->getOutput(), ' hls ') === false) {
                 $findings[] = new Finding('HLS_MUXER_UNAVAILABLE', FindingSeverity::error(), 'The FFmpeg image does not provide the HLS muxer.', 'tools.ffmpeg');
             }
@@ -125,7 +127,21 @@ final class WorkflowRunner
     }
 
     /** Opt-in local recovery at complete rendition boundaries. */
-    public function executeResumable(WorkflowPlan $plan, WorkflowCheckpoint $checkpoint, bool $resume = false, ?RunReport $runReport = null): WorkflowResult
+    public function executeResumable(WorkflowPlan $plan, WorkflowCheckpoint $checkpoint, bool $resume = false, ?RunReport $runReport = null, ?WorkflowControl $control = null): WorkflowResult
+    {
+        $worker = clone $this;
+        $worker->control = $control ?? new WorkflowControl();
+        $worker->control->start();
+        return $worker->attempt($plan, $checkpoint, $resume, $runReport);
+    }
+
+    private function runProcess(Process $process): void
+    {
+        if ($this->control) $this->control->run($process);
+        else $process->run();
+    }
+
+    private function attempt(WorkflowPlan $plan, WorkflowCheckpoint $checkpoint, bool $resume, ?RunReport $runReport): WorkflowResult
     {
         $output = $plan->outputs()[0] ?? null;
         if (count($plan->inputs()) !== 1 || count($plan->outputs()) !== 1 || $plan->steps() || !$output instanceof HlsOutput
@@ -143,9 +159,12 @@ final class WorkflowRunner
             WorkflowCheckpoint::check((bool) preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/D', $track->id()->value()));
         }
         $identity = $this->workflowIdentity($source, $output);
-        $checkpoint->begin($identity, $resume);
+        $this->control->guard();
+        $checkpoint->begin($identity, $resume, $this->control);
         $success = false;
         try {
+            $this->control->bind($checkpoint->status(), $this->duration);
+            $this->control->guard(true);
             $runReport?->begin('workflow');
             $result = $this->executePlan($plan, $runReport, $checkpoint);
             $success = true;
@@ -163,9 +182,16 @@ final class WorkflowRunner
         $probe = new Process([$this->ffprobeBinary, '-v', 'error', '-show_entries',
             'stream=index,codec_name,codec_type,width,height,pix_fmt,color_space,color_transfer,color_primaries,avg_frame_rate,time_base,duration,channel_layout,sample_rate',
             '-of', 'json', $source]);
-        $probe->run();
+        $this->runProcess($probe);
         WorkflowCheckpoint::check($probe->isSuccessful() && strlen($probe->getOutput()) < 65536);
         $streams = json_decode($probe->getOutput(), true, 12, JSON_THROW_ON_ERROR)['streams'];
+        foreach ($streams as $stream) {
+            if ($stream['codec_type'] === 'video') {
+                $this->duration = (float) ($stream['duration'] ?? 0);
+                break;
+            }
+        }
+        WorkflowCheckpoint::check($this->duration > 0 && $this->duration <= 8192);
         $target = $output->directory()->value();
         WorkflowCheckpoint::check(realpath(dirname($target)) !== false && !is_link($target) && !file_exists($target));
         $layout = [realpath(dirname($target)), basename($target), $output->assetId()?->value(), 'master/fmp4/none/directory'];
@@ -258,7 +284,7 @@ final class WorkflowRunner
                 $this->encodeStages($checkpoint, $sourcePath, $clearStage, $output, $hasAudio, $gopFrames);
             } else {
                 $process = new Process($arguments);
-                $process->run();
+                $this->runProcess($process);
                 if (!$process->isSuccessful()) {
                     throw new \RuntimeException(sprintf('FFmpeg HLS execution failed (exit %d): %s', $process->getExitCode(), trim($process->getErrorOutput())));
                 }
@@ -326,8 +352,10 @@ final class WorkflowRunner
             $saved = $checkpoint->restore($id, $stage);
             if (!$saved) {
                 $checkpoint->stage('encode:'.$id);
-                $process = new Process($this->buildArguments($source, $stage, $single, $audio, [], null, $gop));
-                $process->run();
+                $args = $this->buildArguments($source, $stage, $single, $audio, [], null, $gop);
+                array_splice($args, 1, 0, ['-nostats', '-progress', 'pipe:1']);
+                $process = new Process($args);
+                $this->control->run($process, $this->duration);
                 WorkflowCheckpoint::check($process->isSuccessful());
                 $variants = file($master, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
                 $variant = $variants[count($variants) - 2];
@@ -338,13 +366,13 @@ final class WorkflowRunner
             WorkflowCheckpoint::check(preg_match('/^#EXT-X-STREAM-INF:[^\r\n]+$/D', $variant)
                 && str_contains($variant, 'RESOLUTION='.$track->width().'x'.$track->height()) && str_contains($variant, 'avc1.'));
             $checkpoint->stage('validate:'.$id);
-            $inventory = RenditionFiles::inspect($stage, $id);
+            $inventory = RenditionFiles::inspect($stage, $id, $this->control);
             $reference ??= $inventory['times'];
             WorkflowCheckpoint::check($reference === $inventory['times']);
             $playlist = $stage.'/v'.$id.'/index.m3u8';
             $probe = new Process([$this->ffprobeBinary, '-v', 'error', '-count_frames', '-show_entries',
                 'stream=codec_type,codec_name,width,height,nb_read_frames,start_time,avg_frame_rate,pix_fmt,sample_rate,channels', '-of', 'json', $playlist]);
-            $probe->run();
+            $this->runProcess($probe);
             WorkflowCheckpoint::check($probe->isSuccessful() && $probe->getErrorOutput() === '');
             $media = json_decode($probe->getOutput(), true, 16, JSON_THROW_ON_ERROR)['streams'];
             WorkflowCheckpoint::check(count($media) === ($audio ? 2 : 1) && $media[0]['codec_name'] === 'h264'
@@ -353,7 +381,7 @@ final class WorkflowRunner
             $timing = array_map(static fn ($stream) => array_intersect_key($stream, array_flip(['start_time', 'nb_read_frames', 'avg_frame_rate', 'sample_rate', 'channels'])), $media);
             $keys = new Process([$this->ffprobeBinary, '-v', 'error', '-select_streams', 'v:0', '-skip_frame', 'nokey',
                 '-show_entries', 'frame=pts_time', '-of', 'csv=p=0', $playlist]);
-            $keys->run();
+            $this->runProcess($keys);
             WorkflowCheckpoint::check($keys->isSuccessful() && $keys->getErrorOutput() === '');
             $points = preg_split('/\R/', trim($keys->getOutput()));
             WorkflowCheckpoint::check(count($points) === count($reference));
@@ -414,13 +442,13 @@ final class WorkflowRunner
                 'remuxFallbackUsed' => false,
             ]);
         }
-        return (new FaststartNormalizer(null, $this->ffmpegBinary))->normalizeWithReport($source, $staging);
+        return (new FaststartNormalizer(null, $this->ffmpegBinary, $this->control))->normalizeWithReport($source, $staging);
     }
 
     private function hasAudio(string $source): bool
     {
         $process = new Process([$this->ffprobeBinary, '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=index', '-of', 'csv=p=0', $source]);
-        $process->run();
+        $this->runProcess($process);
         if (!$process->isSuccessful()) { throw new \RuntimeException('Unable to probe input audio streams: ' . trim($process->getErrorOutput())); }
         return trim($process->getOutput()) !== '';
     }
@@ -428,7 +456,7 @@ final class WorkflowRunner
     private function gopFrames(string $source): int
     {
         $process = new Process([$this->ffprobeBinary, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=avg_frame_rate', '-of', 'csv=p=0', $source]);
-        $process->run();
+        $this->runProcess($process);
         if (!$process->isSuccessful()) { throw new \RuntimeException('Unable to probe video frame rate for aligned HLS GOP generation.'); }
         $rate = trim($process->getOutput());
         if (!preg_match('/^(\d+)\/(\d+)$/', $rate, $matches) || (int) $matches[2] === 0) { return 48; }
@@ -541,7 +569,7 @@ final class WorkflowRunner
                 if (!is_file($segment)) { throw new \RuntimeException(sprintf('Playlist references missing media segment "%s".', $line)); }
             }
             $streamProbe = new Process([$this->ffprobeBinary, '-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'json', $playlist]);
-            $streamProbe->run();
+            $this->runProcess($streamProbe);
             if (!$streamProbe->isSuccessful()) { throw new \RuntimeException('Unable to probe generated rendition stream mapping: ' . trim($streamProbe->getErrorOutput())); }
             $streamData = json_decode($streamProbe->getOutput(), true);
             $videoStreams = 0;
@@ -618,7 +646,7 @@ final class WorkflowRunner
     private function toolVersion(string $binary): string
     {
         $process = new Process([$binary, '-version']);
-        $process->run();
+        $this->runProcess($process);
         if (!$process->isSuccessful()) { throw new \RuntimeException(sprintf('Unable to query tool version for "%s".', $binary)); }
         $lines = preg_split('/\r?\n/', trim($process->getOutput()));
         return $lines[0] ?? 'unknown';

@@ -17,12 +17,12 @@ final class RenditionFiles
         return filesize($file);
     }
 
-    public static function inspect(string $base, string $id): array
+    public static function inspect(string $base, string $id, ?WorkflowControl $control = null): array
     {
         $dir = $base.'/v'.$id;
         WorkflowCheckpoint::check(!is_link($base) && is_dir($base) && !is_link($dir) && is_dir($dir));
         $index = $dir.'/index.m3u8';
-        self::regular($index, 131072);
+        self::regular($index, 524288);
         $lines = file($index, FILE_IGNORE_NEW_LINES);
         WorkflowCheckpoint::check($lines && array_shift($lines) === '#EXTM3U' && array_pop($lines) === '#EXT-X-ENDLIST');
         $names = ['index.m3u8', 'init_'.$id.'.mp4'];
@@ -38,7 +38,7 @@ final class RenditionFiles
                 WorkflowCheckpoint::check(!$map && !$times);
                 $map = true;
             } elseif (preg_match('/^#EXTINF:([0-9]+(?:\.[0-9]+)?),$/D', $line, $match)) {
-                WorkflowCheckpoint::check($map && count($times) < 1024 && (float) $match[1] > 0 && (float) $match[1] <= 2.1);
+                WorkflowCheckpoint::check($map && count($times) < 4096 && (float) $match[1] > 0 && (float) $match[1] <= 2.1);
                 $times[] = (int) round((float) $match[1] * 1000000);
                 $pending = true;
             } else {
@@ -49,21 +49,23 @@ final class RenditionFiles
         $files = [];
         $bytes = 0;
         foreach ($names as $name) {
+            $control?->guard();
             $size = self::regular($dir.'/'.$name, 268435456);
             $bytes += $size;
-            WorkflowCheckpoint::check($bytes <= 2147483648);
+            WorkflowCheckpoint::check($bytes <= 17179869184);
             $files[] = ['path' => 'v'.$id.'/'.$name, 'bytes' => $size, 'sha256' => RunReport::fingerprint($dir.'/'.$name)];
         }
         return compact('bytes', 'files', 'times');
     }
 
-    public static function transfer(string $from, string $to, string $id, array $inventory): void
+    public static function transfer(string $from, string $to, string $id, array $inventory, ?WorkflowControl $control = null): void
     {
         WorkflowCheckpoint::check(mkdir($to.'/v'.$id, 0700));
         foreach ($inventory['files'] as $entry) {
+            $control?->guard();
             $path = $entry['path'];
             WorkflowCheckpoint::check(copy($from.'/'.$path, $to.'/'.$path));
         }
-        WorkflowCheckpoint::check(self::inspect($to, $id) === $inventory);
+        WorkflowCheckpoint::check(self::inspect($to, $id, $control) === $inventory);
     }
 }
