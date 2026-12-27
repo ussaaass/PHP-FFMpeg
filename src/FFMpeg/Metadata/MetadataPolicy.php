@@ -13,6 +13,13 @@ final class MetadataPolicy
     public const DROP = 'drop';
     public const REJECT = 'reject';
 
+    // Deliberately closed subset. Compare case-insensitively but never rewrite the source spelling.
+    private const LANGUAGES = 'und mul zxx en eng ja jpn zh zho chi yue cmn pt por fr fra fre de deu ger es spa it ita '
+        .'ko kor ru rus ar ara hi hin nl nld dut pl pol sv swe da dan no nor fi fin cs ces cze tr tur he heb th tha '
+        .'vi vie id ind uk ukr el ell gre hu hun ro ron rum ca cat bn ben ta tam te tel ms msa may fa fas per '
+        .'en-us en-gb en-ca en-au pt-br pt-pt es-es es-mx fr-fr fr-ca de-de ja-jp ko-kr '
+        .'zh-cn zh-tw zh-hk zh-sg zh-hans zh-hant zh-hans-cn zh-hant-tw zh-hant-hk';
+
     private array $keys = [];
     private string $chapters = self::CLEAN;
     private string $covers = self::DROP;
@@ -122,7 +129,7 @@ final class MetadataPolicy
             }
             if (isset($selected[$name]) || !is_string($value) || $value === '' || strlen($value) > 4096
                 || preg_match('/[\x00-\x09\x0b-\x1f\x7f]/', $value) || !preg_match('//u', $value)
-                || ($name === 'language' && !preg_match('/^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{1,8})*$/D', $value))) {
+                || ($name === 'language' && !in_array(strtolower($value), explode(' ', self::LANGUAGES), true))) {
                 throw new InvalidArgumentException('Ambiguous or invalid retained field.');
             }
             $selected[$name] = $value;

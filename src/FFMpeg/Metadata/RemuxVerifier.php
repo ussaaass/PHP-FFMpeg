@@ -22,14 +22,16 @@ final class RemuxVerifier
             || count($plan->streams) !== count($output['streams']) || count($plan->chapters) !== count($output['chapters'])) {
             throw new RuntimeException('Container geometry mismatch.');
         }
-        $generated = self::tags($plan->tags['format'], $output['format'], 'format');
+        $generated = [];
+        $container = $plan->summary['container'];
+        self::tags($plan->tags['format'], $output['format'], 'format', $container, $generated);
         $keys = array_flip(self::PLAYBACK);
         foreach ($plan->streams as $i => $before) {
             $after = $output['streams'][$i];
             if (array_intersect_key($before, $keys) !== array_intersect_key($after, $keys)) {
                 throw new RuntimeException('Playback mismatch.');
             }
-            $generated += self::tags($plan->tags['s:'.$i], $after, $before['codec_type']);
+            self::tags($plan->tags['s:'.$i], $after, $before['codec_type'], $container, $generated);
         }
         foreach ($plan->chapters as $i => $before) {
             $after = $output['chapters'][$i];
@@ -38,15 +40,16 @@ final class RemuxVerifier
                     throw new RuntimeException('Chapter timing mismatch.');
                 }
             }
-            $generated += self::tags($plan->tags['c:'.$i], $after, 'chapter');
+            self::tags($plan->tags['c:'.$i], $after, 'chapter', $container, $generated);
         }
 
         return $generated;
     }
 
-    private static function tags(array $expected, array $item, string $scope): array
+    private static function tags(array $expected, array $item, string $scope, string $container, array &$generated): void
     {
-        $generated = [];
+        $iso = in_array($container, ['mov', 'mp4', 'm4a'], true);
+        $matroska = in_array($container, ['mkv', 'webm'], true);
         $seen = [];
         foreach ($item['tags'] ?? [] as $key => $value) {
             $name = strtolower((string) $key);
@@ -62,19 +65,24 @@ final class RemuxVerifier
                 continue;
             }
             $valid = match ($scope.':'.$name) {
-                'audio:encoder' => ($item['codec_name'] ?? '') === 'mp3' && $value === 'Lavf',
-                'format:encoder' => preg_match('/^Lavf(?:\d+\.\d+\.\d+)?$/D', $value),
-                'format:major_brand' => in_array($value, ['isom', 'qt  ', 'M4A ', 'iso4', 'iso5', 'iso6', 'mp42'], true),
-                'format:minor_version' => in_array($value, ['0', '512', '1'], true),
-                'format:compatible_brands' => preg_match('/^(?:isom|iso[2-9]|avc1|mp41|mp42|M4A |qt  |hvc1|av01|dby1)+$/D', $value),
-                'video:handler_name' => $value === 'VideoHandler',
-                'audio:handler_name' => $value === 'SoundHandler',
-                'subtitle:handler_name' => in_array($value, ['SubtitleHandler', 'SubtitleHandlerName'], true),
-                'audio:language', 'video:language', 'subtitle:language' => $value === 'und',
-                'video:vendor_id' => in_array($value, ['FFMP', '[0][0][0][0]'], true),
-                'audio:vendor_id' => $value === '[0][0][0][0]',
-                'video:duration', 'audio:duration', 'subtitle:duration' => preg_match('/^\d{2,}:\d\d:\d\d\.\d{9}$/D', $value),
-                'chapter:title' => $value === '',
+                'audio:encoder' => $container === 'mp3' && ($item['codec_name'] ?? '') === 'mp3' && $value === 'Lavf',
+                'format:encoder' => $matroska && $value === 'Lavf',
+                'format:major_brand' => $iso && $value === ['mp4' => 'isom', 'mov' => 'qt  ', 'm4a' => 'M4A '][$container],
+                'format:minor_version' => $iso && $value === '512',
+                'format:compatible_brands' => match ($container) {
+                    'mov' => $value === 'qt  ',
+                    'm4a' => $value === 'M4A isomiso2',
+                    'mp4' => in_array($value, ['isomiso2avc1mp41', 'isomav01iso2mp41', 'isomiso2mp41'], true),
+                    default => false,
+                },
+                'video:handler_name' => $iso && $value === 'VideoHandler',
+                'audio:handler_name' => $iso && $value === 'SoundHandler',
+                'subtitle:handler_name' => $iso && $value === 'SubtitleHandler',
+                'audio:language', 'video:language', 'subtitle:language' => $iso && $value === 'und',
+                'video:vendor_id' => $iso && ($value === '[0][0][0][0]' || ($container === 'mov' && $value === 'FFMP')),
+                'audio:vendor_id' => $iso && $value === '[0][0][0][0]',
+                'video:duration', 'audio:duration', 'subtitle:duration' => $matroska && preg_match('/^\d{2,6}:[0-5]\d:[0-5]\d\.\d{9}$/D', $value),
+                'chapter:title' => $matroska && $value === '',
                 default => false,
             };
             if (!$valid) {
@@ -86,6 +94,5 @@ final class RemuxVerifier
             throw new RuntimeException('Retained tag missing.');
         }
 
-        return $generated;
     }
 }

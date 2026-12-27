@@ -55,7 +55,7 @@ final class MetadataSanitizer
                 'warnings' => ['probe-visible-only', 'content-not-sanitized', 'private-fields-unverified']];
             try {
                 $plan = new RemuxPlan($source, $input, $policy ?? MetadataPolicy::privacy());
-            } catch (RuntimeException $unsupported) {
+            } catch (RuntimeException|\InvalidArgumentException $unsupported) {
                 if ($target === null) {
                     return new MetadataReport($summary + ['status' => 'unsupported', 'verified' => false]);
                 }
