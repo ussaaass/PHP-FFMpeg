@@ -85,7 +85,7 @@ if ($giveUpIncomplete) $summary = $checkpoint->abandon();
 |D 编码 / Encode|低中高档真实进程中断和恢复 / actual low, mid and high encoder interruptions and resumes|逐类启动失败、成功但空输出、音轨和 GOP 不一致 / launch and false-success variants, missing audio and bad GOP|
 |E 控制 / Control|历史提前取消、探测、信号和观察者；发布准备时限、三组高档取消 / prior admission, probe, signal and observer; publish preparation timeout and three high-rendition cancellations|所有暂停及取消触发点的独立实测 / separate test for each trigger point|
 |F 异常退出 / Exit|父进程、复制、短写、发布前后、清理中断 / parent, copy, short write, commit windows and unlink interruption|断电、原子改名后每个微窗口 / power loss and each atomic-write micro-window|
-|G 并发 / Concurrency|历史跨进程任务及目标竞争；任务锁阻挡清理 / prior PHP job and target competition; job lock rejects release|每种读写清理组合的跨进程矩阵 / cross-process matrix of every read/write cleanup pair|
+|G 并发 / Concurrency|历史跨进程任务及目标竞争；任务锁冲突、发布持锁和未决状态阻挡清理 / prior PHP job and target contention; job lock and unresolved publication reject disposal|每种读写清理组合的跨进程矩阵 / cross-process matrix of every read/write cleanup pair|
 |H 发布 / Publication|历史已占用、篡改、缺片、保存失败及完成拒绝；新三档发布 / prior occupancy, mutation, missing segment, failed final save, completed refusal; new ladder|所有调用方观察者异常落点 / all observer failures after publication|
 
 崩溃后的 `running` 仅表示最后持久记录，不代表仍持锁；运营者确认无需恢复后可显式 `abandon()`。强杀 PHP 不保证 FFmpeg 同时终止。实验中的孤儿只写入独立旧暂存，新 PHP 可用新暂存接管，老暂存保留。不要根据进程名称或状态里的 PID 清理，使用应用掌握的进程句柄或服务进程组；不能证明归属就保留。
