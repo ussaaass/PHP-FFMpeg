@@ -9,6 +9,9 @@ use FFMpeg\Storage\{ObjectReceipt, ObjectStorage, ObjectTarget, PartPage, Stored
 /** Persistent local service double: bytes and request log survive client process exits. */
 final class FileObjectStorage implements ObjectStorage
 {
+    private int $heads = 0;
+    private int $reads = 0;
+
     public function __construct(private string $root, private string $fault = '', private string $scope = 'fixture')
     {
     }
@@ -125,25 +128,51 @@ final class FileObjectStorage implements ObjectStorage
     public function head(ObjectTarget $target): ?ObjectReceipt
     {
         $this->log('head');
+        ++$this->heads;
+        if ($this->fault === 'final-missing' && $this->heads === 3) {
+            return null;
+        }
+        return $this->receipt($target);
+    }
+
+    private function receipt(ObjectTarget $target): ?ObjectReceipt
+    {
         $path = $this->object($target);
+        $version = $this->fault === 'version-01' || ($this->fault === 'final-version' && $this->heads === 3) ? '01' : '1';
         return is_dir($path) ? new ObjectReceipt(filesize($path.'/data'), self::tag($path.'/data'),
-            basename($path), file_get_contents($path.'/marker')) : null;
+            $version, file_get_contents($path.'/marker')) : null;
     }
 
     public function read(ObjectTarget $target, ObjectReceipt $expected, \Closure $consume): ObjectReceipt
     {
         $this->log('read');
-        $actual = $this->head($target);
+        ++$this->reads;
+        $actual = $this->receipt($target);
         if ($actual != $expected) {
             throw new UploadException('conflict', 'verify');
         }
         $body = fopen($this->object($target).'/data', 'rb');
         try {
+            if ($this->fault === 'short' || (in_array($this->fault, ['short-twice', 'short-then-version', 'short-then-corrupt'], true)
+                && $this->reads <= ($this->fault === 'short-twice' ? 2 : 1))) {
+                $consume(fread($body, $this->reads === 1 ? 7 : 11));
+                return $actual;
+            }
             while (!feof($body)) {
-                $consume(fread($body, 65536));
+                $chunk = fread($body, 65536);
+                if ($this->fault === 'short-then-corrupt' && ftell($body) === strlen($chunk)) {
+                    $chunk[0] = ~$chunk[0];
+                }
+                $consume($chunk);
+            }
+            if ($this->fault === 'oversize') {
+                $consume('!');
             }
         } finally {
             fclose($body);
+        }
+        if ($this->fault === 'returned-version' || $this->fault === 'short-then-version') {
+            return new ObjectReceipt($actual->bytes(), $actual->etag(), '01', $actual->marker());
         }
         return $actual;
     }

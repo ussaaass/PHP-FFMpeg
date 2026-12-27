@@ -53,6 +53,124 @@ final class ObjectUploadTest extends TestCase
             [self::BYTES, 1, [1, 2, 3, 4]]];
     }
 
+    /** @dataProvider verificationConflicts */
+    public function testStrictReadbackIdentityOrContentConflict(string $fault, int $threshold, int $reads): void
+    {
+        $this->source(27);
+        $result = $this->worker(fault: $fault, exit: 11, threshold: $threshold, retries: 2);
+        self::assertSame('conflict', $result['state']);
+        self::assertNull($result['object']);
+        self::assertSame($reads, $this->countOp('read'));
+        self::assertSame($threshold === 1 ? 1 : 0, $this->countOp('complete'));
+        self::assertSame($threshold === 1 ? 0 : 1, $this->countOp('put'));
+        $requests = $this->requests();
+        self::assertSame('conflict', $this->worker('resume', exit: 11, threshold: $threshold)['state']);
+        self::assertSame($requests, $this->requests());
+    }
+
+    public static function verificationConflicts(): array
+    {
+        return ['GET version' => ['returned-version', 100, 1], 'last HEAD version' => ['final-version', 100, 1],
+            'last HEAD missing' => ['final-missing', 100, 1], 'multipart version' => ['final-version', 1, 1],
+            'retry version' => ['short-then-version', 100, 2], 'retry checksum' => ['short-then-corrupt', 100, 2]];
+    }
+
+    public function testShortReadRetriesFromStartAndCountsDiscardedBytes(): void
+    {
+        $this->source(27);
+        $result = $this->worker(fault: 'short-twice', threshold: 100, retries: 2);
+        $this->assertVerified($result, 27);
+        self::assertSame(['head', 'put', 'head', 'read', 'read', 'read', 'head'], array_column($this->requests(), 0));
+        self::assertSame(7, $result['metrics']['requests']);
+        self::assertSame(45, $result['metrics']['readbackBytes']);
+        self::assertSame(27, $result['metrics']['submittedBytes']);
+    }
+
+    /** @dataProvider shortReadRecovery */
+    public function testFreshProcessRecoversShortRead(string $mode, int $threshold, int $retries): void
+    {
+        $this->source(27);
+        if ($mode === 'resume') {
+            self::assertSame('completion_unknown', $this->worker(fault: 'complete-lost', exit: 11, threshold: $threshold)['state']);
+        }
+        $failed = $this->worker($mode, 'short', exit: 10, threshold: $threshold, retries: $retries);
+        self::assertSame('short_read', $failed['reason']);
+        self::assertSame('verifying', $failed['state']);
+        self::assertNull($failed['object']);
+        self::assertSame(7 + 11 * $retries, $failed['metrics']['readbackBytes']);
+        self::assertSame(($mode === 'resume' ? 2 : ($threshold === 1 ? 8 : 4)) + $retries, $failed['metrics']['requests']);
+        self::assertSame($mode === 'resume' ? 0 : 27, $failed['metrics']['submittedBytes']);
+        self::assertSame(1 + $retries, $this->countOp('read'));
+        $before = count($this->requests());
+
+        $resumed = $this->worker('resume', threshold: $threshold);
+        $this->assertVerified($resumed, 27);
+        self::assertNotSame($failed['pid'], $resumed['pid']);
+        self::assertSame($failed['attempt'] + 1, $resumed['attempt']);
+        self::assertGreaterThan($failed['revision'], $resumed['revision']);
+        self::assertSame(['head', 'read', 'head'], array_column(array_slice($this->requests(), $before), 0));
+        self::assertSame(0, $resumed['metrics']['submittedBytes']);
+        self::assertSame(27, $resumed['metrics']['readbackBytes']);
+        self::assertSame(3, $resumed['metrics']['requests']);
+        self::assertSame($threshold === 1 ? 1 : 0, $this->countOp('create'));
+        self::assertSame($threshold === 1 ? [1] : [], $this->partNumbers());
+        self::assertSame($threshold === 1 ? 1 : 0, $this->countOp('complete'));
+        self::assertSame($threshold === 1 ? 0 : 1, $this->countOp('put'));
+        self::assertSame(4, $this->countOp('head'));
+    }
+
+    public static function shortReadRecovery(): array
+    {
+        return ['Put' => ['upload', 100, 0], 'Multipart' => ['upload', 1, 2], 'lost Complete' => ['resume', 1, 0]];
+    }
+
+    public function testReverificationShortReadKeepsOnlyTheHistoricalReceipt(): void
+    {
+        $this->source(27);
+        $original = $this->worker(threshold: 100);
+        $failed = $this->worker('resume', 'short', exit: 10, threshold: 100);
+        self::assertSame('short_read', $failed['reason']);
+        self::assertSame('verified', $failed['state']);
+        self::assertSame($original['object'], $failed['object']);
+        self::assertSame(2, $failed['metrics']['requests']);
+        self::assertSame(7, $failed['metrics']['readbackBytes']);
+        $result = $this->worker('resume', 'version-01', exit: 11, threshold: 100);
+        self::assertSame('conflict', $result['state']);
+        self::assertNull($result['object']);
+        self::assertSame(1, $result['metrics']['requests']);
+        self::assertSame(1, $this->countOp('put'));
+        self::assertSame(2, $this->countOp('read'));
+    }
+
+    public function testObservedCompletionDoesNotSubmitAgainWhenTheObjectLaterDisappears(): void
+    {
+        $this->source(27);
+        self::assertSame('completion_unknown', $this->worker(fault: 'put-lost', exit: 11, threshold: 100)['state']);
+        $failed = $this->worker('resume', 'short', exit: 10, threshold: 100);
+        self::assertSame('short_read', $failed['reason']);
+        self::assertSame('verifying', $failed['state']);
+        $before = count($this->requests());
+        $missing = $this->worker('resume', 'missing', exit: 11, threshold: 100);
+        self::assertSame('verifying', $missing['state']);
+        self::assertNull($missing['object']);
+        self::assertSame([['head', null, null]], array_slice($this->requests(), $before));
+        self::assertSame(1, $missing['metrics']['requests']);
+        self::assertSame(0, $missing['metrics']['submittedBytes']);
+        self::assertSame(1, $this->countOp('put'));
+        $this->assertVerified($this->worker('resume', threshold: 100), 27);
+    }
+
+    public function testOverlongReadIsAnInvalidResponseWithoutRetry(): void
+    {
+        $this->source(27);
+        $failed = $this->worker(fault: 'oversize', exit: 10, threshold: 100, retries: 2);
+        self::assertSame('invalid_response', $failed['reason']);
+        self::assertSame('verifying', $failed['state']);
+        self::assertNull($failed['object']);
+        self::assertSame(28, $failed['metrics']['readbackBytes']);
+        self::assertSame(1, $this->countOp('read'));
+    }
+
     /** @dataProvider interruptions */
     public function testFreshProcessResumesAfterPartFailure(string $fault, int $exit, array $confirmed, array $requests, int $reused, int $submitted): void
     {
