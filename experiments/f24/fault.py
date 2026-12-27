@@ -13,14 +13,14 @@ if '-hls_segment_filename' not in args:
 track = Path(args[-1]).parent.name
 assert track == 'v%v'
 name = next(a for a in args if a.startswith('v:0,')).split('name:')[1]
-if name == 'high' and os.environ['F24_FAIL'] == 'yes':
+if name == os.environ.get('F24_TRACK', 'high') and os.environ['F24_FAIL'] == 'yes':
     args.insert(args.index('-i'), '-re')
 child = subprocess.Popen([os.environ['F24_REAL'], *args])
 with open(os.environ['F24_TRACE'], 'a') as trace:
     print(name, child.pid, flush=True, file=trace)
-if name == 'high' and os.environ['F24_FAIL'] == 'yes':
+if name == os.environ.get('F24_TRACK', 'high') and os.environ['F24_FAIL'] == 'yes':
     try:
-        segment = Path(args[-1]).parent.parent / 'vhigh' / 'segment_00000.m4s'
+        segment = Path(args[-1]).parent.parent / ('v' + name) / 'segment_00000.m4s'
         until = time.monotonic() + 10
         while not segment.exists() and time.monotonic() < until and child.poll() is None:
             time.sleep(0.02)
