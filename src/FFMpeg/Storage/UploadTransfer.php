@@ -95,10 +95,8 @@ final class UploadTransfer
             return;
         }
         $recovering = in_array($phase, ['completing', 'completion_unknown', 'verifying', 'verified'], true);
-        $receipt = $this->retry(fn () => $this->storage->head($this->target), stage: $recovering ? 'verify' : null);
         if ($recovering) {
-            if ($receipt !== null) {
-                $this->verify($state, $receipt);
+            if ($this->verifyIfPresent($state)) {
                 return;
             }
             if ($phase === 'verified') {
@@ -107,7 +105,7 @@ final class UploadTransfer
             if ($phase === 'verifying') {
                 return; // A successful response was recorded; never issue the write again.
             }
-        } elseif ($receipt !== null) {
+        } elseif ($this->retry(fn () => $this->storage->head($this->target)) !== null) {
             throw new UploadException('conflict', 'destination');
         }
 
@@ -311,12 +309,23 @@ final class UploadTransfer
         $this->verifyIfPresent($state);
     }
 
-    private function verifyIfPresent(array &$state): void
+    private function verifyIfPresent(array &$state): bool
     {
-        $receipt = $this->retry(fn () => $this->storage->head($this->target), stage: 'verify');
-        if ($receipt !== null) {
-            $this->verify($state, $receipt);
+        // A successful observation can close the write path. Validate and persist it
+        // before reporting interruption, outside the request's retry loop.
+        $receipt = $this->retry(fn () => $this->storage->head($this->target), checkAfter: false, stage: 'verify');
+        if ($receipt === null) {
+            $this->guardAfterVerificationRequest();
+            return false;
         }
+        $this->verify($state, $receipt);
+        return true;
+    }
+
+    private function guardAfterVerificationRequest(): void
+    {
+        $this->control?->guard('request');
+        $this->control?->guard('verify');
     }
 
     private function verify(array &$state, ObjectReceipt $head): void
@@ -341,10 +350,10 @@ final class UploadTransfer
                 || ($evidence['version'] !== null && $evidence['version'] !== $head->version()))) {
                 throw new UploadException('conflict', 'verify');
             }
-            // Persist the first trusted observation before issuing any readback request.
             $state['evidence'] = ['bytes' => $bytes, 'etag' => $head->etag(), 'version' => $head->version(), 'marker' => $head->marker()];
             $this->save($state, 'verifying');
         }
+        $this->guardAfterVerificationRequest();
         $digest = $state['source'];
         $this->retry(function () use ($head, $digest, $bytes): void {
             $hash = hash_init('sha256');
@@ -445,12 +454,10 @@ final class UploadTransfer
     private function retry(\Closure $call, bool $checkAfter = true, ?string $stage = null)
     {
         for ($attempt = 0; ; ++$attempt) {
+            if ($stage !== null) $this->control?->guard($stage);
+            $this->control?->guard('request');
             try {
-                if ($stage !== null) $this->control?->guard($stage);
-                $result = $this->request($call);
-                if ($checkAfter) $this->control?->guard('request');
-                if ($stage !== null) $this->control?->guard($stage);
-                return $result;
+                $result = $this->request($call, false);
             } catch (UploadException $error) {
                 if ($stage !== null) $this->control?->checkTime($stage);
                 $this->control?->checkTime('request');
@@ -465,7 +472,13 @@ final class UploadTransfer
                     $delay -= 25000;
                 }
                 $this->control?->guard('retry');
+                continue;
             }
+            if ($checkAfter) {
+                $this->control?->guard('request');
+                if ($stage !== null) $this->control?->guard($stage);
+            }
+            return $result;
         }
     }
 }
