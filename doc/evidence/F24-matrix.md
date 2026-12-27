@@ -80,7 +80,7 @@ if ($giveUpIncomplete) $summary = $checkpoint->abandon();
 |组 / Group|已核实 / Verified|尚缺独立实证 / Evidence still missing|
 |---|---|---|
 |A 存储 / Storage|短写、复制拒绝、退出、原子改名拒绝、超大状态、等长损坏 / short write, copy refusal and exit, state exit, rename refusal, oversized state, equal-size corruption|真实 ENOSPC、跨设备与部分系统权限组合 / actual ENOSPC, cross-device and permission combinations|
-|B 任务身份 / Identity|输入消失、等长与异长变化、档位计划变化 / missing, equal- and unequal-length source mutations, changed ladder|独立变化矩阵：工具、档位顺序、目标与源移位 / separate tool, order, target and source relocation cases|
+|B 任务身份 / Identity|输入缺失、等长和异长变更、音轨移除、计划、码率、尺寸、顺序、目标、模拟工具版本变化拒绝；等字节源移位允许 / missing, equal- and unequal-size mutation, removed audio, plan/rate/size/order/target changes and injected tool version reject; byte-identical source relocation allowed|不同 FFmpeg 构建的同版本号不保证可区分 / same-version binaries need pinned deployment|
 |C 状态 / State|错误签名、截断、六个合法签名但非法字段 / bad signature, truncation, six invalid signed fields|所有内层字段的变体 / all nested variants|
 |D 编码 / Encode|低中高档真实进程中断和恢复 / actual low, mid and high encoder interruptions and resumes|逐类启动失败、成功但空输出、音轨和 GOP 不一致 / launch and false-success variants, missing audio and bad GOP|
 |E 控制 / Control|历史提前取消、探测、信号和观察者；发布准备时限、三组高档取消 / prior admission, probe, signal and observer; publish preparation timeout and three high-rendition cancellations|所有暂停及取消触发点的独立实测 / separate test for each trigger point|

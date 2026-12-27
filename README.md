@@ -223,6 +223,12 @@ docker compose --profile ffmpeg9 run --rm \
 
 The [example](examples/hls-workflow.php) produces **clear** 360p, 480p and 720p fMP4 HLS. Stop here for ordinary HLS. For encrypted VOD, run the separate PHP packager below after encoding completes. Neither `WorkflowRunner` nor FFmpeg performs V2 encryption.
 
+### 本地档位恢复（F24，未发行） / Local rendition recovery (F24, unreleased)
+
+在受控本地 POSIX 目录使用 `WorkflowRunner::executeResumable()`，可在新 PHP 进程复用已验证的完整档位。首版目标为单 MP4、明文 AVC/AAC fMP4 主列表、新目录发布。普通 `execute()` 仍是共享执行入口。保留私有检查点与稳定密钥，暂停和取消后查询 F24 状态；发布未决时用相同计划核实。用 `previewCleanup()` 预览，`cleanup()` 释放完成副本，`abandon()` 放弃恢复。参阅[示例](experiments/f24/example.php)、[清理契约及兼容边界](doc/evidence/F24-matrix.md)与[验收证据](doc/evidence/F24.md)。
+
+Use `WorkflowRunner::executeResumable()` on a controlled local POSIX filesystem to reuse fully verified renditions in a fresh PHP process. The initial scope is one MP4, clear AVC/AAC fMP4 master playlists and new-directory publication. Ordinary `execute()` remains the shared execution entry point. Keep the private checkpoint and a stable key; inspect F24 status after pause or cancellation, and reconcile uncertain publication with the same plan. Use `previewCleanup()` to inspect, `cleanup()` to release completed copies and `abandon()` to give up recovery. See the [runnable example](experiments/f24/example.php), [disposal contract and limits](doc/evidence/F24-matrix.md) and [acceptance evidence](doc/evidence/F24.md).
+
 ### Package encrypted VOD
 
 Choose a layout per release. Both use the same application-supplied key and browser API. V2 is a custom authenticated format, not standard HLS AES-128 or DRM. A native `<video src="master.m3u8">` cannot decrypt it.
@@ -988,5 +994,3 @@ For clear VOD use the [F20 example](doc/specs/SDD-20261227-f20-hardware-fallback
 
 `hardware_preferred` 仅在交付前、当前 VideoToolbox 编码预检返回 -12908 或 -12915 时允许重新申请软件预算一次。要求实际硬编时用 `hardware_required`，核实 `EncodingReport` 的 `actualBackend` 和 `fallback`。在 Apple M2 Max 上，18 组硬件双档均通过分片独立解码，只有 1 组完全符合固定 GOP。要求精确关键帧集合的应用应运行 `--strict-gop`。
 `hardware_preferred` allows one new software admission only on -12908 or -12915 from the current VideoToolbox encode trial before delivery. Use `hardware_required` for mandatory hardware and check `actualBackend` and `fallback` in `EncodingReport`. All 18 hardware ladders on Apple M2 Max passed independent segment decoding; only one had the exact fixed GOP. Run `--strict-gop` if the application requires an exact keyframe set.
-
-- [F24 第三轮 / Round three](doc/evidence/F24-matrix.md)：显式释放或放弃、阶段时限，验收中，未发行。Explicit release or abandonment and stage deadlines; acceptance pending, unreleased.

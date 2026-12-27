@@ -30,12 +30,20 @@ $output = HlsOutput::create(ContainerPath::from($dir.'/published'))
     ->rendition(Rendition::create(RenditionId::named('low'), 320, 180, 300000))
     ->rendition(Rendition::create(RenditionId::named('high'), 640, 360, 750000));
 if (getenv('F24_LADDER') === 'three') {
-    $output = HlsOutput::create(ContainerPath::from($dir.'/published'))
-        ->rendition(Rendition::create(RenditionId::named('low'), 640, 360, 700000))
-        ->rendition(Rendition::create(RenditionId::named('mid'), 960, 540, 1500000))
-        ->rendition(Rendition::create(RenditionId::named('high'), 1280, 720, 3000000));
+    $variation = getenv('F24_VARIATION');
+    [$width, $height] = $variation === 'size' ? [640, 360] : [960, 540];
+    $renditions = [
+        Rendition::create(RenditionId::named('low'), 640, 360, 700000),
+        Rendition::create(RenditionId::named('mid'), $width, $height, $variation === 'rate' ? 1600000 : 1500000),
+        Rendition::create(RenditionId::named('high'), 1280, 720, 3000000),
+    ];
+    $output = HlsOutput::create(ContainerPath::from($dir.($variation === 'target' ? '/other-target' : '/published')));
+    foreach ($variation === 'order' ? array_reverse($renditions) : $renditions as $rendition) {
+        $output = $output->rendition($rendition);
+    }
 }
-$plan = WorkflowPlan::create()->input(InputId::named('source'), ContainerPath::from($dir.'/input.mp4'))->output($output);
+$input = getenv('F24_VARIATION') === 'relocated' ? '/relocated.mp4' : '/input.mp4';
+$plan = WorkflowPlan::create()->input(InputId::named('source'), ContainerPath::from($dir.$input))->output($output);
 $report = new RunReport();
 $signal = static function () use ($dir) {
     clearstatcache();
