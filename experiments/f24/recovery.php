@@ -85,11 +85,13 @@ $observer = static function (array $event) use ($dir, $cancelPercent) {
         throw new RuntimeException('synthetic observer failure');
     }
 };
+$stageTimeout = getenv('F24_STAGE_TIMEOUT');
 $control = new WorkflowControl($observer, $signal, interval: $cancelPercent === false ? 0.2 : 0.0,
-    stageTimeout: getenv('F24_EXPIRE_PREPARE') === 'yes' ? 2.0 : null);
+    stageTimeout: getenv('F24_EXPIRE_PREPARE') === 'yes' ? 2.0 : ($stageTimeout === false ? null : (float) $stageTimeout));
 try {
     if ($argv[2] === 'default') (new WorkflowRunner())->execute($plan, $report);
-    else (new WorkflowRunner(ffmpegBinary: getenv('F24_ENCODER') ?: 'ffmpeg'))->executeResumable($plan, $checkpoint, $argv[2] === 'resume', $report, $control);
+    else (new WorkflowRunner(ffmpegBinary: getenv('F24_ENCODER') ?: 'ffmpeg', ffprobeBinary: getenv('F24_PROBE') ?: 'ffprobe'))
+        ->executeResumable($plan, $checkpoint, $argv[2] === 'resume', $report, $control);
     $code = 0;
 } catch (Throwable $error) {
     if (getenv('F24_WRITE_FAILURE') === 'yes') {
@@ -101,5 +103,6 @@ try {
 $state = $checkpoint->status();
 echo json_encode(['pid' => getmypid(), 'code' => $code, 'status' => $state['status'] ?? null, 'stage' => $state['stage'] ?? null,
     'attempt' => $state['attempt'] ?? null, 'reused' => $state['reused'] ?? [], 'report' => $report,
+    'error' => isset($error) ? get_class($error) : null,
     'phpPeakBytes' => memory_get_peak_usage(true)], JSON_THROW_ON_ERROR), "\n";
 exit($code);

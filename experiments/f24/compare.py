@@ -1,11 +1,14 @@
 """Serial synthetic three-rendition comparison. Run from repository root."""
-import hashlib, json, os, pathlib, secrets, subprocess, tempfile, time, resource
+import hashlib, json, os, pathlib, secrets, shutil, subprocess, tempfile, time, resource
 
 root = pathlib.Path(tempfile.mkdtemp(prefix='ladder-', dir=os.environ['F24_RESULTS']))
 source = root / 'input.mp4'
-subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=25',
-                '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-t', '30', '-c:v', 'libx264',
-                '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ac', '2', '-movflags', '+faststart', source], check=True)
+if os.environ.get('F24_SOURCE'):
+    shutil.copyfile(os.environ['F24_SOURCE'], source)
+else:
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=25',
+                    '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-t', '30', '-c:v', 'libx264',
+                    '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ac', '2', '-movflags', '+faststart', source], check=True)
 
 
 def digest(path):
