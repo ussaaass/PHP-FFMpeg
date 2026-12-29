@@ -125,6 +125,9 @@ Version 2.0.0 includes UMP packaging, player and Worker source. UMP is opt-in; i
 
 The installation example above includes the incremental VOD API. Existing CTR-HMAC V2 applications can keep their current packager, media and player. See the [v2.0.0 release and upgrade notes / v2.0.0 发行与升级说明](doc/releases/v2.0.0.md).
 
+[v2.1 本地集成候选](doc/releases/v2.1-readiness.md)：波形、元数据清理、升级回退及存储限制。尚未发行。
+[Local v2.1 integration candidate](doc/releases/v2.1-readiness.md): waveform peaks, metadata sanitization, upgrade, rollback and storage limits. Unreleased.
+
 This clear VOD example expects a trusted, continuous, zero-based local file of known duration, with video at FFprobe stream 0 and Chinese audio at stream 1. Use 64-bit PHP on POSIX with `proc_open`, FFmpeg (libx264 and AAC) and FFprobe on PATH. Supply a fresh immutable version ID, a `DeliverySink` and a URL resolver. The resolver receives `playlist` plus a track ID or `object` plus an object ID.
 
 ```php

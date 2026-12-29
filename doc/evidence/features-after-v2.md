@@ -1,8 +1,8 @@
 # F01～F33 开发台账
 # F01 to F33 development tracker
 
-- [F09 元数据清理](F09.md)：本地修订待独立复审。已补身份绑定、语言限制、字段计数及[验收矩阵](F09-matrix.md)。下方发行时分类保留原貌。
-- [F09 Metadata sanitization](F09.md): Local revision awaiting independent review. Adds file identity checks, language restrictions, corrected counts and an [acceptance matrix](F09-matrix.md). Release-time categories below are historical.
+[v2.1 本地集成](../releases/v2.1-readiness.md)纳入 [F09 元数据清理](F09.md)，包括身份绑定、语言限制、计数及[验收矩阵](F09-matrix.md)。下方发行时分类保留原貌。
+[Local v2.1 integration](../releases/v2.1-readiness.md) includes [F09 metadata sanitization](F09.md), file identity checks, language restrictions, counts and the [acceptance matrix](F09-matrix.md). Release-time categories below are historical.
 
 
 [F25 RustFS 1.1.0 严格 Multipart 复验](F25-native.md)：F25 追加资格仅适用于固定的 RustFS 1.1.0 ARM64 实例。以下台账中的旧阻塞保留历史语境。
@@ -15,8 +15,8 @@
 [F21 编码器基准](F21.md)提供独立 PHP 入口、严格硬编试跑、有限校准和本地复核。下方发行日统计保留原口径。
 [F21 encoder benchmarks](F21.md) provide a separate PHP entry point, strict hardware trials, bounded calibration and local replay. Release-day counts below retain their original scope.
 
-[F08 波形峰值](F08.md)：本地 `feat/f08-waveform-peaks` 首版提供分声道 min/max、精确窗口和有界流式提取。[性能实测](F08-performance.md)已记录，等待独立审查，未发行。
-[F08 Waveform Peaks](F08.md): Local `feat/f08-waveform-peaks` adds per-channel min/max, exact windows and bounded streaming. [Performance results](F08-performance.md) are recorded; independent review is pending and the feature is unreleased.
+[F08 波形峰值](F08.md)已纳入 v2.1 本地候选，提供分声道 min/max、精确窗口和有界流式提取。见[性能实测](F08-performance.md)。
+[F08 Waveform Peaks](F08.md) in the local v2.1 candidate provides per-channel min/max, exact windows and bounded streaming. See [performance results](F08-performance.md).
 
 ## 分支验证
 ## Branch verification
