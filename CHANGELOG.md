@@ -4,7 +4,8 @@ All Notable changes to the library will be documented in this file
 
 ## [Unreleased]
 
-- [F08 音频波形峰值 / Waveform Peaks](doc/F08-waveform-guide.md)：可配置的分声道 min/max 流、真实尾窗和 JSON 收集，等待独立审查。Configurable per-channel min/max streaming, exact partial windows and JSON collection, pending independent review.
+- [F08 音频波形峰值 / Waveform Peaks](doc/F08-waveform-guide.md)：可配置的分声道 min/max 流、真实尾窗和 JSON 收集。Configurable per-channel min/max streaming, exact partial windows and JSON collection.
+- [F09 元数据清理 / Metadata sanitization](doc/evidence/F09.md)：固定暂存文件身份，验证前后校验全文摘要，收紧语言及技术字段允许清单，修正跨流计数。Pin the staged file, compare whole-file digests around verification, restrict language and technical tags, and accumulate counts across streams.
 - [F25 RustFS 1.1.0 严格 Multipart 复验 / Strict Multipart replay](doc/evidence/F25-native.md)：固定 ARM64 组合通过严格生产 Multipart 与恢复；1.0.4 保持禁用。The pinned ARM64 combination passed production Multipart and recovery; keep it disabled on 1.0.4.
 - [F25 第三轮 / Round three](doc/evidence/F25-rustfs.md)：隔离 RustFS 1.0.4 验证 PUT、Range、条件媒体发布和旧会话；`ListParts` 缺少分块 SHA-256，正式 Multipart 未取得部署资格。Isolated RustFS 1.0.4 passed tested PUT, Range, conditional media publication and retained sessions; missing per-part SHA-256 in `ListParts` blocks production Multipart qualification.
 - [F25 第二轮 / Round two](doc/specs/SDD-20261230-f25-object-storage-resume.md)：固定快照 Range、不可变版本发布、旧会话、传输控制及显式 Abort。Snapshot-pinned Range, immutable publication, retained sessions, transfer control and explicit abort.

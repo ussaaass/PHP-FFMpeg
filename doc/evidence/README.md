@@ -1,8 +1,11 @@
 # 实验档案
 # Experiment archive
 
-[F08 波形峰值](F08.md) · [性能矩阵](F08-performance.md) · [规格](../specs/SDD-20261227-f08-waveform-peaks.md)：本地首版，等待独立审查。
-[F08 Waveform Peaks](F08.md) · [Performance matrix](F08-performance.md) · [Specification](../specs/SDD-20261227-f08-waveform-peaks.md): Local first version, pending independent review.
+[F08 波形峰值](F08.md) · [性能矩阵](F08-performance.md) · [规格](../specs/SDD-20261227-f08-waveform-peaks.md)
+[F08 Waveform Peaks](F08.md) · [Performance matrix](F08-performance.md) · [Specification](../specs/SDD-20261227-f08-waveform-peaks.md)
+
+[F09 元数据清理](F09.md)：仅清理可见标签。
+[F09 Metadata sanitization](F09.md): Visible tags only.
 
 [F25 对象存储与续传](F25.md) · [故障矩阵](F25-matrix.md) · [规格](../specs/SDD-20261230-f25-object-storage-resume.md) · [隔离 RustFS](F25-rustfs.md) · [资源实测](F25-resources.md)：第三轮部分通过，RustFS 1.0.4 的 ListParts 缺少分块 SHA-256，正式 Multipart 未取得部署资格。
 [F25 object storage and resume](F25.md) · [Fault matrix](F25-matrix.md) · [Specification](../specs/SDD-20261230-f25-object-storage-resume.md) · [Isolated RustFS](F25-rustfs.md) · [Resource measurements](F25-resources.md): round three partially qualified. RustFS 1.0.4 ListParts omits per-part SHA-256, blocking production Multipart qualification.
