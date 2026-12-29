@@ -2,11 +2,11 @@
 
 All Notable changes to the library will be documented in this file
 
-## [2.1.0] · 待发布 / Pending release
+## [2.1.0]
 
-当前稳定版为 [v2.0.0](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0)。以下十二项可在 [v2.1.0-rc.1](https://github.com/ussaaass/PHP-FFMpeg/tree/v2.1.0-rc.1) 验证。升级前检查子类同名方法，保留原配置、锁文件、播放器和媒体版本。详见[发行与回退说明](doc/releases/v2.1.0.md)。
+以下十二项变更以 [v2.0.0](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0) 为基线。候选版验证使用 [v2.1.0-rc.1](https://github.com/ussaaass/PHP-FFMpeg/tree/v2.1.0-rc.1)。升级前检查子类同名方法，保留原配置、锁文件、播放器和媒体版本。详见[发行与回退说明](doc/releases/v2.1.0.md)。
 
-[v2.0.0](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0) remains stable. Evaluate the twelve changes below on [v2.1.0-rc.1](https://github.com/ussaaass/PHP-FFMpeg/tree/v2.1.0-rc.1). Check subclass methods and retain the previous manifest, lockfile, player and media version. See [release and rollback notes](doc/releases/v2.1.0.md).
+The twelve changes below are relative to [v2.0.0](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0). Candidate testing used [v2.1.0-rc.1](https://github.com/ussaaass/PHP-FFMpeg/tree/v2.1.0-rc.1). Check subclass methods and retain the previous manifest, lockfile, player and media version. See [release and rollback notes](doc/releases/v2.1.0.md).
 
 [v2.1 集成范围与升级回退 / v2.1 integration scope, upgrade and rollback](doc/releases/v2.1-readiness.md)
 

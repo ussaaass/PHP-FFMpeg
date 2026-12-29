@@ -52,17 +52,17 @@ appear in latest ffmpeg version.
 
 ## Installation
 
-当前稳定版是 [v2.0.0](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0)。要运行下文的 2.1 示例，请在独立项目安装 [v2.1.0-rc.1](https://github.com/ussaaass/PHP-FFMpeg/tree/v2.1.0-rc.1)。正式版 `2.1.0` 尚未发布，参阅[十二项功能与升级回退](doc/releases/v2.1.0.md)。
+本库要求 PHP 8.0 以上，已测试至 PHP 8.6 和 Symfony 8.0。参阅 [v2.1.0 的十二项功能与升级回退说明](doc/releases/v2.1.0.md)。
 
-The current stable release is [v2.0.0](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0). To run the 2.1 examples below, install [v2.1.0-rc.1](https://github.com/ussaaass/PHP-FFMpeg/tree/v2.1.0-rc.1) in a separate project. Stable `2.1.0` is pending. See [the twelve changes, upgrade and rollback](doc/releases/v2.1.0.md).
+This library requires PHP 8.0 or higher (tested up to PHP 8.6 and Symfony 8.0). See [the twelve changes in v2.1.0, upgrade and rollback](doc/releases/v2.1.0.md).
 
-This library requires PHP 8.0 or higher (tested up to PHP 8.6 and Symfony 8.0).
+必须在 `composer.json` 指定此 fork 的 VCS 地址，否则 Composer 默认安装 Packagist 上游包。
 
 > **Important**: Running `composer require php-ffmpeg/php-ffmpeg` without configuring this repository will install **upstream** Packagist code, **not** this fork's HLS / CTR-HMAC V2 additions.
 
-必须在 `composer.json` 指定此 fork 的 VCS 地址，否则 Composer 默认安装 Packagist 上游包。以下配置锁定当前稳定版。
+以下配置锁定 `2.1.0`，仅在 Composer 能从此仓库解析正式标签 `v2.1.0` 时使用。正式版发布前试用 [RC.1](https://github.com/ussaaass/PHP-FFMpeg/tree/v2.1.0-rc.1) 时，将版本改为 `2.1.0-rc.1`。安装[旧版](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0)用 `2.0.0`。三者均保留同一 VCS 地址。
 
-Configure this fork as a VCS repository in `composer.json`. This example pins the current stable release:
+Use this `2.1.0` configuration only when Composer can resolve the stable `v2.1.0` tag from this fork. Before publication, set the version to `2.1.0-rc.1` to try [RC.1](https://github.com/ussaaass/PHP-FFMpeg/tree/v2.1.0-rc.1). Use `2.0.0` for the [previous release](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0). Keep the same VCS URL for all three versions.
 
 ```json
 {
@@ -73,14 +73,14 @@ Configure this fork as a VCS repository in `composer.json`. This example pins th
         }
     ],
     "require": {
-        "php-ffmpeg/php-ffmpeg": "2.0.0"
+        "php-ffmpeg/php-ffmpeg": "2.1.0"
     }
 }
 ```
 
-保留上述仓库配置，只改 `require` 中的版本。验收 RC 用 `2.1.0-rc.1`；正式发布后才用 `2.1.0`。新项目运行 `composer install`，升级前备份配置和锁文件，再运行 `composer update php-ffmpeg/php-ffmpeg --with-dependencies`。用 `composer show php-ffmpeg/php-ffmpeg` 和 `composer.lock` 核对来源 `ussaaass/PHP-FFMpeg`、版本与提交，提交应用锁文件。
+新项目运行 `composer install`。升级前备份配置和锁文件，再运行 `composer update php-ffmpeg/php-ffmpeg --with-dependencies`。用 `composer show php-ffmpeg/php-ffmpeg` 和 `composer.lock` 核对来源 `ussaaass/PHP-FFMpeg`、版本与提交，提交应用锁文件。
 
-Keep the repository entry and change only the required version. Use `2.1.0-rc.1` for evaluation and `2.1.0` only after stable publication. Run `composer install` in a new project. For upgrades, back up the manifest and lockfile before `composer update php-ffmpeg/php-ffmpeg --with-dependencies`. Check `composer show php-ffmpeg/php-ffmpeg` and `composer.lock` for the `ussaaass/PHP-FFMpeg` source, version and commit. Commit the application lockfile.
+Run `composer install` in a new project. For upgrades, back up the manifest and lockfile before `composer update php-ffmpeg/php-ffmpeg --with-dependencies`. Check `composer show php-ffmpeg/php-ffmpeg` and `composer.lock` for the `ussaaass/PHP-FFMpeg` source, version and commit. Commit the application lockfile.
 
 2.1 的预览、质检、字幕和指标示例需要可信、操作期间不变的输入。预览图、视频和字幕均为明文，须单独授权。升级前检查子类同名方法，回退时恢复原配置、锁文件、播放器和 Worker，再执行 `composer install`。
 
