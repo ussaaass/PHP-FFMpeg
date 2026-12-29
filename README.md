@@ -125,6 +125,9 @@ Version 2.0.0 includes UMP packaging, player and Worker source. UMP is opt-in; i
 
 The installation example above includes the incremental VOD API. Existing CTR-HMAC V2 applications can keep their current packager, media and player. See the [v2.0.0 release and upgrade notes / v2.0.0 发行与升级说明](doc/releases/v2.0.0.md).
 
+[v2.1 本地集成候选](doc/releases/v2.1-readiness.md)：波形、元数据清理、升级回退及存储限制。尚未发行。
+[Local v2.1 integration candidate](doc/releases/v2.1-readiness.md): waveform peaks, metadata sanitization, upgrade, rollback and storage limits. Unreleased.
+
 This clear VOD example expects a trusted, continuous, zero-based local file of known duration, with video at FFprobe stream 0 and Chinese audio at stream 1. Use 64-bit PHP on POSIX with `proc_open`, FFmpeg (libx264 and AAC) and FFprobe on PATH. Supply a fresh immutable version ID, a `DeliverySink` and a URL resolver. The resolver receives `playlist` plus a track ID or `object` plus an object ID.
 
 ```php
@@ -232,6 +235,9 @@ Use `WorkflowRunner::executeResumable()` on a controlled local POSIX filesystem 
 新编码和复用的档位都须按原输入核对真实视频帧和音频范围。合法短尾段可发布，无法核实的变帧率输入会被拒绝。旧任务若因内容不足无法核实，保留检查点和既有发布，参见[源媒体覆盖契约](doc/specs/SDD-20261229-f24-stage-recovery.md#源媒体覆盖契约)。
 
 New and restored renditions must match the source's decoded video frames and audio coverage. A valid short tail can publish; variable frame rate that cannot be verified is rejected. An old task that fails coverage keeps its checkpoint files and existing publication. See the [source media coverage contract](doc/specs/SDD-20261229-f24-stage-recovery.md#source-media-coverage).
+
+
+- [F09 元数据清理指南 / Metadata guide](doc/F09-metadata-guide.md) · [实测边界 / Tested limits](doc/evidence/F09-matrix.md)。本地待审。`inspectMetadata()` 检查计划，`sanitizeMetadata()` 验证后无覆盖发布。拒绝私有语言扩展，媒体内容保留。Local candidate. Inspect the plan, then publish without replacement after verification. Private language extensions are rejected; media content remains.
 
 ### 对象传输与版本发布（F25，未发行） / Object transfer and versioned publication (F25, unreleased)
 
@@ -463,6 +469,11 @@ $clip = $video->clip(FFMpeg\Coordinate\TimeCode::fromSeconds(30), FFMpeg\Coordin
 $clip->filters()->resize(new FFMpeg\Coordinate\Dimension(320, 240), FFMpeg\Filters\Video\ResizeFilter::RESIZEMODE_INSET, true);
 $clip->save(new FFMpeg\Format\Video\X264(), 'video.avi');
 ```
+
+##### 音频波形峰值数据 / Waveform peak data
+
+`$audio->waveformPeaks(PeakOptions::perSecond(29))` 可逐窗读取带符号、分声道峰值。视频可指定全局音轨索引。参阅[双语指南](doc/F08-waveform-guide.md)和[可运行示例](examples/f08.php)。
+`$audio->waveformPeaks(PeakOptions::perSecond(29))` streams signed peaks for each channel; videos can select a global audio stream index. See the [bilingual guide](doc/F08-waveform-guide.md) and [runnable example](examples/f08.php).
 
 ##### Generate a waveform
 

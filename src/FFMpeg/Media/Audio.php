@@ -20,9 +20,17 @@ use FFMpeg\Filters\Audio\SimpleFilter;
 use FFMpeg\Filters\FilterInterface;
 use FFMpeg\Format\FormatInterface;
 use FFMpeg\Format\ProgressableInterface;
+use FFMpeg\Waveform\PeakOptions;
+use FFMpeg\Waveform\WaveformPeaks;
 
 class Audio extends AbstractStreamableMedia
 {
+    /** Analyze decoded peaks independently of media export filters. */
+    public function waveformPeaks(?PeakOptions $options = null): WaveformPeaks
+    {
+        return WaveformPeaks::open($this->pathfile, $options, $this->driver, $this->ffprobe);
+    }
+
     /**
      * {@inheritdoc}
      *
