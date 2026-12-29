@@ -220,17 +220,52 @@ final class MetadataSanitizerTest extends TestCase
         self::assertSame('unsupported', $service->inspect($ass)->jsonSerialize()['status']);
     }
 
-    public function testCoverAndPreservationOfTheAudioTrack(): void
+    private function coveredFlac(): string
     {
         $file = $this->root.'/art.flac';
-        (new Process(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=d=1', '-f', 'lavfi', '-i', 'color=s=32x32:d=0.1',
-            '-map', '0', '-map', '1', '-c:v', 'png', '-frames:v', '1', '-disposition:v', 'attached_pic', $file]))->mustRun();
-        self::assertSame(1, $this->probe($file)['streams'][1]['disposition']['attached_pic']);
+        // Limit the cover at its source: an output frame cap can stop audio before the first FLAC packet.
+        (new Process(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=r=44100:d=1', '-f', 'lavfi', '-i', 'color=s=32x32:r=1:d=1',
+            '-map', '0', '-map', '1', '-c:v', 'png', '-disposition:v', 'attached_pic', $file]))->mustRun();
+        return $file;
+    }
+
+    private function flacPcm(string $file): string
+    {
+        return (new Process(['ffmpeg', '-v', 'error', '-xerror', '-i', $file, '-map', '0:a:0', '-f', 's16le', '-']))->mustRun()->getOutput();
+    }
+
+    public function testCoverAndPreservationOfTheAudioTrack(): void
+    {
+        $file = $this->coveredFlac();
+        $streams = $this->probe($file)['streams'];
+        self::assertSame(['flac', 'png'], array_column($streams, 'codec_name'));
+        self::assertSame(1, $streams[1]['disposition']['attached_pic']);
+        $pcm = $this->flacPcm($file);
+        self::assertSame(44100 * 2, strlen($pcm));
         $service = new MetadataSanitizer();
         self::assertSame('unsupported', $service->inspect($file, MetadataPolicy::privacy()->withCovers('reject'))->jsonSerialize()['status']);
         $summary = $service->sanitize($file, $this->root.'/out.flac')->jsonSerialize();
         self::assertSame(1, $summary['dropped']['covers']);
         self::assertSame(['audio'], array_column($this->probe($this->root.'/out.flac')['streams'], 'codec_type'));
+        self::assertTrue($pcm === $this->flacPcm($this->root.'/out.flac'));
+    }
+
+    public function testCoveredFlacRejectsInvalidOutputs(): void
+    {
+        $this->source = $this->coveredFlac();
+        $target = $this->root.'/out.flac';
+        $source = escapeshellarg($this->source);
+        $this->refuse(new MetadataSanitizer($this->wrapper('cp '.$source.' "$last"')), $target, 'verify');
+        $tagged = 'exec ffmpeg -v error -i '.$source.' -map 0:a -c copy -map_metadata -1 -fflags +bitexact -metadata title=PRIVATE "$last"';
+        $this->refuse(new MetadataSanitizer($this->wrapper($tagged)), $target, 'verify');
+        $truncated = 'ffmpeg "$@"; php -r '.escapeshellarg('ftruncate(fopen($argv[1], "r+"), filesize($argv[1]) - 1);').' "$last"';
+        $this->refuse(new MetadataSanitizer($this->wrapper($truncated)), $target, 'verify');
+
+        // Change only the staged packet report, preserving a valid digest shape and a decodable file.
+        foreach (['s/|pts=0|/|pts=1|/', 's/data_hash=SHA256:[a-f0-9]*/data_hash=SHA256:'.str_repeat('0', 64).'/'] as $edit) {
+            $probe = $this->wrapper('case "$*" in *-show_packets*media.flac) ffprobe "$@" | sed '.escapeshellarg($edit).';; *) exec ffprobe "$@";; esac');
+            $this->refuse(new MetadataSanitizer('ffmpeg', $probe), $target, 'verify');
+        }
     }
 
     public function testFreshOutputProbeBypassesOldMetadataAndDetectsLateDamage(): void
