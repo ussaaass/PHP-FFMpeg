@@ -74,7 +74,7 @@ for (const tracks of [[], [{ ...timing, paddingSamples: 1 }], [timing, { ...othe
   assert.throws(() => vodAacConfig(Hls, { tracks }));
 }
 
-const events = ['BUFFER_APPENDING', 'BUFFER_CREATED', 'BUFFER_APPENDED', 'LEVEL_PTS_UPDATED'];
+const events = ['BUFFER_APPENDING', 'BUFFER_CREATED', 'BUFFER_APPENDED', 'LEVEL_PTS_UPDATED', 'INIT_PTS_FOUND'];
 const api = { ...Hls, Events: Object.fromEntries(events.map(k => [k, k])),
   DefaultConfig: { ...Hls.DefaultConfig, bufferController: class { destroy() {} } } };
 const emitter = new EventEmitter();
@@ -121,5 +121,60 @@ for (const delay of [0.04, 0.08]) {
     assert.equal(incomplete.start, undefined);
   }
 }
+for (const sign of [-1, 1]) {
+  const tail = { ...lastAudio, sn: 3075, playlistOffset: 16 - head + sign * 1.02e-6,
+    tagList: [['INF', '0.021333333']] };
+  append(tail, 'audio', 16 - 1 / 48000);
+  assert.equal(tail.start, undefined);
+  for (const change of [{ sn: 100 }, { tagList: [['INF', '0.021']] }, { endPTS: 16 + head - 2e-6 }]) {
+    const wrong = { ...tail, ...change };
+    append(wrong, 'audio');
+    assert.equal(wrong.start, undefined);
+  }
+  append(tail, 'audio');
+  assert.equal(tail.start, 16 - head);
+}
+const main = { type: 'main', sn: 3070, cc: 0, level: 0, playlistOffset: 4977.471998979032 };
+const mapped = 1024.049006 / 48000;
+function offset(frag, value) {
+  const data = { frag, type: 'audio', offset: value };
+  emitter.emit('BUFFER_APPENDING', '', data);
+  return data.offset;
+}
+function init(samples) {
+  emitter.emit('INIT_PTS_FOUND', '', { frag: main, initPTS: samples, timescale: 48000 });
+}
+init(1024.049006);
+assert.equal(offset(main, -mapped), -head);
+assert.equal(offset({ ...main, sn: 3075 }, -mapped), -head);
+assert.equal(offset({ ...main, cc: 1 }, -mapped), -mapped - head);
+assert.equal(offset({ ...main, type: 'audio' }, -mapped), -mapped - head);
+assert.equal(offset(main, -0.5), -0.5 - head);
+init(1025);
+assert.equal(offset(main, -1025 / 48000), -1025 / 48000 - head);
+init(0);
+assert.equal(offset(main, 0), -head);
 controller.destroy();
+const zero = new (vodAacConfig(api, { audioOnly: true, tracks: [timing] }).bufferController)(emitter);
+init(0);
+assert.equal(offset(main, 0), 0);
+init(1024.049006);
+assert.equal(offset(main, -mapped), -mapped);
+zero.destroy();
+const untrimmed = { ...timing, sampleRate: 44100, validSamples: 706624, paddingSamples: 0 };
+const tiny = new (vodAacConfig(api, { audioOnly: true, tracks: [untrimmed] }).bufferController)(emitter);
+const end = untrimmed.validSamples / untrimmed.sampleRate;
+const duration = 64 / untrimmed.sampleRate;
+const grid = Math.floor(end * 1e6) / 1e6;
+const short = { ...lastAudio, startPTS: end - duration, endPTS: end, duration, playlistOffset: end - duration,
+  tagList: [['INF', duration.toFixed(9)]] };
+append(short, 'audio', grid - 1 / untrimmed.sampleRate);
+append(short, 'audio', grid, end - duration / 2);
+append(short, 'audio', end);
+assert.equal(short.start, undefined);
+append(short, 'audio', grid);
+assert.equal(short.start, grid - duration);
+assert.equal(short.duration, duration);
+assert.equal(short.endPTS, end);
+tiny.destroy();
 assert.deepEqual(emitter.eventNames(), []);

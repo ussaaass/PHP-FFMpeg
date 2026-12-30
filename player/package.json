@@ -33,6 +33,7 @@
     "test:vod-transcode": "node test/ump-clear-browser.mjs --switching --bframes --devices --mixed-aac --transcode --chrome-only",
     "test:vod-aac": "node test/vod-aac.mjs",
     "test:vod-eos": "node test/vod-eos.mjs",
+    "test:vod-eos-long": "node test/vod-eos-long.mjs",
     "test:vod-timeline": "node test/vod-sdk.mjs --timeline",
     "test:ump-protection": "node test/ump-protection.mjs && node test/ump-loaders.mjs && node test/ump-session.mjs",
     "test:ump-protected": "node test/ump-clear-browser.mjs --protected",
