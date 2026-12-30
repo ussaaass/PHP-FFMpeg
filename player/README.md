@@ -166,6 +166,10 @@ The [RustFS experiment](test/ump-store-cdn.mjs) runs Chrome at 1 MiB, then repla
 
 ## Separate AAC-LC for fMP4 VOD
 
+Run `npm run build` and `npm run test:vod-eos` with Chrome, PHP and Composer dependencies, FFmpeg and FFprobe installed. The test generates local media and checks the final decoded tone, the last two video frames, natural end of playback, and a missing audio fragment. Pass `-- single`, `-- copy`, `-- mixed`, `-- audio`, `-- video` or `-- missing` to the test command to isolate a case.
+
+With hls.js 1.7.3 the timing adapter reconciles short final fragments with the playlist and the actual buffered range after AAC priming or video composition delay. Rebuild and deploy the private player bundle with the application. To roll back, restore the previous player bundle and matching worker assets together. The stored media and playlists are unchanged.
+
 Run `npm run test:vod-transcode -- --copy` for headless Chrome playback of copied H.264 and re-encoded HEVC with two copied AAC tracks, clear and protected. Use `--copy-hevc` in place of `--copy` for copied HEVC and re-encoded H.264; this requires HEVC MSE. The final AAC fragment may use a default packet size in `tfhd` or individual sizes in `trun`. The loader checks payload length before trimming the playback copy. See [probe, ladder and stream-copy requirements](../doc/specs/SDD-20261222-vod-sdk-review.md#k1k3-probing-rendition-selection-and-stream-copy).
 
 On macOS with FFmpeg VideoToolbox and Chrome HEVC MSE, `npm run test:vod-transcode -- --videotoolbox` exercises hardware H.264 and HEVC. Add `--copy-hevc` to copy HEVC and AAC while encoding H.264. `node test/vod-benchmark.mjs --videotoolbox` compares software and hardware H.264 at 1080p and 2160p; add `--hevc` for HEVC. Each run verifies its own objects and compares timelines because hardware output sizes can vary.

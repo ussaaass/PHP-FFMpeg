@@ -14,9 +14,30 @@ export function clearVodAacConfig(Hls, { sampleRate, primingSamples, validSample
   const end = validSamples / sampleRate;
   class TimedBufferController extends Hls.DefaultConfig.bufferController {
     constructor(hls, tracker) {
+      const tails = new WeakMap();
       // The default controller captures offset in its own listener during dispatch.
       const adjust = (_, data) => {
+        tails.delete(data.frag);
         if (data.type === 'audio' && Number.isFinite(data.offset)) data.offset -= delayFor ? delayFor(data.frag) : delay;
+      };
+      // In 1.7.3 a tail with <4 ms of raw PTS overlap can be marked as a gap.
+      // Parsing and appending can finish in either order. Only align a complete
+      // buffered tail, leaving packet timestamps and the media bytes untouched.
+      const close = (a, b) => Math.abs(a - b) < 1e-6;
+      const alignTail = (_, { frag, type, timeRanges }) => {
+        if (!frag.endList || frag.gap || (type !== 'audio' && type !== 'video')) return;
+        if (timeRanges) tails.set(frag, timeRanges[type]);
+        const ranges = tails.get(frag);
+        if (!ranges?.length || !(frag.startPTS >= end - 0.004)) return;
+        const last = ranges.length - 1;
+        if (!close(ranges.end(last), end)) return;
+        // Video edit lists can remove the composition delay. Require the DTS
+        // span, playlist and actual presentation end to agree independently.
+        const shift = type === 'audio' ? (delayFor ? delayFor(frag) : delay) : frag.startPTS - frag.startDTS;
+        const presented = frag.startPTS - shift;
+        if (shift > 0 && presented >= 0 && presented < end && ranges.start(last) <= presented + 1e-6 &&
+            close(presented, frag.playlistOffset) && close(frag.endPTS - shift, end) &&
+            (type === 'audio' || close(frag.endDTS, end))) frag.setStart(presented);
       };
       const configure = (_, { tracks }) => {
         const buffer = tracks.audio?.buffer;
@@ -27,9 +48,13 @@ export function clearVodAacConfig(Hls, { sampleRate, primingSamples, validSample
       };
       hls.on(Hls.Events.BUFFER_APPENDING, adjust);
       super(hls, tracker);
+      hls.on(Hls.Events.LEVEL_PTS_UPDATED, alignTail);
+      hls.on(Hls.Events.BUFFER_APPENDED, alignTail);
       hls.on(Hls.Events.BUFFER_CREATED, configure);
       this.removeTiming = () => {
         hls.off(Hls.Events.BUFFER_APPENDING, adjust);
+        hls.off(Hls.Events.LEVEL_PTS_UPDATED, alignTail);
+        hls.off(Hls.Events.BUFFER_APPENDED, alignTail);
         hls.off(Hls.Events.BUFFER_CREATED, configure);
       };
     }
