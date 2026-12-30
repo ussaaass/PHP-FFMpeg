@@ -2,7 +2,11 @@
 
 All Notable changes to the library will be documented in this file
 
-## [Unreleased]
+## [2.1.0]
+
+以下十二项变更以 [v2.0.0](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0) 为基线。候选版验证使用 [v2.1.0-rc.1](https://github.com/ussaaass/PHP-FFMpeg/tree/v2.1.0-rc.1)。升级前检查子类同名方法，保留原配置、锁文件、播放器和媒体版本。详见[发行与回退说明](doc/releases/v2.1.0.md)。
+
+The twelve changes below are relative to [v2.0.0](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0). Candidate testing used [v2.1.0-rc.1](https://github.com/ussaaass/PHP-FFMpeg/tree/v2.1.0-rc.1). Check subclass methods and retain the previous manifest, lockfile, player and media version. See [release and rollback notes](doc/releases/v2.1.0.md).
 
 [v2.1 集成范围与升级回退 / v2.1 integration scope, upgrade and rollback](doc/releases/v2.1-readiness.md)
 
@@ -13,7 +17,7 @@ All Notable changes to the library will be documented in this file
 - [F25 第二轮 / Round two](doc/specs/SDD-20261230-f25-object-storage-resume.md)：固定快照 Range、不可变版本发布、旧会话、传输控制及显式 Abort。Snapshot-pinned Range, immutable publication, retained sessions, transfer control and explicit abort.
 - [F25 第一轮 / Round one](doc/specs/SDD-20261230-f25-object-storage-resume.md)：可选 S3 传输、分块检查点与完整回读。Optional S3 transfer, multipart checkpoints and full readback.
 
-- [F24 第三轮 / Round three](doc/evidence/F24-matrix.md)：显式释放或放弃、阶段时限，验收中，未发行。Explicit release or abandonment and stage deadlines; acceptance pending, unreleased.
+- [F24 本地阶段恢复 / Local stage recovery](doc/evidence/F24-matrix.md)：复用已验证的完整档位，支持阶段时限、显式释放和放弃。Reuse verified complete renditions with stage deadlines, explicit cleanup and abandonment.
 - F24 修复独立审查发现的截断误发布：新档位、复用档位及未决发布均核对原始媒体覆盖。F24 fixes truncated publication found in independent review: check source media coverage for new and reused renditions and pending publications. [Evidence / 证据](doc/evidence/F24.md).
 
 - 新增 [F21 编码基准](doc/evidence/F21.md)：受限计划、并发吞吐、质量和码率配对、可独立复核的 JSONL。
@@ -22,13 +26,23 @@ All Notable changes to the library will be documented in this file
 - 新增可选 [F20 策略](doc/specs/SDD-20261227-f20-hardware-fallback.md)、严格 VideoToolbox 预检、交付前单次软件重新准入和位深回读。[设备验收](doc/evidence/F20.md)区分分片边界与严格 GOP、净码率与画质配对，以及素材时长与墙钟负载。
 - Added opt-in [F20 policies](doc/specs/SDD-20261227-f20-hardware-fallback.md), strict VideoToolbox trials, one budgeted software retry before delivery and depth readback. [Device acceptance](doc/evidence/F20.md) distinguishes segment boundaries from strict GOP, payload rate from quality pairing, and source duration from wall load.
 
+- [F03 拖动预览](doc/specs/SDD-20261224-f03-storyboard.md)：分页 JPEG 或 WebP 雪碧图、WebVTT 和 JSON 索引，可选播放器画布与应用加载器。
 - Added [F03 seek previews](doc/specs/SDD-20261224-f03-storyboard.md): paged JPEG or WebP sheets, WebVTT and JSON indexes, and an opt-in player canvas with an application-provided loader.
+- [F04 媒体质检](doc/specs/SDD-20261224-f04-quality.md)：分流检查时间和异常区间，区分扫描不完整与损坏包。
 - Added opt-in [F04 media quality inspection](doc/specs/SDD-20261224-f04-quality.md) with per-stream intervals, timing checks and separate handling for incomplete scans and corrupt packets.
+- [F06 封面选帧](doc/specs/SDD-20261224-f06-covers.md)：评分、去重、手动时间点和私有输出。WebP 编码器缺失或试跑失败时告警并回退 JPEG，雪碧图仍严格检查格式。
 - Added [F06 cover selection](doc/specs/SDD-20261224-f06-covers.md) with quality scores, duplicate suppression, manual timestamps and private JPEG or WebP output.
 - WebP cover requests warn and fall back to JPEG when the encoder is missing or fails its trial. Storyboard format checks remain strict.
+- [F07 动态预览](doc/specs/SDD-20261224-f07-motion.md)：从封面时间生成受限的无声 MP4，悬停播放失败时保留静态图。
 - Added [F07 motion previews](doc/specs/SDD-20261224-f07-motion.md) with bounded video-only MP4 clips from cover timestamps and opt-in hover playback with still fallback.
+- [F11 外挂字幕](doc/specs/SDD-20261224-f11-subtitles.md)：转换 SRT 和 WebVTT，支持正负偏移、强制和听障标记及授权切换。
 - Added [F11 external subtitles](doc/specs/SDD-20261224-f11-subtitles.md): SRT and WebVTT conversion, signed offsets, forced and SDH metadata, and authorized browser track switching.
+- [F17 参考画质指标](doc/specs/SDD-20261226-f17-quality-metrics.md)：检查对齐，计算 SSIM、PSNR、可选 VMAF 和分段百分位。
 - Added [F17 reference video metrics](doc/specs/SDD-20261226-f17-quality-metrics.md) with alignment checks, SSIM, PSNR, optional VMAF and segment percentiles.
+
+长音频应逐窗处理，元数据清理不保证匿名化。明文 VOD 仍为默认，CTR-HMAC V2 保持兼容，UMP 仍须显式启用且为实验功能。播放器保持私有，AWS SDK 仅为可选依赖。
+
+Stream long audio by window. Metadata sanitization cannot guarantee anonymity. Clear VOD stays the default, CTR-HMAC V2 remains compatible, and UMP remains experimental and opt-in. The player stays private and the AWS SDK is optional.
 
 ## [2.0.0] - 2026-12-24
 

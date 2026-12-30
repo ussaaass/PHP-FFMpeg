@@ -52,11 +52,17 @@ appear in latest ffmpeg version.
 
 ## Installation
 
-This library requires PHP 8.0 or higher (tested up to PHP 8.6 and Symfony 8.0).
+本库要求 PHP 8.0 以上，已测试至 PHP 8.6 和 Symfony 8.0。参阅 [v2.1.0 的十二项功能与升级回退说明](doc/releases/v2.1.0.md)。
+
+This library requires PHP 8.0 or higher (tested up to PHP 8.6 and Symfony 8.0). See [the twelve changes in v2.1.0, upgrade and rollback](doc/releases/v2.1.0.md).
+
+必须在 `composer.json` 指定此 fork 的 VCS 地址，否则 Composer 默认安装 Packagist 上游包。
 
 > **Important**: Running `composer require php-ffmpeg/php-ffmpeg` without configuring this repository will install **upstream** Packagist code, **not** this fork's HLS / CTR-HMAC V2 additions.
 
-To install **this fork** via Composer, add it as a VCS repository in your project's `composer.json`:
+以下配置锁定 `2.1.0`，仅在 Composer 能从此仓库解析正式标签 `v2.1.0` 时使用。正式版发布前试用 [RC.1](https://github.com/ussaaass/PHP-FFMpeg/tree/v2.1.0-rc.1) 时，将版本改为 `2.1.0-rc.1`。安装[旧版](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0)用 `2.0.0`。三者均保留同一 VCS 地址。
+
+Use this `2.1.0` configuration only when Composer can resolve the stable `v2.1.0` tag from this fork. Before publication, set the version to `2.1.0-rc.1` to try [RC.1](https://github.com/ussaaass/PHP-FFMpeg/tree/v2.1.0-rc.1). Use `2.0.0` for the [previous release](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0). Keep the same VCS URL for all three versions.
 
 ```json
 {
@@ -67,16 +73,24 @@ To install **this fork** via Composer, add it as a VCS repository in your projec
         }
     ],
     "require": {
-        "php-ffmpeg/php-ffmpeg": "2.0.0"
+        "php-ffmpeg/php-ffmpeg": "2.1.0"
     }
 }
 ```
 
-This pins the fork's [v2.0.0 stable release](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0). Run `composer install` in a new project or `composer update php-ffmpeg/php-ffmpeg --with-dependencies` with an existing lockfile. Verify that `composer show php-ffmpeg/php-ffmpeg` lists `ussaaass/PHP-FFMpeg` as the source and commit the application lockfile. Use `dev-master` only for development, or a local `path` repository for a nearby checkout.
+新项目运行 `composer install`。升级前备份配置和锁文件，再运行 `composer update php-ffmpeg/php-ffmpeg --with-dependencies`。用 `composer show php-ffmpeg/php-ffmpeg` 和 `composer.lock` 核对来源 `ussaaass/PHP-FFMpeg`、版本与提交，提交应用锁文件。
+
+Run `composer install` in a new project. For upgrades, back up the manifest and lockfile before `composer update php-ffmpeg/php-ffmpeg --with-dependencies`. Check `composer show php-ffmpeg/php-ffmpeg` and `composer.lock` for the `ussaaass/PHP-FFMpeg` source, version and commit. Commit the application lockfile.
+
+2.1 的预览、质检、字幕和指标示例需要可信、操作期间不变的输入。预览图、视频和字幕均为明文，须单独授权。升级前检查子类同名方法，回退时恢复原配置、锁文件、播放器和 Worker，再执行 `composer install`。
+
+The 2.1 preview, inspection, subtitle and metrics examples assume trusted inputs that remain unchanged. Authorize plaintext images, preview clips and subtitles separately. Check subclass method names before upgrading. To roll back, restore the manifest, lockfile, player and Worker and run `composer install`.
 
 See the [changelog](CHANGELOG.md), [acceptance boundaries](doc/compliance/compatibility-matrix.md) and [release and rollback checklist](doc/specs/SDD-20261221-fork-releases.md).
 
-## Media quality inspection (unreleased)
+## Media quality inspection
+
+媒体质检（F04）：逐流解码会多次读取文件。`complete` 表示检查已运行，仍须查看 `durationMismatch` 和各流结果；`incomplete` 需排查缺失证据。示例中的 120 秒是预期时长。
 
 ```php
 $report = (new FFMpeg\Inspection\MediaQualityInspector())->inspect(
@@ -90,7 +104,11 @@ Run separately on trusted immutable local inputs and clear outputs. This scans p
 
 See [F04 thresholds and limitations](doc/specs/SDD-20261224-f04-quality.md) before using the advisory signals.
 
-## External subtitles (unreleased)
+<a id="external-subtitles-unreleased"></a>
+
+## External subtitles
+
+外挂字幕（F11）：每次转换一份获授权的 UTF-8 SRT 或 WebVTT，正偏移表示延后显示。发布前核对裁剪和丢弃记录，单独保护输出的明文字幕。
 
 ```php
 $result = (new FFMpeg\Subtitle\SubtitleConverter())->convert(
@@ -105,7 +123,9 @@ Convert each authorized UTF-8 `srt` or `webvtt` resource separately (4 MiB input
 
 Deliver `track` metadata to the [player](player/README.md#external-subtitles). Store the returned plaintext `webvtt` separately with the correct video version and authorize every request. See [F11](doc/specs/SDD-20261224-f11-subtitles.md).
 
-## Reference quality metrics (unreleased)
+## Reference quality metrics
+
+参考画质（F17）：使用同源、时间戳和尺寸一致的逐行 SDR 视频。先确认对齐再比较 SSIM、PSNR；缺少 VMAF 滤镜或模型时查看跳过原因。
 
 ```php
 $report = (new FFMpeg\Inspection\VideoQualityComparator())->compare(
@@ -125,8 +145,9 @@ Version 2.0.0 includes UMP packaging, player and Worker source. UMP is opt-in; i
 
 The installation example above includes the incremental VOD API. Existing CTR-HMAC V2 applications can keep their current packager, media and player. See the [v2.0.0 release and upgrade notes / v2.0.0 发行与升级说明](doc/releases/v2.0.0.md).
 
-[v2.1 本地集成候选](doc/releases/v2.1-readiness.md)：波形、元数据清理、升级回退及存储限制。尚未发行。
-[Local v2.1 integration candidate](doc/releases/v2.1-readiness.md): waveform peaks, metadata sanitization, upgrade, rollback and storage limits. Unreleased.
+[2.1 验证记录](doc/releases/v2.1-readiness.md)：默认仍为明文 VOD。CTR-HMAC V2 可沿用原有媒体与播放器。UMP 须显式启用，接口和格式仍属实验范围。播放器包保持私有。
+
+[2.1 verification history](doc/releases/v2.1-readiness.md): clear VOD remains the default. Keep existing CTR-HMAC V2 media and players. UMP requires explicit opt-in and its API and format remain experimental. The player package stays private.
 
 This clear VOD example expects a trusted, continuous, zero-based local file of known duration, with video at FFprobe stream 0 and Chinese audio at stream 1. Use 64-bit PHP on POSIX with `proc_open`, FFmpeg (libx264 and AAC) and FFprobe on PATH. Supply a fresh immutable version ID, a `DeliverySink` and a URL resolver. The resolver receives `playlist` plus a track ID or `object` plus an object ID.
 
@@ -162,7 +183,9 @@ Implement [DeliverySink](src/FFMpeg/Format/Hls/Vod/DeliverySink.php) for increme
 
 For [experimental UMP](doc/specs/SDD-20261222-ump-security.md), `runExperimentalProtected()` also returns `descriptorRef` and `descriptorRevision`. Keep these alongside the index. Render playlists from `MediaIndex`; deliver the version's encrypted `meta.bin` separately to the [experimental player](player/README.md). UMP requires PHP OpenSSL. Keep matching SDK, player and Worker versions together.
 
-## Cover selection (unreleased)
+## Cover selection
+
+封面选帧（F06）：支持自动评分去重和手动时间点。每次调用使用新的私有目录。WebP 编码器缺失或试跑失败时会告警并回退 JPEG，请使用实际返回的文件名。
 
 ```php
 $selector = new FFMpeg\Preview\CoverSelector();
@@ -174,13 +197,17 @@ foreach ($covers as $cover) {
 $manual = $selector->generate($localVideo, $anotherNewDirectory, manualMs: 1250);
 ```
 
-Use a trusted immutable local file up to 24 hours long. Both modes run [full quality checks](#media-quality-inspection-unreleased) before sampling, so allow for multiple file reads. Set a limit of 1–10, even dimensions of 16–4096 pixels and `format: 'jpeg'` or `'webp'` (requires the WebP trial). Output is fitted with padding. Use a separate new directory under a private parent for each call. Authorize these plaintext assets separately and publish only after success.
+Use a trusted immutable local file up to 24 hours long. Both modes run [full quality checks](#media-quality-inspection) before sampling, so allow for multiple file reads. Set a limit of 1–10, even dimensions of 16–4096 pixels and `format: 'jpeg'` or `'webp'` (requires the WebP trial). Output is fitted with padding. Use a separate new directory under a private parent for each call. Authorize these plaintext assets separately and publish only after success.
 
 Automatic selection returns up to the limit, possibly `[]`. Manual selection returns one frame at or after the target on the millisecond timeline, retaining `warnings`. An out-of-range request or a target after the last available frame throws. Inspect `metrics` and `warnings` alongside the 0–100 technical score. See [F06 criteria](doc/specs/SDD-20261224-f06-covers.md).
 
 For WebP covers, FFmpeg must be built with `libwebp`. On Homebrew, install `ffmpeg-full` and pass its binaries to `new FFMpeg\Preview\CoverSelector('/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg', '/opt/homebrew/opt/ffmpeg-full/bin/ffprobe')` (adjust the prefix with `brew --prefix ffmpeg-full`). When the encoder is missing or its trial fails, a WebP request emits one `E_USER_WARNING` and falls back to JPEG. Use the returned `.jpg` filenames and check `warnings` for `webp_unavailable`. JPEG requests do not probe WebP.
 
-## Motion previews (unreleased)
+<a id="motion-previews-unreleased"></a>
+
+## Motion previews
+
+动态预览（F07）：从同一视频选取 1 至 5 个封面时间点，按播放顺序生成无声 MP4。主动排除敏感区间，无可用片段时保留静态封面。
 
 ```php
 $times = array_column(array_slice($covers, 0, 3), 'timeMs');
@@ -195,7 +222,11 @@ Pass 1–5 F06 timestamps from the same immutable file in playback order. Set ev
 
 Requires `libx264`. On success the new private directory contains only `preview.mp4` (H.264 without audio). The result includes `file`, `bytes`, `durationMs`, dimensions, `fps` and `segments` with source windows and output frame counts. The byte cap is checked after encoding; oversized files are discarded and the call throws. Only publish after success, with separate authorization. See the [player binding](player/README.md#motion-previews) and [F07 specification](doc/specs/SDD-20261224-f07-motion.md).
 
-## Seek previews (unreleased)
+<a id="seek-previews-unreleased"></a>
+
+## Seek previews
+
+拖动预览（F03）：在新目录生成分页雪碧图和 WebVTT、JSON 索引。只在编码和回读均支持 WebP 时指定该格式；此处不会自动回退 JPEG。
 
 ```php
 $index = (new FFMpeg\Preview\Storyboard())->generate(
@@ -226,7 +257,7 @@ docker compose --profile ffmpeg9 run --rm \
 
 The [example](examples/hls-workflow.php) produces **clear** 360p, 480p and 720p fMP4 HLS. Stop here for ordinary HLS. For encrypted VOD, run the separate PHP packager below after encoding completes. Neither `WorkflowRunner` nor FFmpeg performs V2 encryption.
 
-### 本地档位恢复（F24，未发行） / Local rendition recovery (F24, unreleased)
+### 本地档位恢复 / Local rendition recovery (F24)
 
 在受控本地 POSIX 目录使用 `WorkflowRunner::executeResumable()`，可在新 PHP 进程复用已验证的完整档位。首版目标为单 MP4、明文 AVC/AAC fMP4 主列表、新目录发布。普通 `execute()` 仍是共享执行入口。保留私有检查点与稳定密钥，暂停和取消后查询 F24 状态；发布未决时用相同计划核实。用 `previewCleanup()` 预览，`cleanup()` 释放完成副本，`abandon()` 放弃恢复。参阅[示例](experiments/f24/example.php)、[清理契约及兼容边界](doc/evidence/F24-matrix.md)与[验收证据](doc/evidence/F24.md)。
 
@@ -237,9 +268,7 @@ Use `WorkflowRunner::executeResumable()` on a controlled local POSIX filesystem 
 New and restored renditions must match the source's decoded video frames and audio coverage. A valid short tail can publish; variable frame rate that cannot be verified is rejected. An old task that fails coverage keeps its checkpoint files and existing publication. See the [source media coverage contract](doc/specs/SDD-20261229-f24-stage-recovery.md#source-media-coverage).
 
 
-- [F09 元数据清理指南 / Metadata guide](doc/F09-metadata-guide.md) · [实测边界 / Tested limits](doc/evidence/F09-matrix.md)。本地待审。`inspectMetadata()` 检查计划，`sanitizeMetadata()` 验证后无覆盖发布。拒绝私有语言扩展，媒体内容保留。Local candidate. Inspect the plan, then publish without replacement after verification. Private language extensions are rejected; media content remains.
-
-### 对象传输与版本发布（F25，未发行） / Object transfer and versioned publication (F25, unreleased)
+### 对象传输与版本发布 / Object transfer and versioned publication (F25)
 
 将已经验证的本地文件交给 `FFMpeg\Storage\MultipartUploader`。提供私有检查点，首次调用 `upload()`，中断后在新 PHP 进程显式调用 `resume()`。`verified` 只表示指定对象完整回读通过。AWS SDK 是可选依赖，适配器要求服务端支持条件写入与分块 SHA-256。参阅[调用示例](experiments/f25/upload.php)、[完整契约](doc/specs/SDD-20261230-f25-object-storage-resume.md)和[验收范围](doc/evidence/F25.md)。
 
@@ -470,7 +499,17 @@ $clip->filters()->resize(new FFMpeg\Coordinate\Dimension(320, 240), FFMpeg\Filte
 $clip->save(new FFMpeg\Format\Video\X264(), 'video.avi');
 ```
 
+##### 本地元数据清理 / Local metadata sanitization (F09)
+
+先用 `inspectMetadata()` 检查计划，再用 `sanitizeMetadata()` 写入同容器的新路径，检查 `verified()`。仅清理策略覆盖的可见字段；字幕正文和媒体内容仍可能含隐私信息。参阅[指南](doc/F09-metadata-guide.md)与[实测边界](doc/evidence/F09-matrix.md)。
+
+Inspect the plan with `inspectMetadata()`, write to a new path in the same container format with `sanitizeMetadata()` and check `verified()`. Only visible fields covered by the policy are in scope. Subtitle text and media can still contain private information. See the [guide](doc/F09-metadata-guide.md) and [tested limits](doc/evidence/F09-matrix.md).
+
 ##### 音频波形峰值数据 / Waveform peak data
+
+长文件用 `consume()` 或 `windows()` 逐窗处理。`collect()` 会保留所有窗口，内存随窗口数增长。
+
+For long files, stream with `consume()` or `windows()`. Memory use with `collect()` grows with the number of retained windows.
 
 `$audio->waveformPeaks(PeakOptions::perSecond(29))` 可逐窗读取带符号、分声道峰值。视频可指定全局音轨索引。参阅[双语指南](doc/F08-waveform-guide.md)和[可运行示例](examples/f08.php)。
 `$audio->waveformPeaks(PeakOptions::perSecond(29))` streams signed peaks for each channel; videos can select a global audio stream index. See the [bilingual guide](doc/F08-waveform-guide.md) and [runnable example](examples/f08.php).
