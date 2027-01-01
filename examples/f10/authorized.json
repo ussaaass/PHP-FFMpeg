@@ -1,0 +1,9 @@
+{
+  "videoStream": 0, "fps": 25, "seconds": 2,
+  "variants": [{"height":180,"bitrate":250000},{"height":360,"bitrate":700000}],
+  "authorizedAudio": [
+    {"stream":1,"language":"en","default":true,"name":"English","channels":1},
+    {"stream":2,"language":"ja","default":false,"name":"Japanese","channels":1}
+  ],
+  "subtitle": {"file":"sample.srt","language":"en","label":"English"}
+}

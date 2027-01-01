@@ -15,6 +15,8 @@ const files = ['README.md', '../README.md', 'specs/SDD-20261221-standards-eviden
   'specs/SDD-20261229-f24-stage-recovery.md', 'evidence/F24.md',
   'specs/SDD-20261230-f25-object-storage-resume.md',
   'F25-storage-guide.md', 'F08-waveform-guide.md', 'specs/SDD-20261227-f08-waveform-peaks.md',
+  'F12-loudness.md', 'specs/SDD-20261228-f12-loudness.md',
+  'F13-clipping.md', 'specs/SDD-20261228-f13-clipping.md',
   'F09-metadata-guide.md', 'specs/SDD-20261231-f09-metadata.md',
   'specs/SDD-20261228-f21-encoder-benchmarks.md',
   'specs/SDD-20261224-f04-quality.md',

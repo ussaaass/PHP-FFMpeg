@@ -8,7 +8,7 @@ The format is intentionally private and uses fixed, public test keys. It is not 
 
 - Docker Desktop or Docker Engine with Compose v2.
 - The isolated image uses Node.js `24.21.0`, npm `11.19.0`, and the locked hls.js `1.7.3` package.
-- The sample MP4 file `/Users/macbookpro/Devs/samples/26.mp4` (or another local MP4 supplied through `SAMPLE_FILE`).
+- The sample MP4 file `${HOME}/samples/26.mp4` (or another local MP4 supplied through `SAMPLE_FILE`).
 - Desktop Chrome with Media Source Extensions and H.264 support.
 - Network access on the first build to fetch the locked hls.js npm package and FFmpeg 9.0.2 archive.
 
@@ -19,7 +19,7 @@ No PHP, Node.js, npm, FFmpeg, or FFprobe installation is needed on the host.
 Run this from the repository root, replacing the sample path if needed:
 
 ```sh
-SAMPLE_FILE=/Users/macbookpro/Devs/samples/26.mp4 docker compose -f experiments/hls-ctr-demo/compose.yaml up --build
+SAMPLE_FILE=${HOME}/samples/26.mp4 docker compose -f experiments/hls-ctr-demo/compose.yaml up --build
 ```
 
 The service binds only to `127.0.0.1:8789`. Open <http://localhost:8789>. It scales and encodes the first eight seconds of the sample as 480p H.264 at a 500 kbit/s target, retaining the two approximately four-second fMP4 media segments in the HLS playlist. Each media segment is independently encrypted into authenticated CTR records and described by a sidecar; the initialization segment stays clear. This preserves normal HLS segment timestamps and lets hls.js load the second media segment separately.
@@ -61,7 +61,7 @@ The player resumed an interrupted H.264 CTR response at the next authenticated r
 Run this isolated experiment from the repository root:
 
 ```sh
-SAMPLE_FILE=/Users/macbookpro/Devs/samples/26.mp4 docker compose -f experiments/hls-ctr-progressive-demo/compose.yaml up --build
+SAMPLE_FILE=${HOME}/samples/26.mp4 docker compose -f experiments/hls-ctr-progressive-demo/compose.yaml up --build
 ```
 
 It binds to <http://localhost:8790> and stores its outputs under `experiments/hls-ctr-progressive-demo/output/`. It does not modify the baseline Demo at port 8789.

@@ -9,6 +9,8 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 - [来源与许可](standards/README.md) · [实验档案](evidence/README.md) · [架构决策](decisions/README.md) · [维护与检查](compliance/README.md)
 - [Sources and rights](standards/README.md) · [Experiment archive](evidence/README.md) · [Architecture decisions](decisions/README.md) · [Maintenance and checks](compliance/README.md)
 
+- [v2.2.0 发行准备与升级](releases/v2.2.0.md) · [F10 多音轨](../examples/f10/README.md) · [F12 响度](F12-loudness.md) · [F13 精剪](F13-clipping.md)
+- [v2.2.0 release preparation and upgrade](releases/v2.2.0.md) · [F10 Multi-audio](../examples/f10/README.md) · [F12 Loudness](F12-loudness.md) · [F13 Clipping](F13-clipping.md)
 - [v2.1 本地集成与发行检查](releases/v2.1-readiness.md)
 - [v2.1 local integration and release checks](releases/v2.1-readiness.md)
 - [v2.0.0 发行与升级说明](releases/v2.0.0.md)

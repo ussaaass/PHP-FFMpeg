@@ -1,6 +1,9 @@
 # F01：工具与 CPU 能力
 # F01: Tool and CPU capabilities
 
+F12 使用 `FFMpegCapabilities::inventoryNames` 解析实际二进制 `-filters`，要求 `loudnorm`、`aresample`、`aformat`、`astats`、`ebur128`、`ametadata` 和 `volume`。缺少时以 `capabilities/missing_<name>` 终止。清单不能确认参数兼容性；实跑仍须支持三位 I 元数据、dualmono、命名实例和双精度增益。见 [F12](SDD-20261228-f12-loudness.md)。
+F12 parses the selected binary's `-filters` with `FFMpegCapabilities::inventoryNames`. The seven filters above are mandatory for F12. Absence gives `capabilities/missing_<name>`. Inventory cannot guarantee options: actual runs require three-decimal I metadata, dualmono, named instances and double-precision gain. See [F12](SDD-20261228-f12-loudness.md).
+
 状态：Approved。2026-12-24，维护者评审，基线 RC.3 `907d3186`。从研究提交 `7d2be7cc` 选取清单解析与试跑对照。
 Status: Approved. 2026-12-24, maintainer review, baseline RC.3 `907d3186`. Inventory parsing and trial controls derive from research commit `7d2be7cc`.
 

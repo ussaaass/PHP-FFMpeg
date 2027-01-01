@@ -2,6 +2,15 @@
 
 All Notable changes to the library will be documented in this file
 
+## [2.2.0] 发行准备中 / Unreleased (from v2.1.1)
+
+- F10: [明文 HLS 多语言宿主示例 / Clear HLS host example](examples/f10/README.md). Shared audio, preference fallback and manual switching.
+- F12: [两遍响度标准化 / Two-pass loudness](doc/F12-loudness.md). Measure the source and verify encoded output before publication.
+- F13: [精确裁剪 / Accurate clipping](doc/F13-clipping.md). Explicit copy-only, re-encode and automatic policies for local MKV.
+- F08: 仅修正波形测试夹具的时序和 PID 诊断，生产超时不变。Test-only timing and PID diagnostics; runtime deadlines are unchanged.
+
+[升级、限制和回退 / Upgrade, limits and rollback](doc/releases/v2.2.0.md). F30 DASH/CMAF 研究不随包发行。F30 research is excluded.
+
 ## [2.1.0]
 
 以下十二项变更以 [v2.0.0](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0) 为基线。候选版验证使用 [v2.1.0-rc.1](https://github.com/ussaaass/PHP-FFMpeg/tree/v2.1.0-rc.1)。升级前检查子类同名方法，保留原配置、锁文件、播放器和媒体版本。详见[发行与回退说明](doc/releases/v2.1.0.md)。

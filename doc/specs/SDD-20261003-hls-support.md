@@ -457,8 +457,8 @@ If the new output format affects existing encoding commands, the HLS API and rel
 本规格根据当前代码审视创建；当前仓库没有 HLS 专用输出格式、输入探测选项或 HLS 自动化测试。
 This specification was created from a review of the current code; the repository currently has no HLS-specific output format, input probe options, or HLS automated tests.
 
-使用 Docker 中的 FFmpeg 5.1.9 对 `/Users/macbookpro/Devs/samples/26.mp4` 做了只读输入试验，并将 8 秒样片和所有产物放在仓库之外的 `/private/tmp/php-ffmpeg`。
-A read-only input trial used Docker FFmpeg 5.1.9 with `/Users/macbookpro/Devs/samples/26.mp4`; the 8-second clip and all generated artifacts were kept outside the repository in `/private/tmp/php-ffmpeg`.
+使用 Docker 中的 FFmpeg 5.1.9 对 `${HOME}/samples/26.mp4` 做了只读输入试验，并将 8 秒样片和所有产物放在仓库之外的 `/private/tmp/php-ffmpeg`。
+A read-only input trial used Docker FFmpeg 5.1.9 with `${HOME}/samples/26.mp4`; the 8-second clip and all generated artifacts were kept outside the repository in `/private/tmp/php-ffmpeg`.
 
 后续 HLS 功能验证应使用 FFmpeg 官方最新稳定版；截至 2026-10-03，该版本为 9.0.2。FFmpeg 5.1.9 的结果仅作为旧版本参考，不能据此确定新版行为或首期最低支持版本。
 Future HLS feature verification should use the latest stable FFmpeg release; as of 2026-10-03, that release is 9.0.2. Results from FFmpeg 5.1.9 are legacy reference only and do not establish newer behavior or the minimum version for the first delivery.
@@ -484,8 +484,8 @@ After the fix, the full PHPUnit run in the FFmpeg 9 Docker environment passed: 5
 同一修复在默认 Debian FFmpeg Docker 环境也通过全量 PHPUnit：556 个测试、1188 条断言、9 个跳过。
 The full PHPUnit suite also passed with the default Debian FFmpeg Docker environment after the same fix: 556 tests, 1,188 assertions, and 9 skipped.
 
-从 `/Users/macbookpro/Devs/samples/26.mp4` 截取的 8 秒样片，在 FFmpeg 9 中成功生成加密的 H.264 HLS 主播放列表和 480p、720p、1080p 三档媒体播放列表；FFprobe 解密读取三个变体后分别识别出 854×480、1280×720 和 1920×1080。另一次 H.265 MPEG-TS + AES-128 试验虽能生成并被 FFprobe 探测，但不符合本项目的 Apple HEVC HLS authoring profile，结果应记为目标兼容性失败；该配置必须改用 fMP4。试验产物保存在仓库外的 `/private/tmp/php-ffmpeg/ffmpeg9`。
-An 8-second clip cut from `/Users/macbookpro/Devs/samples/26.mp4` successfully produced an encrypted H.264 HLS master playlist and 480p, 720p, and 1080p media playlists in FFmpeg 9. FFprobe decrypted and read the three variants, identifying 854×480, 1280×720, and 1920×1080 respectively. A separate H.265 MPEG-TS plus AES-128 trial generated artifacts and was probeable, but failed compatibility with this project's Apple HEVC HLS authoring profile; this configuration must use fMP4. Test artifacts are outside the repository at `/private/tmp/php-ffmpeg/ffmpeg9`.
+从 `${HOME}/samples/26.mp4` 截取的 8 秒样片，在 FFmpeg 9 中成功生成加密的 H.264 HLS 主播放列表和 480p、720p、1080p 三档媒体播放列表；FFprobe 解密读取三个变体后分别识别出 854×480、1280×720 和 1920×1080。另一次 H.265 MPEG-TS + AES-128 试验虽能生成并被 FFprobe 探测，但不符合本项目的 Apple HEVC HLS authoring profile，结果应记为目标兼容性失败；该配置必须改用 fMP4。试验产物保存在仓库外的 `/private/tmp/php-ffmpeg/ffmpeg9`。
+An 8-second clip cut from `${HOME}/samples/26.mp4` successfully produced an encrypted H.264 HLS master playlist and 480p, 720p, and 1080p media playlists in FFmpeg 9. FFprobe decrypted and read the three variants, identifying 854×480, 1280×720, and 1920×1080 respectively. A separate H.265 MPEG-TS plus AES-128 trial generated artifacts and was probeable, but failed compatibility with this project's Apple HEVC HLS authoring profile; this configuration must use fMP4. Test artifacts are outside the repository at `/private/tmp/php-ffmpeg/ffmpeg9`.
 
 源视频为 3840×2160、H.264、约 29.97 fps、76.21 秒，只有视频轨；因此独立音频和字幕试验使用了额外生成的测试音频与 WebVTT 字幕输入。
 The source video is 3840×2160 H.264 at about 29.97 fps and 76.21 seconds long, with a video stream only; separate-audio and subtitle trials therefore used additional generated test audio and WebVTT subtitle inputs.

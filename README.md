@@ -52,6 +52,9 @@ appear in latest ffmpeg version.
 
 ## Installation
 
+[v2.2.0 发行准备：升级和回退](doc/releases/v2.2.0.md) · [明文 HLS 多音轨示例](examples/f10/README.md) · [两遍响度标准化](doc/F12-loudness.md) · [精确裁剪与流复制](doc/F13-clipping.md)
+[v2.2.0 release preparation: upgrade and rollback](doc/releases/v2.2.0.md) · [Clear multilingual HLS](examples/f10/README.md) · [Two-pass loudness](doc/F12-loudness.md) · [Accurate clipping and stream copy](doc/F13-clipping.md)
+
 本库要求 PHP 8.0 以上，已测试至 PHP 8.6 和 Symfony 8.0。参阅 [v2.1.0 的十二项功能与升级回退说明](doc/releases/v2.1.0.md)。
 
 This library requires PHP 8.0 or higher (tested up to PHP 8.6 and Symfony 8.0). See [the twelve changes in v2.1.0, upgrade and rollback](doc/releases/v2.1.0.md).
@@ -60,9 +63,9 @@ This library requires PHP 8.0 or higher (tested up to PHP 8.6 and Symfony 8.0). 
 
 > **Important**: Running `composer require php-ffmpeg/php-ffmpeg` without configuring this repository will install **upstream** Packagist code, **not** this fork's HLS / CTR-HMAC V2 additions.
 
-以下配置锁定 `2.1.0`，仅在 Composer 能从此仓库解析正式标签 `v2.1.0` 时使用。正式版发布前试用 [RC.1](https://github.com/ussaaass/PHP-FFMpeg/tree/v2.1.0-rc.1) 时，将版本改为 `2.1.0-rc.1`。安装[旧版](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0)用 `2.0.0`。三者均保留同一 VCS 地址。
+以下配置锁定正式基线 `2.1.1`。仅在本 fork 发布且 Composer 能解析目标版本后，才将约束改为 `2.2.0`。
 
-Use this `2.1.0` configuration only when Composer can resolve the stable `v2.1.0` tag from this fork. Before publication, set the version to `2.1.0-rc.1` to try [RC.1](https://github.com/ussaaass/PHP-FFMpeg/tree/v2.1.0-rc.1). Use `2.0.0` for the [previous release](https://github.com/ussaaass/PHP-FFMpeg/releases/tag/v2.0.0). Keep the same VCS URL for all three versions.
+This configuration pins the stable baseline `2.1.1`. Change the constraint to `2.2.0` only after publication and resolution from this fork.
 
 ```json
 {
@@ -73,7 +76,7 @@ Use this `2.1.0` configuration only when Composer can resolve the stable `v2.1.0
         }
     ],
     "require": {
-        "php-ffmpeg/php-ffmpeg": "2.1.0"
+        "php-ffmpeg/php-ffmpeg": "2.1.1"
     }
 }
 ```
