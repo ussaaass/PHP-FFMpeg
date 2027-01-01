@@ -9,6 +9,7 @@ import { startPlaybackSession } from './playback-session.js';
 import { HlsCtrPlayerError } from './errors.js';
 import { classifyHlsError, redactDiagnostic } from './error-classification.js';
 import { MediaRecovery } from './media-recovery.js';
+import { Observer } from './qoe-observer.js';
 
 export class HlsCtrPlayer {
   constructor(video, options = {}) {
@@ -27,6 +28,8 @@ export class HlsCtrPlayer {
     const height = options.initialVariant?.height;
     if (height !== undefined && (!Number.isSafeInteger(height) || height <= 0)) throw new RangeError('Invalid initial height');
 
+    if (options.qoe === true) this.observer = new Observer();
+    else if (typeof options.qoe?.onEvent === 'function') this.observer = new Observer(options.qoe.onEvent);
     this.video = video;
     this.options = options;
     this.session = null;
@@ -64,6 +67,7 @@ export class HlsCtrPlayer {
             maxBufferedSegmentBytes,
             resolveMediaObjectId: options.resolveMediaObjectId ?? null,
             objectVersions: session.objectVersions,
+            observation: session.observation,
             onSegmentAuthenticated: result => {
               if (session === thisPlayer.session && !thisPlayer.recovery.terminal) options.onEvent?.({ type: 'segment-authenticated', ...result });
             },
@@ -106,7 +110,10 @@ export class HlsCtrPlayer {
       }
       const error = { ...classification, type: data.type, details: data.details, fatal: data.fatal, error: redactDiagnostic(hlsErrorMessage) };
       if (data.fatal || classification.code === PlayerErrorCode.RUNTIME_UNSUPPORTED) this.recovery.fail(error);
-      else options.onError?.(error);
+      else {
+        this.session.observation?.record('warning');
+        options.onError?.(error);
+      }
     });
     this.hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
       if (!this.session || this.recovery.terminal) return;
@@ -220,6 +227,7 @@ export class HlsCtrPlayer {
   }
 
   async load(playbackInfo) {
+    const observation = this.observer?.start(this.video);
     this.sessionAbortController?.abort();
     this.recovery?.dispose();
     this.recovery = null;
@@ -236,7 +244,7 @@ export class HlsCtrPlayer {
     this.metrics.completed = false;
     const controller = this.sessionAbortController = new AbortController();
     const requestOptions = this.options.requestOptions || (() => ({}));
-    const session = await startPlaybackSession(playbackInfo, {
+    const loading = startPlaybackSession(playbackInfo, {
       requestOptions,
       signal: this.sessionAbortController.signal,
       timeoutMilliseconds: this.options.keyRequestTimeoutMilliseconds ?? KeyRequestTimeout.DEFAULT_MILLISECONDS,
@@ -246,20 +254,45 @@ export class HlsCtrPlayer {
         if (controller.signal.aborted) throw new HlsCtrPlayerError(PlayerErrorCode.PLAYBACK_CANCELLED, 'Playback cancelled');
         this.recovery = new MediaRecovery(this);
         this.session = { playbackInfo: info, masterKey, objectVersions: new Map() };
+        if (observation) {
+          this.session.observation = observation;
+          observation.bind(this.video, this.hls, Hls.Events, this.recovery);
+        }
         this.masterPlaylistUrl = info.masterPlaylistUri;
         this.hls.loadSource(this.masterPlaylistUrl);
       },
     });
+    let session;
+    try { session = await loading; } catch (error) {
+      observation?.record('error');
+      throw error;
+    }
     if (controller.signal.aborted) throw new HlsCtrPlayerError(PlayerErrorCode.PLAYBACK_CANCELLED, 'Playback cancelled');
     this.options.onEvent?.({ type: 'playback-key-loaded', profile: PlaybackProfile.CTR_HMAC_V2, assetId: session.playbackInfo.assetId, keyId: session.playbackInfo.keyId });
     return session.playbackInfo;
   }
 
   play() {
-    return this.video.play();
+    const q = this.observer?.current;
+    if (!q || q.data.terminal) return this.video.play();
+    const intent = ++q.intents;
+    q.record('intent', { intent });
+    try {
+      const result = this.video.play();
+      result?.then(() => q.record('resolved', { intent }), () => q.record('rejected', { intent }));
+      return result;
+    } catch (error) {
+      q.record('rejected', { intent });
+      throw error;
+    }
   }
 
-  pause() {
+  pause(source = 'host') {
+    const q = this.observer?.current;
+    if (q && !q.data.terminal) {
+      q.pauseSource = source === 'user' ? 'user' : 'host';
+      q.record('pauseRequest', { source: q.pauseSource });
+    }
     if (this.recovery?.pending) {
       this.recovery.pending.resume = false;
       this.recovery.watch();
@@ -273,8 +306,11 @@ export class HlsCtrPlayer {
 
   setLevel(level) {
     if (!Number.isInteger(level) || level < -1 || level >= this.hls.levels.length) throw new RangeError('Invalid hls.js level index');
+    this.observer?.current?.record('select', { level, auto: level === -1 });
     this.hls.currentLevel = level;
   }
+
+  getQoE() { return this.observer?.current?.snapshot() ?? null; }
 
   getMetrics() {
     const activeRebuffer = this.rebufferStartedAt === null ? 0 : performance.now() - this.rebufferStartedAt;
@@ -284,10 +320,12 @@ export class HlsCtrPlayer {
   seek(time) {
     if (!Number.isFinite(time) || time < 0) throw new RangeError('Seek time must be a non-negative finite number');
     if (this.recovery?.pending) this.recovery.pending.position = time;
+    this.observer?.current?.requestSeek(time);
     this.video.currentTime = time;
   }
 
   destroy() {
+    this.observer?.destroy();
     this.recovery?.dispose();
     this.sessionAbortController?.abort();
     this.hls.destroy();

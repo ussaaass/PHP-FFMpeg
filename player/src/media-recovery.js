@@ -4,6 +4,7 @@ import { classifyMediaError } from './error-classification.js';
 export class MediaRecovery {
   constructor(player) {
     this.player = player;
+    this.observation = player.observer?.current;
     this.attempts = 0;
     this.terminal = false;
     this.pending = null;
@@ -29,6 +30,7 @@ export class MediaRecovery {
 
   fail(error) {
     if (this.terminal) return;
+    this.observation?.record('error');
     this.dispose();
     const { hls, options, metrics } = this.player;
     metrics.fatalErrors++;
@@ -49,6 +51,7 @@ export class MediaRecovery {
     };
     metrics.nativeErrors++;
     if (error.code === 1) {
+      this.observation?.record('warning');
       options.onError?.({ ...detail, fatal: false });
       return;
     }
@@ -85,6 +88,8 @@ export class MediaRecovery {
     }
     this.attempts++;
     metrics.recoveryAttempts++;
+    this.observation?.reset();
+    this.observation?.record('recovery');
     const state = this.pending = { detail, position, resume, action: fallback ? 'avc' : 'reset' };
     try {
       if (fallback) {
@@ -141,6 +146,7 @@ export class MediaRecovery {
         time <= state.position || video.currentTime <= state.position) return;
     this.clear();
     metrics.recoveries++;
+    this.observation?.record('recovered', { pts: time });
     options.onEvent?.({ type: 'media-recovered', ...state.detail, action: state.action, resumedAt: time });
   }
 }

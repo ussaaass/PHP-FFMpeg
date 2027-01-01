@@ -17,7 +17,8 @@
     "./experimental/worker": "./dist/ump-record-worker.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "LOCAL-QOE.md"
   ],
   "scripts": {
     "build": "node ./scripts/build.mjs",

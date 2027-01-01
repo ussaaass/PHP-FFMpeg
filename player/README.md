@@ -1,5 +1,8 @@
 # CTR/HMAC HLS Player
 
+[实验性 V2 本地观测](LOCAL-QOE.md)默认关闭。须独立构建并部署匹配的播放器和 Worker。Composer 升级不更新浏览器资源。
+[Experimental local V2 observations](LOCAL-QOE.md) default to off. Build and deploy matching player and Worker assets separately. A Composer upgrade does not refresh browser assets.
+
 The maintained player implements the repository's custom `phpffmpeg-ctr-hmac-v2` object profile. V1 is intentionally unsupported because it requires per-segment JSON sidecars. V2 is not RFC 8216 AES-128, SAMPLE-AES, or DRM; playback requires this player.
 
 ## Motion previews

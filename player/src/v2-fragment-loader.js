@@ -253,6 +253,7 @@ export class V2CtrFragmentLoader {
     maxBufferedSegmentBytes = MediaUnitBuffer.DEFAULT_MAX_SEGMENT_BYTES,
     resolveMediaObjectId = null,
     objectVersions = null,
+    observation = null,
   }) {
     this.playbackInfo = playbackInfo;
     this.masterKey = masterKey;
@@ -265,6 +266,7 @@ export class V2CtrFragmentLoader {
     }
     this.resolveMediaObjectId = resolveMediaObjectId;
     this.objectVersions = objectVersions instanceof Map ? objectVersions : new Map();
+    if (observation) this.observation = observation;
     this.abortController = null;
     this.worker = null;
     this.pendingWorkerMessages = new Map();
@@ -353,7 +355,9 @@ export class V2CtrFragmentLoader {
         headers.set('If-Range', etag);
       }
       try {
-        response = await fetch(requestUrl, { ...requestOptions, headers, method: 'GET', signal: this.abortController.signal, cache: 'no-store' });
+        const pending = fetch(requestUrl, { ...requestOptions, headers, method: 'GET', signal: this.abortController.signal, cache: 'no-store' });
+        this.observation?.request(context.frag);
+        response = await pending;
       } catch (error) {
         if (this.abortController.signal.aborted) throw error;
         if (resumeCount > 0 && resumeCount < MAX_RANGE_RESUMPTIONS && etag && totalLength && verifiedOffset < totalLength) {
