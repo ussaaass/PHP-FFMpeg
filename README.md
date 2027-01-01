@@ -23,6 +23,10 @@ An Object-Oriented PHP library to convert video/audio files with FFmpeg / AVConv
 
 ## What Changed vs. Upstream (`php-ffmpeg/php-ffmpeg`)
 
+**[v2.3.0 release notes / 发行说明](doc/releases/v2.3.0.md)**: restricted MP4 color signaling checks and keyframe planning from supplied cuts. Complexity analysis, measured ladder replay and local V2 player observations are opt-in experiments. No change to default encoding or packaging.
+
+限定支持 MP4 色彩信令检查及已知切点规划。复杂度、已有测量阶梯试算和 V2 本地播放观测为显式实验。默认转码与打包策略不变。
+
 **Engineering record:** [Standards to code](doc/compliance/standards-matrix.md) · [Experiments and counterexamples](doc/evidence/README.md) · [Why these choices?](doc/decisions/README.md) · [Compatibility limits](doc/compliance/compatibility-matrix.md). Third-party references retain their [respective terms](doc/standards/LICENSES.md).
 
 This fork diverges substantially from upstream commit `41fa009` (`php-ffmpeg/php-ffmpeg`). Core upstream APIs (`FFMpeg::create()`, media transcoding, filters, probing) remain available, while the fork adds:

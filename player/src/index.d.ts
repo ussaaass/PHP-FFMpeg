@@ -158,7 +158,41 @@ export interface PlayerErrorDetail {
   outcome?: 'exhausted' | 'reset-failed' | 'play-rejected';
 }
 
+export type QoETerminal = 'ended' | 'error' | 'replaced' | 'destroy' | 'overflow';
+export type QoEPauseSource = 'user' | 'host' | 'recovery' | 'seek' | 'unknown';
+export type QoEKind = QoETerminal | 'load' | 'ready' | 'intent' | 'resolved' | 'rejected' | 'play' | 'playing'
+  | 'waiting' | 'stalled' | 'pauseRequest' | 'pause' | 'hide' | 'show' | 'freeze' | 'resume' | 'progress'
+  | 'advance' | 'frame' | 'seek' | 'superseded' | 'seeking' | 'seeked' | 'select' | 'plan' | 'request'
+  | 'buffered' | 'activeFragment' | 'audioRequest' | 'audioSwitched' | 'warning' | 'recovery' | 'recovered';
+
+/** ms and submittedMs are monotonic milliseconds since load; pts and target are media seconds. */
+export type QoEFact = Readonly<{
+  type: 'qoe'; version: 1; instance: number; generation: number; seq: number; ms: number; kind: QoEKind;
+  hidden?: boolean | null; rvfc?: boolean | null; auto?: boolean | null; source?: QoEPauseSource;
+  intent?: number | null; seek?: number | null; target?: number | null; pts?: number | null;
+  submittedMs?: number | null; level?: number | null; track?: number | null; ahead?: number | null;
+}>;
+
+export type QoESnapshot = Readonly<{
+  version: 1; instance: number; generation: number; seq: number; lastMs: number; partial: boolean;
+  state: QoETerminal | 'hidden' | 'recovery' | 'seeking' | 'paused' | 'waiting' | 'playing' | 'unknown';
+  terminal: QoETerminal | null; budget?: 'rate' | 'generation';
+  hidden: boolean | null; frozen: boolean; rvfc: boolean | null; paused: boolean | null; pauseSource: QoEPauseSource | null;
+  recovering: boolean; waiting: boolean; waits: number; stalled: number;
+  lastPts: number | null; ahead: number | null;
+  firstPlayingMs: number | null; firstAdvanceMs: number | null; screenDisplayMs: null;
+  firstFrame: Readonly<{ pts: number; submittedMs: number; arrivalMs: number }> | null;
+  seek: Readonly<{ id: number; target: number | null; requestedMs: number | null; seekingMs: number | null;
+    settledMs: number | null; advanceMs: number | null }> | null;
+  selected: number | null; automatic: boolean | null; planned: number | null; requested: number | null;
+  buffered: number | null; activeFragment: number | null; presented: null;
+  audioSelected: null; audioRequested: number | null; audioSwitched: number | null;
+  delivery: Readonly<{ lost: number; errors: number; pending: number; inFlight: number }>;
+}>;
+
 export interface HlsCtrPlayerOptions {
+  /** Experimental local V2 facts. true: snapshot only. Separate from legacy onEvent. */
+  qoe?: boolean | { onEvent: (fact: QoEFact) => void | Promise<void> };
   /** Prefer a playable variant before the first request. Manual selection persists until setLevel(-1) or fallback. */
   initialVariant?: { codec: 'hevc' | 'h264'; height?: number; manual?: boolean };
   requestOptions?: (context: PlayerRequestContext) => RequestInit | undefined;
@@ -191,10 +225,11 @@ export class HlsCtrPlayer {
   /** Fetches the Key exactly once before requesting the master playlist. */
   load(playbackInfo: PlaybackInfo): Promise<PlaybackInfo>;
   play(): Promise<void>;
-  pause(): void;
+  pause(source?: 'host' | 'user'): void;
   getLevels(): PlayerLevel[];
   setLevel(level: number): void;
   seek(seconds: number): void;
   getMetrics(): PlaybackMetrics;
+  getQoE(): QoESnapshot | null;
   destroy(): void;
 }

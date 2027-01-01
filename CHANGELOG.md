@@ -2,7 +2,13 @@
 
 All Notable changes to the library will be documented in this file
 
-## [2.2.0] 发行准备中 / Unreleased (from v2.1.1)
+## [2.3.0] (from v2.2.0)
+
+- 限定支持 / Supported within scope: [MP4 色彩信令 / MP4 color signaling](doc/color-inspection.md), [已知切点规划 / Keyframe planning from supplied cuts](doc/keyframe-planning.md).
+- 显式实验 / Opt-in experiments: [复杂度与已有测量试算 / Complexity and measurement replay](doc/complexity.md), [V2 本地观测 / Local V2 observations](player/LOCAL-QOE.md).
+- [升级、限制与回退 / Upgrade, limits and rollback](doc/releases/v2.3.0.md). 默认编码策略不变。Default encoding policies are unchanged.
+
+## [2.2.0] (from v2.1.1)
 
 - F10: [明文 HLS 多语言宿主示例 / Clear HLS host example](examples/f10/README.md). Shared audio, preference fallback and manual switching.
 - F12: [两遍响度标准化 / Two-pass loudness](doc/F12-loudness.md). Measure the source and verify encoded output before publication.
