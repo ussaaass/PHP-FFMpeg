@@ -2,7 +2,7 @@
 
 namespace Tests\FFMpeg\Functional;
 
-use FFMpeg\Clipping\{AccurateClipper,ClipException,Interval};
+use FFMpeg\Clipping\{AccurateClipper,ClipException,Execution,Interval};
 use FFMpeg\Coordinate\TimeCode;
 use FFMpeg\FFMpeg;
 use PHPUnit\Framework\TestCase;
@@ -53,6 +53,44 @@ final class AccurateClipTest extends TestCase
         try { (new AccurateClipper())->clip('x','y',Interval::milliseconds(0),false); self::fail(); } catch (\InvalidArgumentException $e) { self::assertNotEmpty($e->getMessage()); }
         $this->expectException(\OverflowException::class);
         Interval::duration(PHP_INT_MAX,1,1);
+    }
+
+    public function testCompactFrameSideDataSeparator(): void
+    {
+        $video6 = 'frame|stream_index=0|key_frame=1|pts=0|pkt_duration=40|duration=40|width=96|height=48|pix_fmt=yuv420p|';
+        $video9 = 'frame|stream_index=0|key_frame=1|pts=0|duration=40|width=96|height=48|pix_fmt=yuv420p';
+        $audio = 'frame|stream_index=1|key_frame=1|pts=0|duration=100|sample_fmt=s16|nb_samples=4800|channels=1';
+        $command = static fn(string $text) => [PHP_BINARY, '-n', '-r', 'echo $argv[1];', $text];
+        $run = new Execution(10, null);
+        $run->stage('scan');
+        $rows = [];
+        $run->rows($command("$video6\n$video9\n$audio\n"), 'frame', static function ($row) use (&$rows) {
+            $rows[] = $row;
+        });
+        self::assertCount(3, $rows);
+        self::assertSame('40', $rows[0]['pkt_duration']);
+        unset($rows[0]['pkt_duration']);
+        self::assertSame($rows[1], $rows[0]);
+        self::assertSame('yuv420p', $rows[1]['pix_fmt']);
+        self::assertSame('4800', $rows[2]['nb_samples']);
+
+        foreach ([
+            ['frame', $video9."|pts=1|\n", 'row'],
+            ['frame', $video9."||channels=1\n", 'row'],
+            ['frame', $video9."|broken|\n", 'row'],
+            ['frame', $video6."|\n", 'row'],
+            ['frame', "frame|\n", 'row'],
+            ['frame', $video6, 'truncated'],
+            ['frame', str_pad($video9, 8192, '0')."|\n", 'row'],
+            ['packet', "packet|stream_index=0|pts=0|\n", 'row'],
+        ] as [$kind, $text, $reason]) {
+            try {
+                $run->rows($command($text), $kind, static function () { self::fail('Invalid row delivered'); });
+                self::fail('Invalid row ignored');
+            } catch (ClipException $e) {
+                self::assertSame(['scan', $reason], [$e->report()['stage'], $e->report()['reason']]);
+            }
+        }
     }
 
     public function testCopyAndFallback(): void

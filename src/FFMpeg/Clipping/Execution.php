@@ -104,6 +104,8 @@ final class Execution
                 if (strlen($line)>8192) $this->fail('row');
                 $fields = explode('|', $line);
                 if (array_shift($fields) !== $kind) $this->fail('row');
+                // FFprobe 6.1 can leave one separator after filtering frame side data.
+                if ($kind === 'frame' && count($fields) > 1 && end($fields) === '') array_pop($fields);
                 $row = [];
                 foreach ($fields as $field) {
                     if (str_starts_with($field,'side_')) break;
