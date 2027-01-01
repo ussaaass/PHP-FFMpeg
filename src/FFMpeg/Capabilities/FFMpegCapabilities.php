@@ -57,7 +57,7 @@ final class FFMpegCapabilities
         }
         $report = ['version' => $match[1]];
         foreach (['encoders', 'decoders', 'filters', 'hwaccels'] as $section) {
-            $report[$section] = $this->names($section, $this->inventory($section));
+            $report[$section] = self::inventoryNames($section, $this->inventory($section));
         }
         foreach (self::TRIALS as $name => $options) {
             if ($encoders !== null && !in_array($name, $encoders, true)) continue;
@@ -100,8 +100,19 @@ final class FFMpegCapabilities
         return ['version' => $inventory['version'], 'video' => $rows];
     }
 
-    private function names(string $section, string $output): array
+    /** @internal Share parsing with operations that enforce a single process budget. */
+    public static function inventoryNames(string $section, string $output): array
     {
+        if ($section === 'bsfs' || $section === 'demuxers' || $section === 'muxers') {
+            $pattern = match ($section) {
+                'bsfs' => '/^([\w-]+)\s*$/m',
+                'demuxers' => '/^\s*D\s+([\w,.-]+)\s/m',
+                'muxers' => '/^\s*E\s+([\w,.-]+)\s/m',
+            };
+            if (!preg_match_all($pattern, $output, $rows)) throw new \RuntimeException('Unknown inventory');
+
+            return explode(',', implode(',', $rows[1]));
+        }
         $header = $section === 'hwaccels' ? 'Hardware acceleration methods:' : ucfirst($section).':';
         $lines = preg_split('/\R/', trim($output));
         if (array_shift($lines) !== $header) {

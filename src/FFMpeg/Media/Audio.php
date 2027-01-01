@@ -20,11 +20,31 @@ use FFMpeg\Filters\Audio\SimpleFilter;
 use FFMpeg\Filters\FilterInterface;
 use FFMpeg\Format\FormatInterface;
 use FFMpeg\Format\ProgressableInterface;
+use FFMpeg\Loudness\LoudnessNormalizer;
+use FFMpeg\Loudness\LoudnessPolicy;
+use FFMpeg\Loudness\LoudnessResult;
 use FFMpeg\Waveform\PeakOptions;
 use FFMpeg\Waveform\WaveformPeaks;
 
 class Audio extends AbstractStreamableMedia
 {
+    public function measureLoudness(LoudnessPolicy|array|null $policy = null): LoudnessResult
+    {
+        return $this->loudness()->measure($this->pathfile, $policy);
+    }
+
+    public function normalizeLoudness(string $target, LoudnessPolicy|array|null $policy = null, ?callable $progress = null): LoudnessResult
+    {
+        return $this->loudness()->normalize($this->pathfile, $target, $policy, $progress);
+    }
+
+    private function loudness(): LoudnessNormalizer
+    {
+        return new LoudnessNormalizer($this->driver->getProcessBuilderFactory()->getBinary(),
+            $this->ffprobe->getFFProbeDriver()->getProcessBuilderFactory()->getBinary(),
+            (float)$this->driver->getConfiguration()->get('timeout', 300));
+    }
+
     /** Analyze decoded peaks independently of media export filters. */
     public function waveformPeaks(?PeakOptions $options = null): WaveformPeaks
     {

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shared audio | Clear HLS</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin: 3rem auto; padding: 0 1rem; max-width: 54rem; font: 1rem/1.5 system-ui; color: #202925 }
+  video { display:block; width:100%; aspect-ratio:16/9; background:black }
+  section { display:flex; flex-wrap:wrap; align-items:center; gap:1rem; margin:1rem 0 }
+  button, select { font:inherit; padding:.35rem; max-width:100% } button { background:#14664a; color:white; border:0; padding:.5rem 1rem }
+  #problem { color:#ac2e18 } output { display:block }
+</style>
+<main>
+  <h1>Shared audio</h1>
+  <video playsinline controls></video>
+  <section>
+    <button id="start" disabled>Play</button>
+    <label>Audio <select id="audio" disabled></select></label>
+    <label>Quality <select id="quality" disabled></select></label>
+    <label>Captions <select id="captions" disabled></select></label>
+  </section>
+  <output id="status"></output><output id="picture"></output><p role="alert" id="problem"></p>
+</main>
+<script type="module" src="host.mjs"></script>
+</html>

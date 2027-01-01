@@ -18,6 +18,8 @@ use Symfony\Component\Process\Process;
 
 final class WaveformPeaksTest extends TestCase
 {
+    private const WINDOW_TIMEOUT = 5;
+
     private TemporaryDirectory $tmp;
 
     protected function setUp(): void
@@ -341,7 +343,7 @@ final class WaveformPeaksTest extends TestCase
             $peaks->consume(static function ($window) use (&$delivered) { $delivered[] = $window->frameCount(); });
             self::fail('A29 incorrectly completed');
         } catch (RuntimeException $e) {
-            self::assertSame([4, 4], $delivered);
+            self::assertSame([4, 4], $delivered, (string) $e);
             self::assertStringContainsString('exit 41', $e->getMessage());
             self::assertStringContainsString('final decoder error', $e->getMessage());
             self::assertLessThan(8300, strlen($e->getMessage()));
@@ -351,17 +353,25 @@ final class WaveformPeaksTest extends TestCase
 
     public function testTimeoutAndExecutableDisappearance(): void
     {
-        $peaks = $this->scriptedDecoder('hold', 1.0);
+        $peaks = $this->scriptedDecoder('hold', 3.0);
+        $seen = [];
         $started = hrtime(true);
         try {
-            $peaks->consume(static fn() => true);
+            $peaks->consume(static function ($window) use (&$seen): bool {
+                $seen[] = $window->frameCount();
+
+                return true;
+            });
             self::fail('A30 failed to time out');
         } catch (RuntimeException $e) {
-            self::assertStringContainsString('decode timed out', $e->getMessage());
-            self::assertLessThan(5.0, (hrtime(true) - $started) / 1e9);
+            $elapsed = (hrtime(true) - $started) / 1e9;
+            $context = $this->decodeContext($e, 'holding stdout open', $seen, $elapsed);
+            $this->assertReaped($context);
+            self::assertSame([4, 4], $seen, $context);
+            self::assertStringContainsString('decode timed out', $e->getMessage(), $context);
+            self::assertLessThan(5.0, $elapsed, $context);
         }
-        $this->assertReaped();
-        unlink($this->tmp->path('decoder.sh'));
+        self::assertTrue(unlink($this->tmp->path('decoder.sh')));
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessageMatches('/(?:Unable to start waveform decode|Waveform decode failed)/');
         $peaks->collect();
@@ -380,12 +390,12 @@ final class WaveformPeaksTest extends TestCase
 
     public static function delayedWindows(): iterable
     {
-        yield 'T01 single full' => [PeakOptions::frames(8000, timeoutSeconds: 1), [8000], false];
-        yield 'T02 single tail' => [PeakOptions::frames(8001, timeoutSeconds: 1), [8000], false];
-        yield 'T03 multiple full then tail' => [PeakOptions::frames(3000, timeoutSeconds: 1), [3000, 3000, 2000], false];
-        yield 'T04 direct tail resume' => [PeakOptions::frames(5000, timeoutSeconds: 1), [5000, 3000], true];
-        yield 'T05 consume last tail' => [PeakOptions::frames(6000, timeoutSeconds: 1), [6000, 2000], false];
-        yield 'T09 exact time division' => [PeakOptions::perSecond(2, timeoutSeconds: 1), [4000, 4000], false];
+        yield 'T01 single full' => [PeakOptions::frames(8000, timeoutSeconds: self::WINDOW_TIMEOUT), [8000], false];
+        yield 'T02 single tail' => [PeakOptions::frames(8001, timeoutSeconds: self::WINDOW_TIMEOUT), [8000], false];
+        yield 'T03 multiple full then tail' => [PeakOptions::frames(3000, timeoutSeconds: self::WINDOW_TIMEOUT), [3000, 3000, 2000], false];
+        yield 'T04 direct tail resume' => [PeakOptions::frames(5000, timeoutSeconds: self::WINDOW_TIMEOUT), [5000, 3000], true];
+        yield 'T05 consume last tail' => [PeakOptions::frames(6000, timeoutSeconds: self::WINDOW_TIMEOUT), [6000, 2000], false];
+        yield 'T09 exact time division' => [PeakOptions::perSecond(2, timeoutSeconds: self::WINDOW_TIMEOUT), [4000, 4000], false];
     }
 
     /** @dataProvider delayedWindows */
@@ -393,11 +403,20 @@ final class WaveformPeaksTest extends TestCase
     {
         $peaks = $this->trackedDecoder($this->wav('deadline.wav', str_repeat(pack('v', 42), 8000), 8000, 1, 16), $options);
         $seen = [];
-        $visit = static function ($window) use (&$seen, $expected): bool {
+        $started = hrtime(true);
+        $first = $pause = $resume = null;
+        $budget = (int) ($options->timeoutSeconds() * 1e9);
+        $visit = static function ($window) use (&$seen, $expected, &$first, &$pause, &$resume, $budget): bool {
+            $first ??= hrtime(true);
             self::assertSame(count($seen), $window->index());
             $seen[] = $window->frameCount();
             if ($seen === $expected) {
-                usleep(1100000);
+                $pause = hrtime(true);
+                // The first yield is an upper bound on decoder start. Wait only for the remaining interval.
+                while (($remaining = $first + $budget - hrtime(true)) > 0) {
+                    time_nanosleep(intdiv($remaining, 1000000000), $remaining % 1000000000);
+                }
+                $resume = hrtime(true);
             }
 
             return true;
@@ -411,11 +430,16 @@ final class WaveformPeaksTest extends TestCase
             } else {
                 $peaks->consume($visit);
             }
-            self::fail('The last window resumed after the deadline.');
+            self::fail('The last window resumed after the deadline. Windows: '.json_encode($seen));
         } catch (RuntimeException $error) {
-            self::assertSame($expected, $seen);
-            self::assertSame('Waveform decode timed out.', $error->getMessage());
-            $this->assertReaped(); // T10: check the actual decoder PID on each failure.
+            $stage = $first === null ? 'before first window' : ($resume === null ? 'delivering' : 'resumed');
+            $context = $this->decodeContext($error, $stage, $seen, (hrtime(true) - $started) / 1e9);
+            $this->assertReaped($context);
+            self::assertSame($expected, $seen, $context);
+            self::assertSame('Waveform decode timed out.', $error->getMessage(), $context);
+            self::assertNotNull($resume, $context);
+            self::assertLessThan($budget, $pause - $started, $context);
+            self::assertGreaterThanOrEqual($budget, $resume - $first, $context);
         }
     }
 
@@ -487,23 +511,36 @@ if ($argv[2] === 'fail') {
     exit(41);
 }
 fwrite(STDOUT, pack('e*', ...array_fill(0, 8, 0.5)));
+fflush(STDOUT);
 sleep(20);
 PHP;
         $script = $this->tmp->path('child.php');
         file_put_contents($script, $fixture);
-        file_put_contents($bin, "#!/bin/sh\nexec ".implode(' ', array_map('escapeshellarg', [PHP_BINARY, $script, $this->tmp->path('pid.txt'), $mode]))."\n");
+        file_put_contents($bin, "#!/bin/sh\nexec ".implode(' ', array_map('escapeshellarg', [PHP_BINARY, '-n', $script, $this->tmp->path('pid.txt'), $mode]))."\n");
         chmod($bin, 0700);
 
         return WaveformPeaks::open($path, PeakOptions::frames(4, timeoutSeconds: $timeout), FFMpegDriver::create(null, ['ffmpeg.binaries' => $bin]));
     }
 
-    private function assertReaped(): void
+    private function decodeContext(RuntimeException $error, string $stage, array $seen, float $elapsed): string
     {
-        $pid = trim(file_get_contents($this->tmp->path('pid.txt')));
-        self::assertMatchesRegularExpression('/^[1-9]\d*$/', $pid);
+        return sprintf('%s: %s; stage=%s elapsed=%.3fs windows=%s pidFile=%s', get_class($error),
+            $error->getMessage(), $stage, $elapsed, json_encode($seen), is_file($this->tmp->path('pid.txt')) ? 'present' : 'missing');
+    }
+
+    private function assertReaped(string $context = ''): void
+    {
+        $path = $this->tmp->path('pid.txt');
+        self::assertFileExists($path, $context);
+        $contents = file_get_contents($path);
+        self::assertIsString($contents, $context);
+        $pid = trim($contents);
+        self::assertMatchesRegularExpression('/^[1-9]\d*$/', $pid, $context);
         $ps = new Process(['ps', '-p', $pid, '-o', 'pid=']);
-        self::assertNotSame(0, $ps->run());
-        self::assertSame('', trim($ps->getOutput()));
+        self::assertSame(1, $ps->run(), $context);
+        self::assertSame('', trim($ps->getOutput()), $context);
+        self::assertSame('', trim($ps->getErrorOutput()), $context);
+        self::assertTrue(unlink($path), $context);
     }
 
     private function wav(string $name, string $data, int $rate, int $channels, int $bits, int $format = 1): string
