@@ -1,0 +1,8 @@
+[package]
+name = "ffmpeg-audio-match"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+rusty-chromaprint = "=0.3.0"

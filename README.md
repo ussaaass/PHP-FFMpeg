@@ -23,6 +23,10 @@ An Object-Oriented PHP library to convert video/audio files with FFmpeg / AVConv
 
 ## What Changed vs. Upstream (`php-ffmpeg/php-ffmpeg`)
 
+**[v2.4.0 发行说明、升级与回退](doc/releases/v2.4.0.md)**：显式实验，仅供人工复核。[音轨指纹、长窗、离线检索及工具安装](doc/audio-fingerprint.md)（[PHP 示例](examples/audio-fingerprint.php)）和[跨集片头片尾候选](doc/episode-audio.md)（[PHP 示例](examples/episode-audio.php)）。普通转码无需新增工具。
+
+**[v2.4.0 release notes, upgrade and rollback](doc/releases/v2.4.0.md)**: Experimental, opt-in, for human review only. [Audio fingerprints, long-media windows, offline search and setup](doc/audio-fingerprint.md) ([PHP example](examples/audio-fingerprint.php)) and [episode intro and credits suggestions](doc/episode-audio.md) ([PHP example](examples/episode-audio.php)). Ordinary transcoding needs no additional tools.
+
 **[v2.3.0 release notes / 发行说明](doc/releases/v2.3.0.md)**: restricted MP4 color signaling checks and keyframe planning from supplied cuts. Complexity analysis, measured ladder replay and local V2 player observations are opt-in experiments. No change to default encoding or packaging.
 
 限定支持 MP4 色彩信令检查及已知切点规划。复杂度、已有测量阶梯试算和 V2 本地播放观测为显式实验。默认转码与打包策略不变。

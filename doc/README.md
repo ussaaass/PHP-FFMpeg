@@ -9,6 +9,8 @@ Where did a rule come from? Which experiment changed our choice? What result wou
 - [来源与许可](standards/README.md) · [实验档案](evidence/README.md) · [架构决策](decisions/README.md) · [维护与检查](compliance/README.md)
 - [Sources and rights](standards/README.md) · [Experiment archive](evidence/README.md) · [Architecture decisions](decisions/README.md) · [Maintenance and checks](compliance/README.md)
 
+- [v2.4.0 升级、限制与回退](releases/v2.4.0.md) · 显式实验：[音频指纹、长窗、离线检索与 Rust 构建](audio-fingerprint.md) · [指纹示例](../examples/audio-fingerprint.php) · [跨集片头片尾候选](episode-audio.md) · [剧集示例](../examples/episode-audio.php)
+- [v2.4.0 upgrade, limits and rollback](releases/v2.4.0.md) · Opt-in experiments: [Audio fingerprints, windows, offline search and Rust build](audio-fingerprint.md) · [Fingerprint example](../examples/audio-fingerprint.php) · [Episode segment suggestions](episode-audio.md) · [Episode example](../examples/episode-audio.php)
 - [v2.3.0 发行说明、兼容与回退](releases/v2.3.0.md) · [实验：V2 本地播放观测](../player/LOCAL-QOE.md)
 - [v2.3.0 release notes, compatibility and rollback](releases/v2.3.0.md) · [Experimental local V2 playback observations](../player/LOCAL-QOE.md)
 - [限定 MP4 色彩信令检查](color-inspection.md)

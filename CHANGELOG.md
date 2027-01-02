@@ -2,6 +2,11 @@
 
 All Notable changes to the library will be documented in this file
 
+## [2.4.0] (from v2.3.0)
+
+- 显式实验 / Experimental, opt-in: [指定音轨、长窗及离线检索 / Selected tracks, long-media windows and offline search](doc/audio-fingerprint.md) · [跨集片头片尾候选 / Episode intro and credits suggestions](doc/episode-audio.md).
+- 仅供人工复核，普通转码无需新增工具。For human review only. Ordinary transcoding needs no additional tools. [v2.4.0 升级、限制与回退 / Upgrade, limits and rollback](doc/releases/v2.4.0.md).
+
 ## [2.3.0] (from v2.2.0)
 
 - 限定支持 / Supported within scope: [MP4 色彩信令 / MP4 color signaling](doc/color-inspection.md), [已知切点规划 / Keyframe planning from supplied cuts](doc/keyframe-planning.md).

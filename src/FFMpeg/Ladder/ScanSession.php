@@ -37,7 +37,7 @@ final class ScanSession
         return $left;
     }
 
-    public function pin(string $path, int $limit = 67108864): string
+    public function pin(string $path, int $limit = 67108864, bool $poll = false): string
     {
         clearstatcache(true);
         if (realpath($path) !== $path || !is_file($path) || !($s = @stat($path))) throw new \RuntimeException('identity');
@@ -47,7 +47,7 @@ final class ScanSession
         try {
             $hash = hash_init('sha256');
             for ($left = $s['size']; $left > 0; $left -= $size) {
-                $this->remaining();
+                $this->remaining($poll && $left % 16777216 === $s['size'] % 16777216);
                 $size = min($left, 1048576);
                 if (hash_update_stream($hash, $fp, $size) !== $size) throw new \RuntimeException('identity');
             }
@@ -76,22 +76,27 @@ final class ScanSession
         return $this->pin($path, 268435456);
     }
 
-    public function run(string $name, array $args, ?callable $consume = null): string
+    public function run(string $name, array $args, ?callable $consume = null, bool $ffmpeg = true, ?string $stdin = null, ?callable $stderr = null): string
     {
         $this->confirm();
-        $process = new Process([$this->tools[$name], '-v','error', ...$args], null, ['FFREPORT'=>false], null, $this->remaining());
+        $prefix = $ffmpeg ? ['-v','error'] : [];
+        $process = new Process([$this->tools[$name], ...$prefix, ...$args], null, ['FFREPORT'=>false], $stdin, $this->remaining());
         $process->disableOutput();
         ++$this->calls;
         $text = '';
         $bytes = 0;
         $closed = false;
         try {
-            $process->start(function ($type, $chunk) use (&$closed, &$bytes, &$text, $consume) {
+            $process->start(function ($type, $chunk) use (&$closed, &$bytes, &$text, $consume, $stderr) {
                 if ($closed) return;
                 $this->remaining();
                 $this->bytes += strlen($chunk);
                 if (($bytes += strlen($chunk)) > ($consume ? 10485760 : 2097152)) throw new \RuntimeException('pressure');
-                if ($type === Process::ERR) throw new \RuntimeException('diagnostic');
+                if ($type === Process::ERR) {
+                    if (!$stderr) throw new \RuntimeException('diagnostic');
+                    $stderr($chunk);
+                    return;
+                }
                 if ($consume) $consume($chunk);
                 else $text .= $chunk;
             });
